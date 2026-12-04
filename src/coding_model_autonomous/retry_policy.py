@@ -50,9 +50,14 @@ _PRESERVE_ON_RETRY: frozenset[str] = frozenset({
 })
 
 # Run diagnostics that live beside the code in a workspace and must never be
-# offered to synthesis as "attempt code" (DEV-639). Dotted top-level
-# directories (.repo_overlay, .pytest_cache) are excluded by shape.
-_CORPUS_DENYLIST: frozenset[str] = frozenset({
+# offered to synthesis as "attempt code" (DEV-639). Everything the workspace
+# carries across retries is the pipeline's own state, never an attempt's
+# output, so _PRESERVE_ON_RETRY is part of this set by construction: a file
+# added there cannot reach the corpus by being forgotten here (DEV-987, where
+# the 700K-char context.json was the whole "attempt" of every snapshot whose
+# attempt wrote nothing). Dotted top-level directories (.repo_overlay,
+# .pytest_cache) are excluded by shape.
+_CORPUS_DENYLIST: frozenset[str] = _PRESERVE_ON_RETRY | frozenset({
     "spec.md", "plan.yaml", "design.md", "complexity.json",
     "review_report.md", "failure_report.md", "implementer_response.md",
     "build_check_output.txt", "build_failure.txt", "build_warnings.txt",
