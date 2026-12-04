@@ -550,6 +550,18 @@ _MOE_ORNITH122 = _create_model_config(
     escape_in_prompt={'<think>': '< think >', '</think>': '< /think >'},
 )
 
+# The same model and load at the 122B card's "precise coding tasks" sampling
+# (temperature 0.6, top_p 0.95, top_k 20, min_p 0.0, presence_penalty 0.0,
+# repetition_penalty 1.0), as a second eval-only arm so the card's recipe and
+# the probe-derived one above can be measured side by side. It samples even
+# under the eval's temperature 0, so one eval run of it is one draw (DEV-989).
+_MOE_ORNITH122_CARD = {
+    **_MOE_ORNITH122,
+    'repeat_penalty': 1.0,
+    'sampling': {'temperature': 0.6, 'top_p': 0.95, 'top_k': 20, 'min_p': 0.0,
+                 'presence_penalty': 0.0},
+}
+
 # Ornith-1.5 is back ON EVAL as _MOE_ORNITH below (DEV-929). The 1.0 record:
 # Retired 2026-07-14: _MOE_ORNITH (Ornith-1.0-35B Q4_K_M, DeepReinforce, MIT)
 # backed an `ornith` agent added ON EVAL in DEV-88 to test the lab's self-
@@ -835,6 +847,12 @@ AGENTS = {
         'Implementer — Ornith-1.5-122B Q4_K_M (~10B/125B MoE, 128K ctx Q8_0, ngl=49 cpu_moe, --reasoning-budget 8192, eval-only since DEV-979)',
         _IMPLEMENTER_SYSTEM_PROMPT,
         _MOE_ORNITH122,
+        executor=True
+    ),
+    'ornith122_card': _create_agent_config(
+        'Implementer — Ornith-1.5-122B Q4_K_M at its card\'s coding sampling (temp 0.6, top_p 0.95, top_k 20, rp 1.0; otherwise as ornith122), eval-only since DEV-979)',
+        _IMPLEMENTER_SYSTEM_PROMPT,
+        _MOE_ORNITH122_CARD,
         executor=True
     ),
     'deep_implementer': _create_agent_config(
