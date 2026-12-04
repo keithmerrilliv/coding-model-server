@@ -16,35 +16,31 @@ from .agent_prompts import (
 )
 
 
-# llama-server v0.7.0 (upstream 620d222, no local patch: #29941 and #29953
-# carry the MUL_MAT_ID padding fix that DEV-852 patched locally on v0.4.1 and
-# v0.5.0) serves every config below. Each was measured on v0.5.0 and v0.7.0
-# back to back on 2026-10-21 (DEV-933), on the argv LlamaServerManager builds,
-# with the desktop holding 1,108 MiB (the free-MiB figures in the per-config
-# notes were taken on other builds and other desktop sizes: read them as
-# deltas, not absolutes). Decode tok/s, short (116-token) prompt / ~22K-token
-# prompt, then MiB free after load:
-#   implementer      81.6 / 74.6    649    (v0.5.0: 80.2 / 74.5   717)  n_cpu_moe 20; 22 since DEV-940
-#   ornith           72.7 / 69.5   1307    (v0.5.0: 69.1 / 66.2  1343)
-#   deep_implementer 25.9 / 25.9   5512    (v0.5.0: 25.8 / 25.3  5172)
-#   fast_implementer 63.3 / 48.3   1311    (v0.5.0: 59.2 / 46.4  1311)
-#   122B (retired)   20.6 / 19.6   2554    (v0.5.0: 19.8 / 18.9  2422)
-#   deep_reviewer    24.4 /  --    4674    (v0.5.0: 21.6 / 21.7  3582)
-#   moe_implementer  12.0 / 10.3   1304    (v0.5.0: 11.1 /  9.7  1400)
-#   dense_architect  24.3 / 17.9    432    (v0.5.0: 23.6 / 17.9   460)
-#   qwen38_architect 20.5 / 16.0   1202    (v0.5.0: 20.0 / 15.5  1270)
-#   glimmer          13.8 / 11.8   1259    (v0.5.0: 13.4 / 11.5  1314)
-# Decode is level or up to 8% faster and prefill up 2-15% on the GPU-resident
-# configs. Memory moved both ways: the cpu_moe rungs with experts in host RAM
-# got lighter (deep_implementer 340 MiB, the 122B 132, flashnext 1,092)
-# and the GPU-resident configs 28-96 MiB heavier. dense_architect has the
-# least headroom. Greedy output differs from v0.5.0 on seven configs and
-# matches on three (fast_implementer, moe_implementer, glimmer). flashnext's
-# long-prompt decode on v0.7.0 returned no tokens on the raw /completion
-# bench (a 22K-token source file as the prompt), a bench-without-template
-# artefact: through the chat path it matched the 122B's wall at depth
-# (DEV-934). The 122B row is Qwen3.5-122B, retired by DEV-935; flashnext
-# serves deep_reviewer and synthesizer since then.
+# llama-server v1.1.1 (upstream 1579b0254, built with CUDA 13.2 for sm_120,
+# no local patch) serves every config below. It is the first tag that knows
+# the qwen4 tokenizer (74e7f4465), which Qwen4-35B-A3B needs, and it adds
+# --moe-cache-cpu-share, without which an expert cache only slows a cpu_moe
+# config down. Each config was measured on v0.7.0 and v1.1.1 back to back on
+# 2026-12-04 (DEV-979), on the argv LlamaServerManager builds, with the
+# desktop holding about 1.2 GiB (read the free figures as deltas). Decode
+# tok/s, short (116-token) prompt / ~22K-token prompt, then MiB free after
+# load, all without an expert cache:
+#   implementer      61.2 / 60.5   1698    (v0.7.0: 62.6 / 56.3  1528)
+#   ornith           67.7 / 65.9   1255    (v0.7.0: 64.5 / 60.3  1258)
+#   deep_implementer 23.9 / 22.9   5459    (v0.7.0: 23.3 / 21.9  5465)
+#   fast_implementer 57.7 / 42.3   1394    (v0.7.0: 55.7 / 41.9  1397)
+#   deep_reviewer    22.0 /  --    5616    (v0.7.0: 19.6 /  --   4747)
+#   moe_implementer  11.2 /  9.5   1474    (v0.7.0: 10.2 /  9.2  1531)
+#   dense_architect  23.7 / 17.0    845    (v0.7.0: 24.7 / 18.1   431)
+#   qwen38_architect 20.8 / 15.7   1622    (v0.7.0: 21.0 / 16.5  1188)
+#   glimmer          13.1 / 11.1   1255    (v0.7.0: 13.3 / 11.3  1260)
+# Prefill is 2-16% faster on every config. Decode is mixed: the reviewer
+# gains 12% and moe_implementer 9%, while the two 27B architects lose 1-6%
+# and gain ~420 MiB of headroom each (the planner's cushion doubles, DEV-941).
+# Greedy output differs from v0.7.0 on eight configs and matches on glimmer.
+# The reviewer's long-prompt decode reads "--" because the raw /completion
+# bench returns no tokens for flashnext on a 22K source file, a bench artefact
+# (DEV-934). Expert caches are set per config below, where one measured faster.
 
 
 # Root for model weights. Every model config also has its own MODEL_PATH_*
@@ -195,11 +191,21 @@ _MOE_30B_FAST = _create_model_config(
 # 2026-10-21); v0.5.0 had needed 256 MiB more than v0.4.1.
 # --swa-full enables prompt cache reuse (avoids full re-prefill each turn).
 # n_batch/n_ubatch=4096 for faster prefill (8 GB headroom supports large batches).
+# Expert cache (DEV-979, v1.1.1): 3,456 MiB of the hottest experts on the GPU,
+# with 95% of cache misses computed on the CPU from the host experts instead of
+# uploaded. Without the CPU share, a cache this small mostly misses and every
+# miss crosses PCIe, which made decode 35-65% SLOWER on v0.7.0. Measured back
+# to back on v1.1.1, 512-token decode from a cold cache: 19.5 / 19.5 tok/s
+# without it, 27.0 / 24.9 with it, 2,107 MiB free after load. Upstream's
+# moe-cache-tune.py measured 40.6 tok/s warm over a few thousand tokens and
+# picked these two values. The cache is allocated at load, so the admission
+# check's recorded footprint includes it.
 _MOE_80B_Q8 = _create_model_config(
     'MODEL_PATH_80B_Q8',
     f'{_MODELS_ROOT}/unsloth/Qwen3-Coder-Next-GGUF/Q8_0/Qwen3-Coder-Next-Q8_0-00001-of-00003.gguf',
     48, 262144, 4096,
-    server_extra_args=['--chat-template', 'chatml', '--swa-full'],
+    server_extra_args=['--chat-template', 'chatml', '--swa-full',
+                       '--moe-cache-mib', '3456', '--moe-cache-cpu-share', '0.95'],
     logit_bias=[[151657, -100.0], [151658, -100.0]],
     cpu_moe=True, n_ubatch=4096,
 )
@@ -267,6 +273,9 @@ _MOE_80B_Q8 = _create_model_config(
 # Bumping to 98K Q4_0: ~6,588 MiB KV → ~1 GB free. Tight but fits.
 # Q5_0 cache OOM at ngl=62 (10 GB compute buffer). Staying at Q4_0.
 # MiniMax has less headroom (4.8 GB) — use 2048 ubatch (conservative)
+# No expert cache (DEV-979): with ~1,470 MiB free after load there is no room
+# for one. A 256 MiB cache with no CPU share decoded at 3.6 tok/s against
+# 11.2 without, and a 0.5 share failed to create its context.
 _MOE_230B = _create_model_config(
     'MODEL_PATH_230B',
     f'{_MODELS_ROOT}/unsloth/MiniMax-M2.5-GGUF/Q4_K_M/MiniMax-M2.5-Q4_K_M-00001-of-00004.gguf',
@@ -286,8 +295,8 @@ _MOE_230B = _create_model_config(
 # over cost. 125B MoE (512 experts, 10 used, 640-wide) plus a 51B n-gram
 # embedding table, 6B active per token; arch qwen4exp, 48 blocks,
 # full_attention_interval=4 so 12 blocks keep a KV cache (2 KV heads) and 36
-# hold DeltaNet state; 262144 native context. Served by llama-server v0.7.0,
-# which carries the upstream qwen4exp fix (#29751) and its MTP (#29761).
+# hold DeltaNet state; 262144 native context. Served by llama-server v1.1.1
+# (the qwen4exp fix #29751 and its MTP #29761 arrived in v0.7.0).
 # Licence is qwen-community-1.0, not Apache; Keith accepted it 2026-10-21 for
 # this non-commercial use.
 #
@@ -312,11 +321,16 @@ _MOE_230B = _create_model_config(
 # every prompt, and the server retries a reasoning-only completion once with
 # enable_thinking off (llama_server.proxy_sync). The DEV-934 eval ran 8 of 8
 # with neither a 502 nor a fallback.
+# Expert cache (DEV-979, v1.1.1): the same treatment as _MOE_80B_Q8. Measured
+# back to back, 512-token decode from a cold cache: 19.9 tok/s without it,
+# 22.3 with 1,728 MiB, 25.0 with 3,456 MiB (2,099 MiB free after load), all
+# at a 0.95 CPU share. moe-cache-tune.py predicted 25.5 warm at 3,456.
 _MOE_FLASHNEXT = _create_model_config(
     'MODEL_PATH_FLASHNEXT',
     f'{_MODELS_ROOT}/unsloth/Qwen3.8-Flash-Next-GGUF/UD-Q4_K_XL/Qwen3.8-Flash-Next-UD-Q4_K_XL-00001-of-00004.gguf',
     49, 131072, 2048,
-    server_extra_args=['--jinja', '--reasoning-format', 'none', '--swa-full'],
+    server_extra_args=['--jinja', '--reasoning-format', 'none', '--swa-full',
+                       '--moe-cache-mib', '3456', '--moe-cache-cpu-share', '0.95'],
     cpu_moe=True, n_ubatch=2048,
     escape_in_prompt={'<think>': '< think >', '</think>': '< /think >'},
 )
@@ -722,7 +736,7 @@ AGENTS = {
         executor=True
     ),
     'deep_implementer': _create_agent_config(
-        'Implementer — Coder-Next Q8_0 (3B/80B MoE, 256K ctx Q8_0, ngl=48 cpu_moe, deep reasoning)',
+        'Implementer — Coder-Next Q8_0 (3B/80B MoE, 256K ctx Q8_0, ngl=48 cpu_moe, expert cache 3456 MiB at 0.95 CPU share, deep reasoning)',
         _IMPLEMENTER_SYSTEM_PROMPT,
         _MOE_80B_Q8,
         executor=True
@@ -736,7 +750,7 @@ AGENTS = {
     # Reviewer rung (DEV-935). reasoning_effort=medium as in DEV-928 and the
     # DEV-930/934 eval arm: the 3.8 line overthinks at the template default.
     'deep_reviewer': _create_agent_config(
-        'Reviewer — Qwen3.8-Flash-Next UD-Q4_K_XL (6B/125B+51B MoE, 128K ctx Q8_0, ngl=49 cpu_moe, reasoning_effort=medium, deep judgment)',
+        'Reviewer — Qwen3.8-Flash-Next UD-Q4_K_XL (6B/125B+51B MoE, 128K ctx Q8_0, ngl=49 cpu_moe, expert cache 3456 MiB at 0.95 CPU share, reasoning_effort=medium, deep judgment)',
         _REVIEWER_SYSTEM_PROMPT,
         _MOE_FLASHNEXT,
         executor=True,
@@ -750,7 +764,7 @@ AGENTS = {
     # (DEV-935) on a synthesis-shaped parse check, not a replay eval;
     # DEV-902's replay eval still decides the slot on its own merits.
     'synthesizer': _create_agent_config(
-        'Synthesizer — Qwen3.8-Flash-Next UD-Q4_K_XL (6B/125B+51B MoE, 128K ctx Q8_0, ngl=49 cpu_moe, reasoning_effort=medium, same model as deep_reviewer)',
+        'Synthesizer — Qwen3.8-Flash-Next UD-Q4_K_XL (6B/125B+51B MoE, 128K ctx Q8_0, ngl=49 cpu_moe, expert cache 3456 MiB at 0.95 CPU share, reasoning_effort=medium, same model as deep_reviewer)',
         _SYNTHESIZER_SYSTEM_PROMPT,
         _MOE_FLASHNEXT,
         executor=True,
