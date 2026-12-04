@@ -464,6 +464,42 @@ _MOE_ORNITH = _create_model_config(
     repeat_penalty=1.05,
 )
 
+# QWEN4-35B-A3B UD-Q4_K_XL (DEV-979) — eval-only challenger to `implementer`
+# and `fast_implementer`. Apache-2.0, arch qwen4exp: 35B/3B MoE plus an 11.5 GB
+# per-layer token table (shard 2, kept on the CPU like Flash-Next's) and a
+# separate MTP head file (not wired). Needs llama-server v1.1.1: v0.7.0 does not
+# know the qwen4 pre-tokenizer. Its template takes reasoning_effort xhigh, high
+# (default), low or off and answers HTTP 500 to `medium`, so this agent passes
+# none. n_cpu_moe sweep on v1.1.1, 2026-12-04, desktop ~0.6 GiB: 30 -> 4,475
+# MiB free, 40.7 / 36.9 tok/s; 28 -> 3,351, 41.9 / 37.6; 26 -> 2,227, 41.9 /
+# 38.6; 24 -> 1,103 (below the 1,400 swap floor), 45.4 / 39.0. 22 does not
+# load (compute buffer OOM).
+_MOE_QWEN4 = _create_model_config(
+    'MODEL_PATH_QWEN4',
+    f'{_MODELS_ROOT}/unsloth/Qwen4-35B-A3B-GGUF/UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf',
+    41, 65536, 4608,
+    server_extra_args=['--jinja', '--reasoning-format', 'none', '--swa-full'],
+    type_k=8, type_v=8,
+    cpu_moe=True, n_cpu_moe=26, n_ubatch=4608,
+    repeat_penalty=1.05,
+)
+
+# ORNITH-1.5-122B Q4_K_M (DEV-979) — eval-only challenger to `moe_implementer`
+# and the synthesizer arm. MIT, arch qwen35moe (the Qwen3.5-122B-A10B shape, ~10B
+# active), 75.8 GB; the rung is the retired 122B's at 128K, with the 35B
+# Ornith's --reasoning-budget. On v1.1.1, 2026-12-04: all experts on the CPU
+# 7,561 MiB free, 16.6 / 15.1 tok/s (MiniMax M2.5: 11.2 / 9.5); n_cpu_moe 44
+# 1,585 free, 17.8 / 16.1; 40 does not load. An expert cache is the better use
+# of the free VRAM if it wins.
+_MOE_ORNITH122 = _create_model_config(
+    'MODEL_PATH_ORNITH122',
+    f'{_MODELS_ROOT}/ornith-ai/Ornith-1.5-122B-GGUF/Ornith-1.5-122B-Q4_K_M.gguf',
+    49, 131072, 4096,
+    server_extra_args=['--jinja', '--reasoning-format', 'none', '--swa-full',
+                       '--reasoning-budget', '4096'],
+    cpu_moe=True, n_ubatch=3072,
+)
+
 # Ornith-1.5 is back ON EVAL as _MOE_ORNITH below (DEV-929). The 1.0 record:
 # Retired 2026-07-14: _MOE_ORNITH (Ornith-1.0-35B Q4_K_M, DeepReinforce, MIT)
 # backed an `ornith` agent added ON EVAL in DEV-88 to test the lab's self-
@@ -733,6 +769,22 @@ AGENTS = {
         'Implementer — Ornith-1.5-35B-A3B Q4_K_M (3B/35B MoE, 64K ctx Q8_0, ngl=41 n_cpu_moe=20, --reasoning-budget 4096, retry-only since DEV-931)',
         _IMPLEMENTER_SYSTEM_PROMPT,
         _MOE_ORNITH,
+        executor=True
+    ),
+    # Eval-only arms (DEV-979): in AGENTS so eval_agents.py and
+    # replay_synthesis.py can name them, and in no rotation, allowed list or
+    # tier, so the pipeline never picks them. Same prompt and executor wiring
+    # as the slot each challenges, so the model is the only variable.
+    'qwen4': _create_agent_config(
+        'Implementer — Qwen4-35B-A3B UD-Q4_K_XL (3B/35B MoE, 64K ctx Q8_0, ngl=41 n_cpu_moe=26, eval-only since DEV-979)',
+        _IMPLEMENTER_SYSTEM_PROMPT,
+        _MOE_QWEN4,
+        executor=True
+    ),
+    'ornith122': _create_agent_config(
+        'Implementer — Ornith-1.5-122B Q4_K_M (~10B/125B MoE, 128K ctx Q8_0, ngl=49 cpu_moe, --reasoning-budget 4096, eval-only since DEV-979)',
+        _IMPLEMENTER_SYSTEM_PROMPT,
+        _MOE_ORNITH122,
         executor=True
     ),
     'deep_implementer': _create_agent_config(
