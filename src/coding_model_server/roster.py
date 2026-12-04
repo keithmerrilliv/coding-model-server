@@ -491,13 +491,30 @@ _MOE_QWEN4 = _create_model_config(
 # 7,561 MiB free, 16.6 / 15.1 tok/s (MiniMax M2.5: 11.2 / 9.5); n_cpu_moe 44
 # 1,585 free, 17.8 / 16.1; 40 does not load. An expert cache is the better use
 # of the free VRAM if it wins.
+# Sampling and prompt, from the first eval (2026-12-05, 8 tasks; probe in
+# ~/Dev/dev979/probe_ornith_rp.py):
+# * repeat_penalty 1.05, the Ornith family's value. At the 1.15 default,
+#   3 of 3 control prompts degenerated into synonym chains or stopped after a
+#   one-line preamble; at 1.05 none did.
+# * --reasoning-budget 8192. It reasons 4-7k tokens on these tasks, so at
+#   4096 the forced close landed mid-thought and the turn ended with an empty
+#   answer (2 of 8).
+# * <think> and </think> are single tokens (248068/248069), so a quoted tag
+#   in a prompt closes the reasoning early: the DEV-934 escape, as on
+#   Flash-Next.
+# * <tool_call> and </tool_call> (248058/248059) are banned, as on the Qwen3
+#   rungs: after thinking it called tools in its native format instead of
+#   the pipeline's markers (2 of 8).
 _MOE_ORNITH122 = _create_model_config(
     'MODEL_PATH_ORNITH122',
     f'{_MODELS_ROOT}/ornith-ai/Ornith-1.5-122B-GGUF/Ornith-1.5-122B-Q4_K_M.gguf',
     49, 131072, 4096,
     server_extra_args=['--jinja', '--reasoning-format', 'none', '--swa-full',
-                       '--reasoning-budget', '4096'],
+                       '--reasoning-budget', '8192'],
+    logit_bias=[[248058, -100.0], [248059, -100.0]],
     cpu_moe=True, n_ubatch=3072,
+    repeat_penalty=1.05,
+    escape_in_prompt={'<think>': '< think >', '</think>': '< /think >'},
 )
 
 # Ornith-1.5 is back ON EVAL as _MOE_ORNITH below (DEV-929). The 1.0 record:
@@ -782,7 +799,7 @@ AGENTS = {
         executor=True
     ),
     'ornith122': _create_agent_config(
-        'Implementer — Ornith-1.5-122B Q4_K_M (~10B/125B MoE, 128K ctx Q8_0, ngl=49 cpu_moe, --reasoning-budget 4096, eval-only since DEV-979)',
+        'Implementer — Ornith-1.5-122B Q4_K_M (~10B/125B MoE, 128K ctx Q8_0, ngl=49 cpu_moe, --reasoning-budget 8192, eval-only since DEV-979)',
         _IMPLEMENTER_SYSTEM_PROMPT,
         _MOE_ORNITH122,
         executor=True
