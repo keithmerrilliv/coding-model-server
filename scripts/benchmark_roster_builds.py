@@ -86,8 +86,11 @@ def _complete(prompt: str, npred: int, timeout: int) -> dict:
 
 
 def measure(binary: str, libdir: str, model_config: dict, long_prompt: str,
-            tag: str, npred: int, max_used: int) -> dict:
-    argv = production_argv(binary, model_config)
+            tag: str, npred: int, max_used: int,
+            extra_args: list[str] | None = None) -> dict:
+    # extra_args lets a sweep (benchmark_moe_cache.py) vary one flag on top of
+    # the production argv without a second copy of this spawn-and-measure loop.
+    argv = production_argv(binary, model_config) + (extra_args or [])
     env = dict(os.environ, LD_LIBRARY_PATH=libdir)
     log_path = f"/tmp/llama-bench-{tag}.log"
     with open(log_path, "w") as log:

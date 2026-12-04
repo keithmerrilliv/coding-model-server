@@ -47,6 +47,7 @@ Run Python scripts from the repo root with `venv/bin/python scripts/<name>`.
 | `benchmark_prefill.py`, `benchmark_decode.py` | Prefill and decode speed through the real server path. |
 | `benchmark_builds.py` | A/B two `llama-server` builds on the same model and flags. |
 | `benchmark_roster_builds.py --new DIR [--agents …]` | Measures every roster model on `tools/` and on the build in `DIR`, each with the exact argv production passes it. Records VRAM, free VRAM, prefill and decode speed on a short prompt and a ~26K-token one, and temperature-0 output parity. Refuses to spawn while the card is in use. Run it before any llama.cpp upgrade. |
+| `benchmark_moe_cache.py [--agents …] [--sizes …]` | Sweeps `--moe-cache-mib` (the GPU cache for experts `cpu_moe` keeps in host RAM) on the production argv of each CPU-expert rung, and stops growing the cache once free VRAM falls below `--floor-mib`. Same measurements as `benchmark_roster_builds.py`. On build 573 (2026-12-04) every size slowed decode (DEV-979); rerun it after a llama.cpp upgrade. |
 | `_llama_bench.py` | Shared harness for the benchmarks above. |
 | `sweep_cpu_moe.py` | Sweeps `--n-cpu-moe` per agent to find each model's expert-offload point. |
 | `eval_agents.py` + `eval_tasks.json` | Blind, counterbalanced head-to-head between two agents, scored by an external judge. |
