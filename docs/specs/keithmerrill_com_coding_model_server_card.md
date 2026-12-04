@@ -340,8 +340,9 @@ fail. C1, C4, C6 and C7 pass on `main` and guard against regressions.
    `<label> →`, `target="_blank"` and `rel="noopener noreferrer"`, in array order.
 6. **C6:** a project without `links` renders no anchor.
 7. **C7:** a project with `links: []` renders no anchor.
-8. The whole suite passes under `vitest run`, including the untouched
-   `lib/treeGeometry.test.ts` (8 tests), for 15 in all on the full tree.
+8. The whole suite passes under `vitest run`. In the pipeline's sandbox that is 7 tests
+   (the change-surface files only). On the full tree at merge it is 15, including the
+   untouched `lib/treeGeometry.test.ts` (8).
 
 ## test_strategy
 
