@@ -226,10 +226,10 @@ for method, prefill figures, and the caveat about raw-vs-proxy numbers).
 | Agent | Role | Model | Active/Total | Context | KV | GPU offload | Decode tok/s |
 |-------|------|-------|--------------|---------|-----|-------------|-----:|
 | `implementer` | Default implementation | Qwen3.6-35B-A3B UD-Q4_K_M | 3B/35B | 64K | Q8_0 | ngl 41, n_cpu_moe 22 (DEV-940) | 73.6 ‡ |
-| `deep_implementer` | Deep reasoning | Qwen3-Coder-Next Q8_0 | 3B/80B | 256K | Q8_0 | ngl 48, cpu_moe | 26.9 |
+| `deep_implementer` | Deep reasoning | Qwen3-Coder-Next Q8_0 | 3B/80B | 256K | Q8_0 | ngl 48, cpu_moe, expert cache 3456 MiB at 0.95 CPU share (DEV-979) | 27.0 ¶ |
 | `fast_implementer` | Fast implementation | Qwen3-Coder-30B Q4_K_M | 3B/30B | 64K | Q8_0 | ngl 49, n_cpu_moe 26 | 58.2 |
-| `deep_reviewer` | Reviewer (DEV-935) | Qwen3.8-Flash-Next UD-Q4_K_XL | 6B/125B + 51B n-gram | 128K | Q8_0 | ngl 49, cpu_moe, `reasoning_effort=medium` | 24.4 ‡ |
-| `synthesizer` | Synthesis and its repair round | Qwen3.8-Flash-Next UD-Q4_K_XL (shares `deep_reviewer`'s process) | 6B/125B + 51B n-gram | 128K | Q8_0 | ngl 49, cpu_moe, `reasoning_effort=medium` | 24.4 ‡ |
+| `deep_reviewer` | Reviewer (DEV-935) | Qwen3.8-Flash-Next UD-Q4_K_XL | 6B/125B + 51B n-gram | 128K | Q8_0 | ngl 49, cpu_moe, expert cache 3456 MiB at 0.95 CPU share (DEV-979), `reasoning_effort=medium` | 25.0 ¶ |
+| `synthesizer` | Synthesis and its repair round | Qwen3.8-Flash-Next UD-Q4_K_XL (shares `deep_reviewer`'s process) | 6B/125B + 51B n-gram | 128K | Q8_0 | ngl 49, cpu_moe, expert cache 3456 MiB at 0.95 CPU share (DEV-979), `reasoning_effort=medium` | 25.0 ¶ |
 | `dense_architect` | Planner | Qwen3.6-27B MTP Q4_K_M (dense) | 27B dense | 64K | Q4_0 | ngl 66, **n_cpu_ffn 33**, MTP speculative decode | 17.4 † |
 | `moe_implementer` | Implementation | MiniMax M2.5 Q4_K_M | 10B/230B | 116K | Q4_0 | ngl 62, cpu_moe | 11.2 |
 | `glimmer_implementer` | Retry-only implementation | Muse-Glimmer-30B UD-Q4_K_XL | 3B/30B | 64K | Q4_0 | ngl 40, `--swa-full` | 13.2 § |
@@ -245,6 +245,12 @@ comparable to it — re-measuring the roster on one basis is
 
 § From the DEV-727 re-sweep, which drove llama-server directly rather than
 through the proxy, so it reads a little high against the other rows.
+
+¶ Short-prompt decode on llama-server v1.1.1 with the expert cache, 512 tokens
+from a cold cache ([DEV-979](https://keith-merrill4.atlassian.net/browse/DEV-979),
+2026-12-04). The same bench without the cache read 19.5 (`deep_implementer`)
+and 19.9 (`deep_reviewer`). Upstream's `moe-cache-tune.py` measured 40.6 and
+about 25 warm over a few thousand tokens.
 
 ‡ Short-prompt decode on llama-server v0.7.0 (DEV-933 benchmark, 2026-10-21);
 the 122B it replaced read 20.6 on the same bench. Through the chat path the
