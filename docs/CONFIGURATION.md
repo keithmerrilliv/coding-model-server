@@ -400,8 +400,17 @@ _MY_MODEL = _create_model_config(
     logit_bias=None,                 # Token bans: [[token_id, -100.0], ...]
     escape_in_prompt=None,           # {literal: replacement} rewritten in every prompt message (DEV-934)
     draft=None,                      # Speculative-decode draft model (dict)
+    sampling=None,                   # {temperature, top_p, top_k, min_p, presence_penalty, frequency_penalty} (DEV-989)
 )
 ```
+
+`sampling` is a model's own sampling, normally its publisher's recommendation.
+It **replaces** what the caller sends for that model: the pipeline sends
+temperature 0.2 to every agent and `eval_agents.py` sends 0.0. So a model with
+a `temperature` here is sampled even in an eval, and one eval run of it is a
+single draw. Repeat the run before reading a result. An unknown key is
+refused when the roster loads, rather than being silently ignored by
+llama-server.
 
 There is **no `backend` parameter** — every model runs on the `llama-server`
 subprocess (port 8081, `tools/llama-server`). The in-process llama-cpp-python

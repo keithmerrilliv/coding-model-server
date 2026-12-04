@@ -1586,6 +1586,10 @@ class LlamaServerManager:
             # Ban model-specific native tool tokens to prevent format corruption.
             "logit_bias": mc.get('logit_bias', []),
         }
+        # A model's own sampling (DEV-989) replaces the caller's: the
+        # pipeline's temperature is one figure for every agent, and a
+        # publisher's recommendation is a property of the model.
+        payload.update(mc.get('sampling') or {})
         if tools:
             payload["tools"] = tools
             # The chatml/logit_bias workaround for marker-only models bans the
