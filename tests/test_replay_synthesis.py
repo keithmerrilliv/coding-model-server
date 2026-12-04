@@ -7,6 +7,7 @@ one written after, and a release gate that records the synthesis passed.
 """
 import importlib.util
 import json
+import logging
 import os
 import sqlite3
 import subprocess
@@ -201,11 +202,14 @@ def _commit_at(root, when, message):
 
 
 def test_a_self_target_overlay_is_the_pinned_commit_both_halves(archive, tmp_path,
-                                                               monkeypatch):
+                                                               monkeypatch, caplog):
     """The overlay's src/ AND the tree the existing tests come from are read at
     the commit synthesis ran against (main as of 2026-09-01 here), never at
-    HEAD. The repository is a throwaway one with backdated commits: CI checks
-    out one commit deep, so the real history cannot stand in for it."""
+    HEAD, and the replay log names that commit for each half (DEV-988: the
+    runner's own line names the live HEAD). The repository is a throwaway one
+    with backdated commits: CI checks out one commit deep, so the real history
+    cannot stand in for it."""
+    caplog.set_level(logging.INFO, logger="replay_synthesis")
     root, spec_id = archive
     repo = tmp_path / rs.REPO.name
     (repo / "src" / "pkg").mkdir(parents=True)
@@ -241,6 +245,10 @@ def test_a_self_target_overlay_is_the_pinned_commit_both_halves(archive, tmp_pat
         row = _replay(root, tmp_path)
     assert row["pinned_ref"]
     assert seen == {"old_src": True, "new_src": False, "old_test": True, "new_test": False}
+    pinned = [r.getMessage() for r in caplog.records
+              if r.getMessage().startswith("replay: overlay ")]
+    assert [m.split()[2] for m in pinned] == ["src/", "tree"]
+    assert all(f"archived at {row['pinned_ref'][:12]} " in m for m in pinned), pinned
 
 
 def test_the_scratch_database_holds_only_what_preceded_synthesis(archive, tmp_path):

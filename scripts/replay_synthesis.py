@@ -277,6 +277,17 @@ def archive_at(repo_root: Path, ref: str, into: Path, *, only: str | None = None
         tar.extractall(path=into, members=members, filter="data")
 
 
+def _archive_pinned(repo_root: Path, ref: str, into: Path, half: str, **kw) -> None:
+    """:func:`archive_at`, saying so in the log. The test runner logs the
+    overlay as "built from HEAD <sha>" with the live tree's sha whoever did
+    the extraction, so in a replay log that line names a commit the tests
+    never ran at; this line, just before it, names the one they did (DEV-988)."""
+    archive_at(repo_root, ref, into, **kw)
+    logger.info("replay: overlay %s archived at %s (pinned: main before synthesis "
+                "started); the runner's \"built from HEAD\" line that follows names "
+                "the live tree, not this overlay", half, ref[:12])
+
+
 # ── one replay ───────────────────────────────────────────────────────────────
 
 def prompt_hash(messages) -> str:
@@ -385,11 +396,12 @@ def replay(syn: Synthesis, agent: str, scratch: Path, *,
                 # src/ ran today's tests against the old source.
                 stack.enter_context(mock.patch.object(
                     test_runner, "_extract_committed_src",
-                    lambda root, into: archive_at(root, ref, into, only="src")))
+                    lambda root, into: _archive_pinned(root, ref, into, "src/",
+                                                       only="src")))
                 stack.enter_context(mock.patch.object(
                     test_runner, "_extract_committed_tree",
-                    lambda root, into, skip=("src/",): archive_at(root, ref, into,
-                                                                  skip=skip)))
+                    lambda root, into, skip=("src/",): _archive_pinned(
+                        root, ref, into, "tree", skip=skip)))
             try:
                 passed, _output = d._run_synthesis(
                     db, spec, impl_task, spec_dir, framework, framework_opts)
