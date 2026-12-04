@@ -51,6 +51,10 @@ _MODELS_ROOT = os.getenv(
     "CODING_MODEL_MODELS_ROOT", str(Path.home() / ".lmstudio" / "models")
 )
 
+# The llama-server request fields a model config's `sampling` block may set.
+SAMPLING_KEYS = frozenset({"temperature", "top_p", "top_k", "min_p",
+                           "presence_penalty", "frequency_penalty"})
+
 
 # ============================================================================
 
@@ -58,7 +62,7 @@ def _create_model_config(path_env, path_default, n_gpu_layers, n_ctx=32768, n_ba
                          server_extra_args=None, logit_bias=None, type_k=8, type_v=8,
                          repeat_penalty=1.15, repeat_last_n=256, cpu_moe=False,
                          n_cpu_moe=None, n_cpu_ffn=None, n_ubatch=512, draft=None,
-                         escape_in_prompt=None):
+                         escape_in_prompt=None, sampling=None):
     """Helper function to create standardized model configurations.
 
     Args:
@@ -87,6 +91,13 @@ def _create_model_config(path_env, path_default, n_gpu_layers, n_ctx=32768, n_ba
             draft_max (int, default 4)
             draft_min (int, default 1)
             draft_p_min (float, default 0.75)
+        sampling: Optional dict of llama-server sampling fields (keys in
+            SAMPLING_KEYS) sent with every request to this model, REPLACING
+            what the caller asked for. For a publisher's recommended sampling,
+            which belongs to the model rather than to the call site: the
+            pipeline sends temperature 0.2 to every agent and the eval 0.0.
+            A model with a temperature here is sampled even by the eval, so a
+            single eval run of it is one draw, not its result (DEV-989).
     """
     config = {
         'path': os.getenv(path_env, path_default),
@@ -111,6 +122,14 @@ def _create_model_config(path_env, path_default, n_gpu_layers, n_ctx=32768, n_ba
         config['escape_in_prompt'] = dict(escape_in_prompt)
     if draft is not None:
         config['draft'] = draft
+    if sampling:
+        # A misspelt key would reach llama-server as an unknown field and be
+        # ignored, so the model would quietly run at the caller's sampling.
+        unknown = set(sampling) - SAMPLING_KEYS
+        if unknown:
+            raise ValueError(f"{path_env}: unknown sampling key(s) {sorted(unknown)}; "
+                             f"allowed: {sorted(SAMPLING_KEYS)}")
+        config['sampling'] = dict(sampling)
     return config
 
 
@@ -461,7 +480,21 @@ _MOE_ORNITH = _create_model_config(
                        '--reasoning-budget', '4096'],
     type_k=8, type_v=8,
     cpu_moe=True, n_cpu_moe=20, n_ubatch=4608,
-    repeat_penalty=1.05,
+    # The publisher's sampling (DEV-989): the 35B card's "temperature=0.6,
+    # top_p=0.95, top_k=20", completed by the family's precise-coding recipe
+    # on the 122B card (min_p 0.0, presence_penalty 0.0, repetition_penalty
+    # 1.0). Without it the model ran at the pipeline's temperature 0.2,
+    # llama.cpp's min_p 0.05 and repeat_penalty 1.05.
+    repeat_penalty=1.0,
+    sampling={'temperature': 0.6, 'top_p': 0.95, 'top_k': 20, 'min_p': 0.0,
+              'presence_penalty': 0.0},
+    # Ornith-1.5's tokenizer is Qwen3.5's, so <think>/</think> are single
+    # tokens (248068/248069) that a quoted tag closes early, and its native
+    # <tool_call>/</tool_call> (248058/248059) replace the pipeline's markers.
+    # Both showed on the 122B in DEV-979; the remedies are Flash-Next's DEV-934
+    # escape and the Qwen3 rungs' token ban.
+    escape_in_prompt={'<think>': '< think >', '</think>': '< /think >'},
+    logit_bias=[[248058, -100.0], [248059, -100.0]],
 )
 
 # QWEN4-35B-A3B UD-Q4_K_XL (DEV-979) — eval-only challenger to `implementer`
@@ -783,7 +816,7 @@ AGENTS = {
     # not in ALLOWED_IMPLEMENTER_AGENTS or TIER_TO_IMPLEMENTER; retry_policy
     # says why. Being in AGENTS arms the DEV-676 window fit check for it.
     'ornith': _create_agent_config(
-        'Implementer — Ornith-1.5-35B-A3B Q4_K_M (3B/35B MoE, 64K ctx Q8_0, ngl=41 n_cpu_moe=20, --reasoning-budget 4096, retry-only since DEV-931)',
+        'Implementer — Ornith-1.5-35B-A3B Q4_K_M (3B/35B MoE, 64K ctx Q8_0, ngl=41 n_cpu_moe=20, --reasoning-budget 4096, publisher sampling temp 0.6 top_k 20, retry-only since DEV-931)',
         _IMPLEMENTER_SYSTEM_PROMPT,
         _MOE_ORNITH,
         executor=True
