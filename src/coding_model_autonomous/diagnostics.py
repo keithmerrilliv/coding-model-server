@@ -716,14 +716,91 @@ class TestSummary:
     # Kept apart from the name lists so `executed` stays a real number instead
     # of counting a synthesised placeholder as one test.
     unnamed_passed: int = 0
+    # Failures a summary line counts beyond the ones the log names (DEV-984):
+    # a JS runner's default reporter does not always print each failing title.
+    unnamed_failed: int = 0
 
     @property
     def n_passed(self) -> int:
         return len(self.passed) + self.unnamed_passed
 
     @property
+    def n_failed(self) -> int:
+        return len(self.failed) + self.unnamed_failed
+
+    @property
     def executed(self) -> int:
-        return self.n_passed + len(self.failed)
+        return self.n_passed + self.n_failed
+
+
+# DEV-984: the JavaScript runners. None prints a banner like xcodebuild's, so
+# the verdict is read from the summary block each ends with; and each counts
+# its tests there, so the counts come from the same place. Without these a
+# green vitest run reached the release gate headed "No test results found in
+# the output", directly above a log tail that said 7 of 7 passed.
+#
+#   vitest    Test Files  1 failed | 1 passed (2)
+#                  Tests  2 failed | 5 passed (7)
+#   jest      Tests:       1 failed, 5 passed, 6 total
+#   node:test # pass 34 / # fail 0 (TAP footer)
+VITEST_COUNTS_RE = re.compile(
+    r"^[ \t]*(Test Files|Tests)[ \t]+(.+?)[ \t]*\(\d+\)[ \t]*$", re.MULTILINE)
+JEST_COUNTS_RE = re.compile(
+    r"^(Test Suites|Tests):[ \t]+(.+?),?[ \t]*\d+ total[ \t]*$", re.MULTILINE)
+JS_OUTCOME_COUNT_RE = re.compile(r"(\d+)\s+(passed|failed)\b")
+NODE_TEST_COUNT_RE = re.compile(r"^# (pass|fail) (\d+)[ \t]*$", re.MULTILINE)
+# A failing test's own line: vitest ` × title 5ms` and ` FAIL  file > title`,
+# jest `  ● suite › title`, TAP `not ok 3 - title`.
+JS_FAILED_NAME_RES = (
+    re.compile(r"^[ \t]*[×✗✖][ \t]+(.+?)(?:[ \t]+\d+(?:\.\d+)?m?s)?[ \t]*$",
+               re.MULTILINE),
+    re.compile(r"^[ \t]*FAIL[ \t]+(\S.*? > .+?)[ \t]*$", re.MULTILINE),
+    re.compile(r"^[ \t]*●[ \t]+(.+? › .+?)[ \t]*$", re.MULTILINE),
+    re.compile(r"^[ \t]*not ok \d+ - (.+?)[ \t]*$", re.MULTILINE),
+)
+
+
+JS_TEST_FILE_NAME_RE = re.compile(r"\.[cm]?[jt]sx?$")
+
+
+def _summarize_js_run(text: str, s: "TestSummary") -> None:
+    """Fill *s* from a vitest, jest or node:test summary, when there is one."""
+    counts = {"passed": 0, "failed": 0}
+    blocks = VITEST_COUNTS_RE.findall(text) or JEST_COUNTS_RE.findall(text)
+    # A file that fails to load is a failed run with no failed test, so the
+    # verdict reads both lines and the counts only the tests' own.
+    any_failed = False
+    for label, outcomes in blocks:
+        for n, outcome in JS_OUTCOME_COUNT_RE.findall(outcomes):
+            if outcome == "failed" and int(n):
+                any_failed = True
+            if label == "Tests":
+                counts[outcome] += int(n)
+    if not blocks:
+        tap = {k: int(n) for k, n in NODE_TEST_COUNT_RE.findall(text)}
+        if not tap:
+            return
+        counts = {"passed": tap.get("pass", 0), "failed": tap.get("fail", 0)}
+        any_failed = counts["failed"] > 0
+    if not any_failed and not counts["passed"]:
+        return  # a summary with nothing run is not a verdict (DEV-104)
+
+    names: list[str] = []
+    if counts["failed"] or any_failed:
+        for pattern in JS_FAILED_NAME_RES:
+            for name in pattern.findall(text):
+                if name not in names:
+                    names.append(name)
+    if len(names) > counts["failed"]:
+        # TAP reports a failing test and then the file that holds it. When
+        # there are more names than failures, the tests are the ones to show.
+        tests_only = [n for n in names if not JS_TEST_FILE_NAME_RE.search(n)]
+        if len(tests_only) >= counts["failed"]:
+            names = tests_only
+    s.failed.extend(names[:counts["failed"]] if counts["failed"] else [])
+    s.unnamed_failed = max(0, counts["failed"] - len(s.failed))
+    s.unnamed_passed = counts["passed"]
+    s.verdict = "TEST RUN FAILED" if any_failed else "TEST RUN PASSED"
 
 
 def summarize_test_output(output: str) -> TestSummary:
@@ -752,6 +829,8 @@ def summarize_test_output(output: str) -> TestSummary:
         if (m := PYTEST_PASSED_SUMMARY_RE.search(text)):
             # pytest names its failures but only counts its passes.
             s.unnamed_passed = int(m.group(2))
+    if not s.executed and s.verdict is None:
+        _summarize_js_run(ANSI_SGR_RE.sub("", text), s)
 
     seen: set[str] = set()
     for line in COMPILE_ERROR_LINE_RE.findall(text):
@@ -985,7 +1064,7 @@ def read(output: str, framework: str, *, passed: bool,
         diagnostics=tuple(attributed_diagnostics(text)),
         roster=tuple(summary.failed),
         passed=summary.n_passed if counted else None,
-        failed=len(summary.failed) if counted else None,
+        failed=summary.n_failed if counted else None,
         total=summary.executed if counted else None,
         warnings=tuple(parse_build_warnings(text, protected_paths)),
         build_failure=build_failure,

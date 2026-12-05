@@ -38,7 +38,7 @@ summarize_test_output = _diagnostics.summarize_test_output
 
 def _headline(s: TestSummary) -> str:
     if s.verdict and s.executed:
-        counts = f"{s.executed} test(s) executed, {len(s.failed)} failed"
+        counts = f"{s.executed} test(s) executed, {s.n_failed} failed"
         return f"**{s.verdict}** — {counts}"
     if s.verdict:
         # A verdict with no roster is worth saying plainly: it is the shape a
@@ -46,7 +46,7 @@ def _headline(s: TestSummary) -> str:
         return f"**{s.verdict}** — no individual test results in the output"
     if s.executed:
         return (f"**No framework verdict found** — {s.executed} test(s) "
-                f"executed, {len(s.failed)} failed")
+                f"executed, {s.n_failed} failed")
     return "**No test results found in the output**"
 
 
@@ -62,11 +62,14 @@ def render_for_gate(output: str, *, log_path: str | None = None,
     s = summarize_test_output(text)
     lines = ["### Test result\n", _headline(s), ""]
 
-    if s.failed:
+    if s.n_failed:
         lines.append("**Failed:**")
         lines += [f"- `{n}`" for n in s.failed[:max_names]]
         if len(s.failed) > max_names:
             lines.append(f"- …and {len(s.failed) - max_names} more")
+        if s.unnamed_failed:
+            lines.append(f"- {s.unnamed_failed} the output counts but does "
+                         f"not name")
         lines.append("")
     if s.errors:
         lines.append("**Errors:**")

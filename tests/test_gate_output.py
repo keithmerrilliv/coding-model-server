@@ -157,3 +157,158 @@ def test_xcodebuild_and_pytest_verdicts_unchanged_dev774():
     from coding_model_autonomous.gate_output import summarize_test_output
     assert summarize_test_output("** TEST SUCCEEDED **\n" + RUN49_SWIFT_TEST).verdict == "TEST SUCCEEDED"
     assert summarize_test_output("=== 3 passed in 0.1s ===\n").verdict is None
+
+
+# ── DEV-984: the JavaScript runners ─────────────────────────────────────────
+#
+# spec_f66ec284's release gate was headed "No test results found in the
+# output". Directly under that heading its own log tail read "Tests 7 passed
+# (7)". The summary knew XCTest, swift-testing and pytest only, so for every
+# JS or TS target the first line a human read at the last gate contradicted
+# the run.
+
+# Verbatim from spec_f66ec284, colour codes included.
+VITEST_PASS = (
+    "\x1b[1m\x1b[46m RUN \x1b[49m\x1b[22m \x1b[36mv3.2.7 \x1b[39m/work/spec\n\n"
+    " \x1b[32m✓\x1b[39m data/projects.test.ts \x1b[2m(\x1b[22m\x1b[2m4 tests\x1b[22m\x1b[2m)\x1b[22m\x1b[32m 2\x1b[2mms\x1b[22m\x1b[39m\n"
+    " \x1b[32m✓\x1b[39m components/ProjectCard.test.tsx \x1b[2m(\x1b[22m\x1b[2m3 tests\x1b[22m\x1b[2m)\x1b[22m\x1b[32m 15\x1b[2mms\x1b[22m\x1b[39m\n\n"
+    "\x1b[2m Test Files \x1b[22m \x1b[1m\x1b[32m2 passed\x1b[39m\x1b[22m\x1b[90m (2)\x1b[39m\n"
+    "\x1b[2m      Tests \x1b[22m \x1b[1m\x1b[32m7 passed\x1b[39m\x1b[22m\x1b[90m (7)\x1b[39m\n"
+    "\x1b[2m   Start at \x1b[22m 18:34:54\n"
+    "\x1b[2m   Duration \x1b[22m 398ms (transform 40ms, setup 0ms)\n")
+
+VITEST_FAIL = """\
+ RUN  v3.2.7 /work/spec
+
+ ❯ data/projects.test.ts (4 tests | 2 failed) 9ms
+   ✓ C1: every slug is unique 1ms
+   × C2: the first project is this one 4ms
+     → expected 'other' to be 'coding-model-server'
+   × C4: every link is https and labelled 2ms
+ ✓ components/ProjectCard.test.tsx (3 tests) 15ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 2 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  data/projects.test.ts > projects > C2: the first project is this one
+AssertionError: expected 'other' to be 'coding-model-server'
+
+ Test Files  1 failed | 1 passed (2)
+      Tests  2 failed | 5 passed (7)
+"""
+
+VITEST_LOAD_ERROR = """\
+ RUN  v3.2.7 /work/spec
+
+ FAIL  components/ProjectCard.test.tsx [ components/ProjectCard.test.tsx ]
+Error: Failed to resolve import "./ProjectCard"
+
+ Test Files  1 failed | 1 passed (2)
+      Tests  4 passed (4)
+"""
+
+JEST_FAIL = """\
+FAIL src/sum.test.js
+  ● sum › adds negative numbers
+
+    expect(received).toBe(expected)
+
+Test Suites: 1 failed, 1 passed, 2 total
+Tests:       1 failed, 5 passed, 6 total
+Snapshots:   0 total
+Time:        0.41 s
+"""
+
+JEST_PASS = """\
+PASS src/sum.test.js
+Test Suites: 1 passed, 1 total
+Tests:       6 passed, 6 total
+"""
+
+# The shape of spec_96d7e07f: a failing test, then the suite that holds it.
+NODE_TAP_FAIL = """\
+TAP version 13
+# Subtest: Centipede Game Core
+    # Subtest: head hit scoring differential vs body hits
+    not ok 4 - head hit scoring differential vs body hits
+      ---
+      type: 'test'
+      ...
+    # Subtest: reset restores initial conditions
+    not ok 12 - reset restores initial conditions
+    1..17
+not ok 1 - Centipede Game Core
+# Subtest: test/enemies.test.js
+not ok 2 - test/enemies.test.js
+# tests 18
+# suites 1
+# pass 15
+# fail 3
+"""
+
+
+def test_a_green_vitest_run_has_a_verdict_and_counts():
+    s = summarize_test_output(VITEST_PASS)
+    assert (s.verdict, s.executed, s.n_failed) == ("TEST RUN PASSED", 7, 0)
+    out = render_for_gate(VITEST_PASS)
+    assert out.startswith(
+        "### Test result\n\n**TEST RUN PASSED** — 7 test(s) executed, 0 failed")
+    assert "No test results found" not in out
+
+
+def test_a_red_vitest_run_names_what_failed():
+    s = summarize_test_output(VITEST_FAIL)
+    assert (s.verdict, s.executed, s.n_failed) == ("TEST RUN FAILED", 7, 2)
+    assert s.failed == ["C2: the first project is this one",
+                        "C4: every link is https and labelled"]
+    out = render_for_gate(VITEST_FAIL)
+    assert "**TEST RUN FAILED** — 7 test(s) executed, 2 failed" in out
+    assert "- `C2: the first project is this one`" in out
+
+
+def test_a_test_file_that_fails_to_load_fails_the_run():
+    """No test failed; one never ran. Reading only the Tests line calls this
+    4 of 4 green."""
+    s = summarize_test_output(VITEST_LOAD_ERROR)
+    assert s.verdict == "TEST RUN FAILED"
+    assert (s.executed, s.n_failed) == (4, 0)
+
+
+def test_jest_summaries():
+    s = summarize_test_output(JEST_FAIL)
+    assert (s.verdict, s.executed, s.n_failed) == ("TEST RUN FAILED", 6, 1)
+    assert s.failed == ["sum › adds negative numbers"]
+    s = summarize_test_output(JEST_PASS)
+    assert (s.verdict, s.executed, s.n_failed) == ("TEST RUN PASSED", 6, 0)
+
+
+def test_node_test_tap_names_the_tests_before_the_files():
+    s = summarize_test_output(NODE_TAP_FAIL)
+    assert (s.verdict, s.executed, s.n_failed) == ("TEST RUN FAILED", 18, 3)
+    assert s.failed == ["head hit scoring differential vs body hits",
+                        "reset restores initial conditions",
+                        "Centipede Game Core"]
+
+
+def test_failures_the_log_counts_but_does_not_name_are_still_counted():
+    text = " Test Files  1 failed (1)\n      Tests  3 failed | 1 passed (4)\n"
+    s = summarize_test_output(text)
+    assert (s.n_failed, s.failed, s.unnamed_failed) == (3, [], 3)
+    out = render_for_gate(text)
+    assert "4 test(s) executed, 3 failed" in out
+    assert "3 the output counts but does not name" in out
+
+
+def test_a_vitest_run_that_collected_nothing_is_not_a_pass():
+    """DEV-104: "Test Files  no tests" must not read as a successful run."""
+    s = summarize_test_output(" RUN  v3.2.7 /work\n\n Test Files  no tests\n"
+                              "      Tests  no tests\n")
+    assert s.verdict is None and s.executed == 0
+    assert "No test results found" in render_for_gate(" Test Files  no tests\n")
+
+
+def test_the_other_frameworks_read_as_they_did():
+    """A pytest or xcodebuild log never reaches the JS parsers."""
+    s = summarize_test_output("FAILED tests/t.py::test_a\n"
+                              "=== 1 failed, 3 passed in 0.1s ===\n")
+    assert (s.verdict, s.executed, s.failed) == (None, 4, ["tests/t.py::test_a"])
+    assert summarize_test_output(RUN42_TAIL).verdict == "TEST SUCCEEDED"
