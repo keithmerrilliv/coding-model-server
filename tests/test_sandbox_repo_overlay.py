@@ -122,11 +122,18 @@ def test_run_tests_threads_repo_to_local_runner(spec_dir):
 # ── extra_env delivery in both confinement modes ─────────────────────────────
 
 class _FakeProc:
+    """What _run_confined reads from a finished process: its two pipes,
+    drained as they fill (DEV-920), and its exit."""
     pid = 4242
     returncode = 0
 
-    def communicate(self, timeout=None):
-        return "ok", ""
+    def __init__(self):
+        import io
+        self.stdout = io.BufferedReader(io.BytesIO(b"ok"))
+        self.stderr = io.BufferedReader(io.BytesIO(b""))
+
+    def wait(self, timeout=None):
+        return 0
 
 
 def test_sandbox_mode_translates_extra_env_to_setenv(spec_dir, monkeypatch):

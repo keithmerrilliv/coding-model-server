@@ -191,11 +191,19 @@ class Database:
         self._tls.tx_depth = 1
         try:
             yield conn
-        except Exception:
-            conn.execute("ROLLBACK")
-            raise
-        else:
+            # Inside the guard (DEV-920): a COMMIT that fails (disk full, I/O
+            # error) leaves the transaction open, and this thread's connection
+            # then holds the write lock until the process restarts. Every
+            # other writer gets "database is locked" in the meantime.
             conn.execute("COMMIT")
+        except BaseException:
+            try:
+                conn.execute("ROLLBACK")
+            except sqlite3.Error:
+                # Nothing left to roll back (SQLite already did), or the
+                # connection is beyond use. The original error is the news.
+                logger.debug("ROLLBACK failed", exc_info=True)
+            raise
         finally:
             self._tls.tx_depth = 0
 

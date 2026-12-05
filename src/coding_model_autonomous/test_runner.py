@@ -16,6 +16,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 
 import requests
@@ -304,6 +305,11 @@ _APPLE_FRAMEWORK_ALIASES: dict[str, str] = {
 
 MAC_RUNNER_URL = os.getenv("MAC_RUNNER_URL", "http://127.0.0.1:5050")
 MAC_RUNNER_API_KEY = os.getenv("MAC_RUNNER_API_KEY", "")
+# Seconds the HTTP call to the runner may run past the test timeout. The
+# default covers the runner's default resolve ceiling
+# (CODING_MODEL_RUNNER_RESOLVE_TIMEOUT, 300s) plus a minute to sync the
+# worktree and package the response.
+MAC_RUNNER_HTTP_HEADROOM = int(os.getenv("MAC_RUNNER_HTTP_HEADROOM", "360"))
 
 # Relative paths inside spec_dir that should never be shipped to the Mac
 # runner as patch content (they're not part of the LLM's diff).
@@ -350,6 +356,72 @@ def _truncate(s: str) -> str:
         + f"\n... [truncated {len(b) - MAX_OUTPUT_BYTES} bytes of output] ...\n"
         + b[-MAX_OUTPUT_BYTES // 2 :].decode("utf-8", errors="replace")
     )
+
+
+# Prefix that gives a test process, and everything it starts, the highest
+# out-of-memory score before running it. The kernel picks its victim largely by
+# size, and llama-server is by far the largest process on the host, so a test
+# that eats memory used to get the model server killed instead of itself
+# (DEV-920). A process may always raise its own score; if the write fails the
+# command runs anyway.
+_OOM_FIRST = ["/bin/sh", "-c",
+              '{ echo 1000 > /proc/self/oom_score_adj; } 2>/dev/null; exec "$@"',
+              "sh"]
+
+
+class _BoundedCapture:
+    """Drain a pipe on a thread, keeping at most MAX_OUTPUT_BYTES of it.
+
+    `communicate()` holds everything a process prints until it exits, and only
+    then was the output cut to the cap: an LLM-written test printing in a loop
+    for its whole timeout held gigabytes first (DEV-920). This keeps the first
+    half of the cap and the most recent half as the bytes arrive, counts the
+    rest, and renders the same shape `_truncate` does.
+    """
+
+    _HALF = MAX_OUTPUT_BYTES // 2
+
+    def __init__(self, pipe) -> None:
+        self._pipe = pipe
+        self._head = bytearray()
+        self._tail = bytearray()
+        self._total = 0
+        self._thread = threading.Thread(target=self._drain, daemon=True,
+                                        name="test-output")
+        self._thread.start()
+
+    def _drain(self) -> None:
+        try:
+            while True:
+                chunk = self._pipe.read1(65536)
+                if not chunk:
+                    return
+                self._total += len(chunk)
+                room = self._HALF - len(self._head)
+                if room > 0:
+                    self._head += chunk[:room]
+                    chunk = chunk[room:]
+                if chunk:
+                    self._tail += chunk
+                    if len(self._tail) > 2 * self._HALF:
+                        del self._tail[:len(self._tail) - self._HALF]
+        except (OSError, ValueError):
+            return  # the pipe was closed under us; what was read stands
+
+    def join(self, timeout: float) -> bool:
+        """Wait for end-of-file; False when the pipe is still open."""
+        self._thread.join(max(0.0, timeout))
+        return not self._thread.is_alive()
+
+    def text(self) -> str:
+        tail = bytes(self._tail[-self._HALF:])
+        kept = len(self._head) + len(tail)
+        head = self._head.decode("utf-8", errors="replace")
+        if self._total <= kept:
+            return head + tail.decode("utf-8", errors="replace")
+        return (head
+                + f"\n... [truncated {self._total - kept} bytes of output] ...\n"
+                + tail.decode("utf-8", errors="replace"))
 
 
 def _run_confined(
@@ -433,31 +505,45 @@ def _run_confined(
         # forever with no heartbeat (DEV-155). Own session + killpg takes
         # the whole group down, after which the drain returns immediately.
         proc = subprocess.Popen(
-            cmd, cwd=spec_dir, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            text=True, start_new_session=True,
+            _OOM_FIRST + cmd, cwd=spec_dir,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            start_new_session=True,
             pass_fds=(bpf_fd,) if bpf_fd is not None else (),
             env={**os.environ, **extra_env} if allow_unsandboxed and extra_env else None,
         )
+        # Output is drained as it arrives, into a bounded buffer (DEV-920).
+        out_cap, err_cap = _BoundedCapture(proc.stdout), _BoundedCapture(proc.stderr)
+        deadline = time.monotonic() + timeout
         try:
-            out, err = proc.communicate(timeout=timeout)
-            output = _truncate(out or "") + "\n" + _truncate(err or "")
+            proc.wait(timeout=timeout)
+            # As communicate() did, wait for the pipes to close as well: a
+            # background process the test left behind still holds them, and a
+            # run that outlives its budget that way is a timeout.
+            finished = all([out_cap.join(deadline - time.monotonic()),
+                            err_cap.join(deadline - time.monotonic())])
+        except subprocess.TimeoutExpired:
+            finished = False
+        if finished:
+            output = out_cap.text() + "\n" + err_cap.text()
             ok = proc.returncode == 0
-        except subprocess.TimeoutExpired as e:
+        else:
             try:
                 os.killpg(proc.pid, signal.SIGKILL)
             except (ProcessLookupError, PermissionError, OSError):
                 proc.kill()
-            # Group is dead; the drain returns. Surface partial output so
-            # the reviewer can diagnose the hang.
+            # Group is dead; the drains return. Surface partial output so
+            # the reviewer can diagnose the hang. Bounded: a process that
+            # escaped the group can still hold a pipe open.
             try:
-                out, err = proc.communicate(timeout=10)
-            except Exception:
-                out = e.stdout if isinstance(e.stdout, str) else ""
-                err = e.stderr if isinstance(e.stderr, str) else ""
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                pass
+            out_cap.join(10)
+            err_cap.join(10)
             output = (
                 f"{what} timed out after {timeout}s\n"
-                f"--- partial stdout ---\n{_truncate(out or '')}\n"
-                f"--- partial stderr ---\n{_truncate(err or '')}"
+                f"--- partial stdout ---\n{out_cap.text()}\n"
+                f"--- partial stderr ---\n{err_cap.text()}"
             )
             ok = False
     except Exception as e:
@@ -1452,9 +1538,12 @@ def _run_mac_runner_tests(
     url = f"{MAC_RUNNER_URL.rstrip('/')}/v1/run_tests"
     headers = {"X-Runner-Key": MAC_RUNNER_API_KEY}
     _log_runner_version(framework, timeout)
-    # Give the HTTP call headroom beyond the test timeout so the runner can
-    # finish packaging the response even on a long run.
-    http_timeout = timeout + 30
+    # The runner spends up to its resolve budget BEFORE the test's own
+    # timeout starts, then packages the response. With only 30s of headroom a
+    # slow resolve followed by a long test outlived the HTTP call, which read
+    # as RUNNER_UNREACHABLE and dispatched the whole run a second time
+    # (DEV-920).
+    http_timeout = timeout + MAC_RUNNER_HTTP_HEADROOM
 
     logger.info("dispatching %s to mac-runner %s (timeout=%ds, %d files)",
                 framework, url, timeout, len(patch_files))
@@ -1471,7 +1560,9 @@ def _run_mac_runner_tests(
     except ValueError:
         return False, f"mac-runner returned non-JSON response: {resp.text[:2000]}"
 
-    output = str(data.get("output", ""))
+    # The same cap local output gets: what the runner sends back goes on into
+    # gates, events and prompts (DEV-920).
+    output = _truncate(str(data.get("output", "")))
     if on_device and data.get("on_device") is not True:
         # The runner ignores fields it does not know, so one that predates
         # DEV-850 has just run this as an ordinary (VM or simulator) test. That
