@@ -150,6 +150,95 @@ def test_vm_is_destroyed_when_the_guest_never_comes_up(tmp_path, monkeypatch):
     assert len(_teardown_calls(calls)) == 2
 
 
+def _boot_window(monkeypatch, probes):
+    """Let the boot wait run for exactly *probes* trips round its loop.
+
+    The wait reads the clock once for its deadline and once per trip, and
+    sleeps between probes; both are replaced, so no test waits.
+    """
+    ticks = iter(range(10_000))
+    monkeypatch.setattr(Config, "VM_BOOT_TIMEOUT", probes)
+    monkeypatch.setattr(vm.time, "monotonic", lambda: next(ticks))
+    monkeypatch.setattr(vm.time, "sleep", lambda s: None)
+
+
+def _refusing(message):
+    def behave(cmd):
+        if cmd[-1] == "true":
+            return subprocess.CompletedProcess(cmd, 255, stdout="", stderr=message)
+        return _happy(cmd)
+    return behave
+
+
+def test_a_guest_the_runner_has_no_route_to_names_local_network_privacy(
+        tmp_path, monkeypatch):
+    """DEV-996: on the MacBook Pro the guest was up in 10 s, but macOS Local
+    Network privacy refused the runner's Python, so every probe failed with
+    "No route to host" and every xcodebuild_test for a month was reported as a
+    300 s boot timeout. The failure has to say what ssh said, and what that
+    means on a Mac."""
+    _boot_window(monkeypatch, probes=3)
+    calls = _wire(monkeypatch, _refusing(
+        "ssh: connect to host 192.0.2.21 port 22: No route to host\n"))
+
+    exit_code, output = _dispatch(tmp_path)
+
+    assert exit_code is None
+    assert "not reachable" in output
+    assert "last ssh error: ssh: connect to host 192.0.2.21 port 22: No route to host" in output
+    assert "Local Network" in output
+    assert "last ip=192.0.2.21" in output
+    assert len(_teardown_calls(calls)) == 2
+
+
+def test_another_ssh_failure_is_reported_without_the_local_network_hint(
+        tmp_path, monkeypatch):
+    _boot_window(monkeypatch, probes=3)
+    _wire(monkeypatch, _refusing(
+        "Warning: something earlier\n"
+        "ssh: connect to host 192.0.2.21 port 22: Connection refused\n"))
+
+    exit_code, output = _dispatch(tmp_path)
+
+    assert exit_code is None
+    assert "last ssh error: ssh: connect to host 192.0.2.21 port 22: Connection refused" in output
+    assert "something earlier" not in output
+    assert "Local Network" not in output
+
+
+def test_a_probe_that_only_ever_hangs_says_so(tmp_path, monkeypatch):
+    def behave(cmd):
+        if cmd[-1] == "true":
+            raise subprocess.TimeoutExpired(cmd, 15)
+        return _happy(cmd)
+
+    _boot_window(monkeypatch, probes=3)
+    _wire(monkeypatch, behave)
+
+    exit_code, output = _dispatch(tmp_path)
+
+    assert exit_code is None
+    assert "last ssh error: the probe connected and hung for 15s" in output
+    assert "Local Network" not in output
+
+
+def test_a_guest_that_never_got_an_address_reports_no_ssh_error(
+        tmp_path, monkeypatch):
+    def behave(cmd):
+        if cmd[:2] == ["tart", "ip"]:
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="no ip")
+        return _happy(cmd)
+
+    _boot_window(monkeypatch, probes=3)
+    _wire(monkeypatch, behave)
+
+    exit_code, output = _dispatch(tmp_path)
+
+    assert exit_code is None
+    assert "last ip=<none>" in output
+    assert "last ssh error" not in output
+
+
 def test_clone_failure_reports_tarts_stderr(tmp_path, monkeypatch):
     def behave(cmd):
         if cmd[:2] == ["tart", "clone"]:

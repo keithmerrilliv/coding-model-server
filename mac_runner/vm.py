@@ -223,10 +223,33 @@ def _boot_log(path: Path) -> str:
     return "\n[tart run output]\n" + "\n".join(text.splitlines()[-20:])
 
 
+# What ssh says when the host has no route to an address on a network it is
+# directly attached to. On macOS that is Local Network privacy refusing the
+# process, not a slow guest (DEV-996).
+_NO_ROUTE = "No route to host"
+
+_LOCAL_NETWORK_HINT = (
+    "\n[vm] The guest has an address and this process has no route to it. On "
+    "macOS that is Local Network privacy refusing the runner's Python, not a "
+    "slow boot: allow it under System Settings > Privacy & Security > Local "
+    "Network, then restart the runner. The permission belongs to one build of "
+    "Python, so an upgrade of the interpreter needs it again "
+    "(docs/MAC_RUNNER.md, \"Local Network permission\").")
+
+
+def _last_line(text: str) -> str:
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    return lines[-1] if lines else ""
+
+
 def _wait_for_ssh(name: str, boot_proc: "subprocess.Popen",
                   boot_log: Path) -> str:
     deadline = time.monotonic() + Config.VM_BOOT_TIMEOUT
     ip = ""
+    # Why the most recent probe failed. Without it every cause reads as a slow
+    # boot: a runner that could not reach its own guest reported the same
+    # timeout for a month (DEV-996).
+    last_error = ""
     while time.monotonic() < deadline:
         if boot_proc.poll() is not None:
             raise VMError(
@@ -245,14 +268,19 @@ def _wait_for_ssh(name: str, boot_proc: "subprocess.Popen",
                 ok = subprocess.run([*_ssh_base(ip), "true"],
                                     capture_output=True, text=True, timeout=15)
             except subprocess.TimeoutExpired:
+                last_error = "the probe connected and hung for 15s"
                 continue
             if ok.returncode == 0:
                 return ip
+            last_error = (_last_line(ok.stderr or "")
+                          or f"ssh exited {ok.returncode} with no message")
         time.sleep(2)
+    detail = f"; last ssh error: {last_error}" if last_error else ""
+    hint = _LOCAL_NETWORK_HINT if _NO_ROUTE in last_error else ""
     raise VMError(
         f"guest not reachable over ssh within {Config.VM_BOOT_TIMEOUT}s "
         f"(CODING_MODEL_RUNNER_VM_BOOT_TIMEOUT); last ip={ip or '<none>'}"
-        f"{_boot_log(boot_log)}")
+        f"{detail}{hint}{_boot_log(boot_log)}")
 
 
 # The runner is the only writer of this prefix, so a VM still carrying it
