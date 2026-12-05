@@ -161,14 +161,58 @@ _VERDICT_RE = re.compile(
 # tests that live in GameTests.swift. The verdict was right and the evidence
 # trail was fabricated — and a wrong verdict gets caught by a red suite, while
 # a wrong citation gets caught by nobody.
-_CITATION_RE = re.compile(r"([\w./-]+\.(?:py|swift|js|ts|mjs))::(\w+)")
+#
+# DEV-983: the cited name is everything after `::`, up to the end of the line,
+# a backtick, or the next citation. It was `\w+`, which is a pytest or XCTest
+# name but not a vitest or jest one: those are free-text titles, and
+# `x.test.ts::C1: every slug is unique` was read as the test `C1`, which no
+# file defines. Every citation in a correct review failed and its PASS became
+# a FAIL (spec_f66ec284). `.tsx` and its siblings were not in the list at all,
+# so half of that same review went unjudged.
+_CITED_EXT = r"(?:py|swift|js|jsx|ts|tsx|mjs|cjs|mts|cts)"
+_CITATION_RE = re.compile(
+    rf"([\w./-]+\.{_CITED_EXT})::"
+    rf"((?:(?![\w./-]+\.{_CITED_EXT}::)[^\n`])*)")
+# Languages whose tests are named by an identifier, so the citation is one too.
+_IDENTIFIER_NAMED = (".py", ".swift")
 # How a test declares itself, across the frameworks this pipeline dispatches.
 _TEST_DECL_RES = (
     re.compile(r"\bdef\s+(\w+)\s*\("),            # pytest
     re.compile(r"\bfunc\s+(\w+)\s*\("),           # XCTest / swift-testing
-    re.compile(r"\btest\s*\(\s*[\"\']([^\"\']+)"),  # node:test / vitest
-    re.compile(r"\bit\s*\(\s*[\"\']([^\"\']+)"),
 )
+# node:test, vitest and jest: `test("title", …)`, `it('title', …)`, and the
+# `.only` / `.skip` forms. The title runs to the quote that opened it, so an
+# apostrophe inside a double-quoted title does not end it.
+_TEST_TITLE_RE = re.compile(
+    r"\b(?:test|it)(?:\.\w+)*\s*\(\s*([\"'`])((?:\\.|(?!\1)[^\n\\])*)\1")
+
+
+_CITED_CALL_RE = re.compile(r"^(?:test|it)(?:\.\w+)*\s*\(\s*")
+
+
+def _declared_tests(content: str) -> set[str]:
+    declared: set[str] = set()
+    for decl in _TEST_DECL_RES:
+        declared.update(decl.findall(content))
+    for _quote, title in _TEST_TITLE_RE.findall(content):
+        declared.add(re.sub(r"\\(.)", r"\1", title).strip())
+    declared.discard("")
+    return declared
+
+
+def _names_a_declared_test(cited: str, declared: set[str]) -> bool:
+    """Whether *cited* begins with a declared test's whole name.
+
+    A reviewer writes on after the name ("… (covers the empty case)"), so the
+    name need only lead the text, and it must end there: `test_b` is not
+    `test_b2`.
+    """
+    for name in declared:
+        if cited.startswith(name):
+            rest = cited[len(name):len(name) + 1]
+            if not rest or not (rest.isalnum() or rest == "_"):
+                return True
+    return False
 
 
 def _unresolvable_citations(
@@ -185,15 +229,27 @@ def _unresolvable_citations(
     if not written:
         return []
     bad: list[str] = []
-    for path, name in _CITATION_RE.findall(evidence_body or ""):
+    for path, cited in _CITATION_RE.findall(evidence_body or ""):
         content = written.get(path)
         if content is None:
             continue                      # not ours to judge
-        declared: set[str] = set()
-        for decl in _TEST_DECL_RES:
-            declared.update(decl.findall(content))
-        if name not in declared:
-            bad.append(f"{path}::{name}")
+        if path.endswith(_IDENTIFIER_NAMED):
+            # An identifier, or nothing this can judge: `File.swift::@Suite(…)`
+            # points at a suite, not a test, and is left alone (DEV-630).
+            ident = re.match(r"\w+", cited)
+            if ident is None:
+                continue
+            cited = ident.group(0)
+        else:
+            # Titles are cited bare, quoted, or the way the file declares
+            # them: `x.test.js::test('turns at the edge')`.
+            bare = _CITED_CALL_RE.sub("", cited.strip())
+            if bare != cited.strip():
+                bare = bare.rstrip().rstrip(")").rstrip("\"'")
+            cited = bare.lstrip("\"'").strip()
+        if not _names_a_declared_test(cited, _declared_tests(content)):
+            shown = cited if len(cited) <= 80 else cited[:77] + "..."
+            bad.append(f"{path}::{shown}")
     return bad
 
 
