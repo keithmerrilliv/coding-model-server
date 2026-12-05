@@ -103,7 +103,7 @@ from coding_model_autonomous.retry_policy import (
     choose_agent,
     _snapshot_retry,
     snapshot_phase,
-    _IMPLEMENTER_ROTATION,
+    rotation as _implementer_rotation,
     inject_difference,
     plan_attempt,
     previous_plans,
@@ -2700,7 +2700,7 @@ def _ctx_capable_agent(spec_id: str, agent: "str | None", messages: list,
     alloc = _prompt_budget(spec_id, "implementer",
                            fixed_chars=_message_chars(messages),
                            completion_tokens=completion_tokens, agent=agent,
-                           candidates=_IMPLEMENTER_ROTATION)
+                           candidates=_implementer_rotation())
     _note_budget(tally, alloc, completion_tokens)
     return alloc.agent
 
@@ -2813,7 +2813,7 @@ def _generate_implementation(
             _context.Section(_context.SECTION_PROTECTED, view.reference_files,
                              settings.PROTECTED_FILES_MAX_CHARS),
         ],
-        candidates=_IMPLEMENTER_ROTATION)
+        candidates=_implementer_rotation())
     _note_budget(tally, alloc, impl_max_tokens)
     if alloc.agent != chosen_agent:
         _note_reroute(db, spec, task, chosen_agent, alloc.agent)
@@ -3686,7 +3686,7 @@ def _generate_one_file(
         sections=[_context.Section(_context.SECTION_PROTECTED,
                                    list(reference_files or []),
                                    settings.PROTECTED_FILES_MAX_CHARS)],
-        candidates=_IMPLEMENTER_ROTATION)
+        candidates=_implementer_rotation())
     _note_budget(tally, file_alloc, settings.PER_FILE_MAX_TOKENS)
     if file_alloc.agent != chosen_agent:
         _note_reroute(db, spec, task, chosen_agent, file_alloc.agent)
@@ -7147,8 +7147,28 @@ def report_open_gates(db: Database, *, startup: bool = False) -> int:
     return len(gates)
 
 
+def _implementer_pin_is_usable() -> bool:
+    """DEV-989: a pin is a measurement setting, so it is announced on every
+    start, and a name the roster does not hold stops the daemon at startup
+    instead of failing every implementer dispatch one retry at a time."""
+    from coding_model_autonomous import retry_policy as _retry_policy
+    from coding_model_server.config import Config
+    pin = _retry_policy.IMPLEMENTER_PIN
+    if not pin:
+        return True
+    if Config.AGENT_ALIASES.get(pin, pin) not in Config.AGENTS:
+        logger.error("AUTONOMOUS_IMPLEMENTER_PIN=%r is not a roster agent — "
+                     "refusing to start", pin)
+        return False
+    logger.warning("AUTONOMOUS_IMPLEMENTER_PIN=%r: every implementer attempt "
+                   "goes to this agent and the rotation is off (DEV-989)", pin)
+    return True
+
+
 def main() -> int:
     logger.info("orchestrator daemon starting (poll=%.1fs)", POLL_INTERVAL)
+    if not _implementer_pin_is_usable():
+        return 1
     db = Database()
     logger.info("task store: %s", db.db_path)
     logger.info("workspace:  %s", db.workspace_root)

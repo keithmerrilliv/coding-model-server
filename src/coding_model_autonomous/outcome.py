@@ -757,9 +757,10 @@ def invariant_agents(db: Any, spec_id: str, task: Any, failure: Failure) -> list
 
 def sole_fit_repeats(db: Any, spec_id: str, task: Any, failure: Failure) -> int:
     """How many times this failure's coarse key has been produced on a task
-    whose latest attempt was a rotation of one (assignment ``sole_fit``),
-    counting the failure being disposed. 0 when the latest plan is not a
-    sole fit. DEV-676: with one eligible agent there is no second model to
+    whose latest attempt was a rotation of one (assignment ``sole_fit``, or
+    ``pinned``: AUTONOMOUS_IMPLEMENTER_PIN makes the chain one agent on
+    purpose), counting the failure being disposed. 0 when the latest plan is
+    neither. DEV-676: with one eligible agent there is no second model to
     pull, so the second identical failure is as final as two agents agreeing.
     """
     try:
@@ -769,7 +770,7 @@ def sole_fit_repeats(db: Any, spec_id: str, task: Any, failure: Failure) -> int:
     task_id = getattr(task, "id", "") or ""
     latest = next((_payload(ev) for ev in plans
                    if getattr(ev, "task_id", None) == task_id), None)
-    if not latest or latest.get("assignment") != "sole_fit":
+    if not latest or latest.get("assignment") not in ("sole_fit", "pinned"):
         return 0
     key = coarse_key(failure)
     return 1 + sum(1 for p in _classified_events(db, spec_id, task_id)

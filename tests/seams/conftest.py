@@ -84,7 +84,6 @@ def seam_env(monkeypatch):
     monkeypatch.setattr(planner, "PLANNER_AGENT", "dense_architect")
     monkeypatch.setattr(d, "_SYNTHESIS_AGENT", "synthesizer")
     monkeypatch.setattr(retry_policy, "_IMPLEMENTER_ROTATION", list(ROTATION))
-    monkeypatch.setattr(d, "_IMPLEMENTER_ROTATION", list(ROTATION))
     # Delivery: no remote → skipped, never touches git.
     monkeypatch.delenv("AUTONOMOUS_DELIVERY_REMOTES", raising=False)
     yield
