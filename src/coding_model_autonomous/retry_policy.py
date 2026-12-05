@@ -269,6 +269,21 @@ _IMPLEMENTER_ROTATION = [
     "glimmer_implementer", "deep_implementer",
 ]
 
+# DEV-989: one agent for every implementer attempt, for measuring that agent.
+# The architect's recommendation picks attempt 0 and a retry changes model, so
+# a run says little about any one of them. Pinned, the chain is this agent
+# alone: it makes the first attempt and every retry, nothing is injected, and
+# a prompt that outgrows its window has no larger one to go to. A chain of one
+# is what DEV-676 calls a sole fit, so its second identical failure is
+# invariant and goes to synthesis. Empty (the default) changes nothing.
+IMPLEMENTER_PIN = (os.getenv("AUTONOMOUS_IMPLEMENTER_PIN") or "").strip()
+
+
+def rotation() -> "list[str]":
+    """The implementer chain in force: the pinned agent alone, else the
+    rotation. Read this, not the list, wherever the chain is walked."""
+    return [IMPLEMENTER_PIN] if IMPLEMENTER_PIN else _IMPLEMENTER_ROTATION
+
 
 def eligible_agents(needed_tokens: int, window_of: Any,
                     chain: "list[str] | None" = None,
@@ -289,7 +304,7 @@ def eligible_agents(needed_tokens: int, window_of: Any,
     one went back to the same 116K agent.
     """
     ok = []
-    for a in (chain or _IMPLEMENTER_ROTATION):
+    for a in (chain or rotation()):
         try:
             w = window_of(a)
             reserve = int(reserve_of(a)) if reserve_of else 0
@@ -362,10 +377,11 @@ def _rotation_pick(initial_agent: "str | None", retry_count: int,
     """
     if retry_count == 0 or not initial_agent:
         return initial_agent
-    if initial_agent in _IMPLEMENTER_ROTATION:
-        chain = [initial_agent] + [a for a in _IMPLEMENTER_ROTATION if a != initial_agent]
+    full = rotation()
+    if initial_agent in full:
+        chain = [initial_agent] + [a for a in full if a != initial_agent]
     else:
-        chain = _IMPLEMENTER_ROTATION
+        chain = full
     if eligible:
         # DEV-676: rotate only among the agents whose window holds the
         # prompt, in the same order, so every retry is a real change of
@@ -395,7 +411,7 @@ _rng = random.Random()
 def random_rotation_pick() -> Optional[str]:
     """An agent drawn uniformly from the rotation, on ROTATION_RANDOM_FRACTION
     of calls; None otherwise (use the rotation)."""
-    if ROTATION_RANDOM_FRACTION <= 0 or not _IMPLEMENTER_ROTATION:
+    if ROTATION_RANDOM_FRACTION <= 0 or IMPLEMENTER_PIN or not _IMPLEMENTER_ROTATION:
         return None
     if _rng.random() >= ROTATION_RANDOM_FRACTION:
         return None
@@ -405,7 +421,7 @@ def random_rotation_pick() -> Optional[str]:
 @dataclass(frozen=True)
 class AgentChoice:
     agent: "str | None"
-    assignment: str                 # recommended | rotation | sole_fit | random
+    assignment: str                 # recommended | rotation | sole_fit | random | pinned
     eligible: "list[str] | None"    # agents whose window holds the estimate
     needed_tokens: "int | None"     # that estimate; None on attempt 0
 
@@ -434,6 +450,9 @@ def choose_agent(db: Database, spec_id: str, task: Any, spec_dir: Path, *,
     window when the prompt outgrows this one, which is recorded as a
     reroute (DEV-676).
     """
+    if IMPLEMENTER_PIN:
+        # DEV-989: no recommendation, window filter or random draw moves it.
+        return AgentChoice(IMPLEMENTER_PIN, "pinned", None, None)
     recommended = _select_implementer_agent(spec_dir)
     initial = recommended or default_agent or task.agent
     eligible: "list[str] | None" = None
@@ -606,9 +625,9 @@ def inject_difference(plan: AttemptPlan, prior_plans: list) -> Optional[AttemptP
     (then there is nothing left to inject and the caller says so)."""
     if identical_earlier_attempt(plan, prior_plans) is None:
         return None
-    if not plan.agent or len(_IMPLEMENTER_ROTATION) < 2:
+    if not plan.agent or len(rotation()) < 2:
         return None
-    for step in range(1, len(_IMPLEMENTER_ROTATION)):
+    for step in range(1, len(rotation())):
         alternative = _rotation_pick(plan.agent, step)
         if not alternative or alternative == plan.agent:
             continue
@@ -634,6 +653,11 @@ def rationale_for(plan: AttemptPlan, previous: "dict | None",
              + (f" ({plan.prior_coarse_key})" if plan.prior_coarse_key else "")
              + (f" by {plan.prior_agent}" if plan.prior_agent else ""))
     changed = plan.changed_from(previous)
+    if plan.assignment == "pinned":
+        return (f"retry {plan.retry} {after}: {plan.agent!r} is pinned "
+                f"(AUTONOMOUS_IMPLEMENTER_PIN) — a rotation of one; a second "
+                f"identical failure on it is invariant (DEV-989)"
+                + (f"; changed {', '.join(changed)}" if changed else ""))
     if plan.assignment == "sole_fit":
         return (f"retry {plan.retry} {after}: {plan.agent!r} is the only agent "
                 f"whose window holds this prompt — a rotation of one; a second "
