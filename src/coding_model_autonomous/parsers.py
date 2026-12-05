@@ -64,10 +64,86 @@ _COMPLEXITY_RE = re.compile(
     r"<{1,3}COMPLEXITY>{1,3}\s*(.*?)\s*<{1,3}END_COMPLEXITY>{1,3}",
     re.DOTALL | re.IGNORECASE,
 )
-_FILE_RE = re.compile(
-    r"<{1,3}FILE:\s*([^\n>]+?)>{1,3}\s*(.*?)\s*<{1,3}END_FILE>{1,3}",
-    re.DOTALL | re.IGNORECASE,
-)
+# DEV-946: a FILE or END_FILE marker delimits a block only when it owns its
+# line. A marker inside a line is content: a string literal in a test, a
+# docstring, prose. Matching markers anywhere cut spec_74269dcd's test file at
+# an f-string and let a mid-sentence `<<<FILE: ...>>>` swallow thinking.py.
+#
+# `<+` and `>+`, not the 1-3 the other markers accept: models have emitted
+# `<<<<<FILE:` and `<<<<<<<END_FILE>>>`, and a line that is nothing but a marker
+# is unambiguous at any bracket count.
+_FILE_OPEN_LINE_RE = re.compile(
+    r"^[ \t]*<+FILE:[ \t]*([^\n>]+?)>+[ \t\r]*$", re.IGNORECASE)
+_FILE_CLOSE_LINE_RE = re.compile(r"^[ \t]*<+END_FILE>+[ \t\r]*$", re.IGNORECASE)
+
+
+def _file_blocks(text: str) -> tuple[list[tuple[str, str]], list[str]]:
+    """Split a response into its ``(path, body)`` FILE blocks.
+
+    A file's own content may hold marker lines: a prompt template, a parser
+    test's fixture, a docstring describing the format. Two rules keep those
+    from ending the block they sit in:
+
+    * a marker line indented deeper than the block's opening line is content;
+    * the rest are counted, each FILE line opening a level and each END_FILE
+      line closing one, and the block ends where the count returns to zero.
+
+    When the count never returns to zero the markers cannot say where the
+    block ends. It then ends at the first END_FILE line, which is what a
+    reader would pick, and with no such line it is dropped as unterminated.
+
+    The second value lists what the markers could not account for, in words a
+    rejection note can carry. Each entry means a file may have been cut or
+    lost at a marker, which "file missing" alone would hide.
+    """
+    lines = text.split("\n")
+    # (line index, opens a block, indentation, path)
+    markers: list[tuple[int, bool, int, str]] = []
+    for n, line in enumerate(lines):
+        indent = len(line) - len(line.lstrip(" \t"))
+        opened = _FILE_OPEN_LINE_RE.match(line)
+        if opened:
+            markers.append((n, True, indent, opened.group(1).strip()))
+        elif _FILE_CLOSE_LINE_RE.match(line):
+            markers.append((n, False, indent, ""))
+
+    blocks: list[tuple[str, str]] = []
+    anomalies: list[str] = []
+    m = 0
+    while m < len(markers):
+        at, is_open, indent, path = markers[m]
+        if not is_open:
+            anomalies.append(
+                f"line {at + 1} is an END_FILE marker with no FILE block open")
+            m += 1
+            continue
+        peers = [k for k in range(m + 1, len(markers))
+                 if markers[k][2] <= indent]
+        close: int | None = None
+        depth = 1
+        for k in peers:
+            depth += 1 if markers[k][1] else -1
+            if depth == 0:
+                close = k
+                break
+        if close is None:
+            first_close = next((k for k in peers if not markers[k][1]), None)
+            if first_close is None:
+                anomalies.append(
+                    f"the FILE block for `{path}` (line {at + 1}) has no "
+                    f"END_FILE marker alone on a line after it; the response "
+                    f"may have been cut off")
+                m = peers[0] if peers else len(markers)
+                continue
+            close = first_close
+            anomalies.append(
+                f"the FILE block for `{path}` (line {at + 1}) holds another "
+                f"FILE marker line and the markers do not balance, so it was "
+                f"ended at the first END_FILE line (line "
+                f"{markers[close][0] + 1})")
+        blocks.append((path, "\n".join(lines[at + 1:markers[close][0]]).strip()))
+        m = close + 1
+    return blocks, anomalies
 _REVIEW_RE = re.compile(
     r"<{1,3}REVIEW>{1,3}\s*(.*?)\s*<{1,3}END_REVIEW>{1,3}",
     re.DOTALL | re.IGNORECASE,
@@ -184,6 +260,12 @@ class ImplementerResult:
     # (exact / trailing_ws / indent / fuzzy / whole_from_empty_search),
     # ``ratio``, ``line``. Empty on the whole-file path.
     edit_applies: list[dict] = field(default_factory=list)
+    # DEV-946: what the FILE/END_FILE marker lines could not account for (an
+    # unterminated block, markers that do not balance, a close with nothing
+    # open). Advisory: the files above are still the parser's best reading.
+    # The daemon records it and, when a planned file is missing, says so in the
+    # feedback, because a file cut at a marker is not a file the model forgot.
+    marker_anomalies: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -372,11 +454,14 @@ def _strip_template_placeholder(content: str) -> str:
 
 
 def parse_implementer_response(text: str) -> ImplementerResult | ParseError:
-    cleaned = _strip_thinking(text)
-    matches = _FILE_RE.findall(cleaned)
+    # Not _strip_thinking: its outer strip() takes the first marker line's
+    # indentation, which _file_blocks compares the other marker lines against.
+    matches, marker_anomalies = _file_blocks(_server_strip_thinking(text))
     if not matches:
-        return ParseError("No <<<FILE: path>>>…<<<END_FILE>>> blocks found", text)
-    raw_files = [(path.strip(),
+        why = f" ({'; '.join(marker_anomalies)})" if marker_anomalies else ""
+        return ParseError(
+            f"No <<<FILE: path>>>…<<<END_FILE>>> blocks found{why}", text)
+    raw_files = [(path,
                   _strip_template_placeholder(_strip_markdown_fence(content)))
                  for path, content in matches]
     # DEV-655, defence in depth behind the prompt fix above: a block whose
@@ -394,14 +479,16 @@ def parse_implementer_response(text: str) -> ImplementerResult | ParseError:
             duplicates,
         )
     return ImplementerResult(files=files, raw=text, duplicate_paths=duplicates,
-                             echoed_placeholders=echoed)
+                             echoed_placeholders=echoed,
+                             marker_anomalies=marker_anomalies)
 
 
 def parse_reviewer_response(text: str) -> ReviewerResult | ParseError:
     cleaned = _strip_thinking(text)
 
     # Extract test files (same FILE marker as implementer)
-    raw_test_files = [(p.strip(), c) for p, c in _FILE_RE.findall(cleaned)]
+    raw_test_files, _marker_anomalies = _file_blocks(
+        _server_strip_thinking(text))
     test_files, dup_paths = _dedupe_files_last_wins(raw_test_files)
     if dup_paths:
         logger.warning(

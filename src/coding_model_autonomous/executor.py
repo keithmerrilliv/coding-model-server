@@ -90,7 +90,7 @@ from .parsers import (  # noqa: F401
     _DESIGN_FUZZY_RE,
     _ANY_DELIMITER_RE,
     _COMPLEXITY_RE,
-    _FILE_RE,
+    _file_blocks,
     _REVIEW_RE,
     _VERDICT_RE,
     _CITATION_RE,
