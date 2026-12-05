@@ -149,6 +149,16 @@ def _no_live_services():
             pytrace=False)
 
 
+@pytest.fixture(autouse=True)
+def _no_implementer_pin(monkeypatch):
+    """AUTONOMOUS_IMPLEMENTER_PIN is a measurement setting an operator puts in
+    the live .env for one trial (DEV-989). It is read at import, so a run of
+    the suite on a host with the pin set saw a one-agent rotation and every
+    rotation test failed. Tests start unpinned; a test of the pin sets it."""
+    from coding_model_autonomous import retry_policy
+    monkeypatch.setattr(retry_policy, "IMPLEMENTER_PIN", "")
+
+
 @pytest.fixture
 def live_db_opens():
     """The live-database opens recorded so far in this test. A test of the

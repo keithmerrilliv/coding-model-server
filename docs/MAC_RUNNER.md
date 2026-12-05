@@ -101,6 +101,47 @@ MAC_RUNNER_URL=http://127.0.0.1:5050
 MAC_RUNNER_API_KEY=<the value of CODING_MODEL_RUNNER_API_KEY on the Mac>
 ```
 
+### Local Network permission
+
+On macOS the runner's Python needs **Local Network** permission, or it cannot
+reach its own VM. The guest sits on a bridge network (`192.168.64.x`), and a
+launchd agent without the permission gets `No route to host` for every address
+on it. Nothing else fails: `/health`, the tunnel and `swift_test` all work,
+and the VM boots and answers a terminal, because a process started from a
+terminal uses the terminal's permission. Only an `xcodebuild_test` dispatch
+shows it, as `guest not reachable over ssh … last ssh error: … No route to
+host` (DEV-996; before that fix, as a bare 300 s boot timeout).
+
+The permission is recorded per build of the interpreter, not once for
+"Python". Homebrew's Pythons are ad-hoc signed, each with its own identifier,
+so:
+
+- the single "Python" switch under System Settings > Privacy & Security >
+  Local Network may be on and still not cover the venv's interpreter;
+- a `brew upgrade` of the Python the venv was made from needs the permission
+  granted again. macOS should ask on the next VM dispatch, and someone has to
+  be at the screen to allow it.
+
+To check a host, boot a VM by hand and probe it from a launchd job, which is
+what the runner is:
+
+```sh
+tart clone ghcr.io/cirruslabs/macos-tahoe-xcode:26.5 probe-vm
+tart run probe-vm --no-graphics &        # then: tart ip probe-vm
+launchctl submit -l probe.lnp -o /tmp/probe.out -e /tmp/probe.out -- \
+  "$PWD/venv/bin/python" -u -c 'import socket,time; s=socket.socket(); s.settimeout(5)
+try: s.connect(("192.168.64.3", 22)); print("connect OK", flush=True)
+except Exception as e: print("connect FAILED:", repr(e), flush=True)
+time.sleep(60)'
+cat /tmp/probe.out                         # connect OK, or OSError(65, 'No route to host')
+launchctl remove probe.lnp; tart stop probe-vm; tart delete probe-vm
+```
+
+If macOS never asks for the venv's interpreter, rebuild the venv on a Python
+it does ask for (stop the runner, move `venv` aside, `python3.X -m venv venv`,
+reinstall, start the runner). The MacBook Pro's runner moved from Homebrew
+Python 3.12 to 3.14 this way.
+
 ### The tunnel
 
 The runner binds loopback, so an SSH reverse tunnel from the Mac is the only
@@ -115,6 +156,10 @@ durably by the autossh LaunchAgent. Two settings in the plist are load-bearing:
   is up.
 
 ### Verify
+
+Send one `xcodebuild_test` dispatch before calling a new runner host ready.
+It is the only thing that exercises the VM, and the checks below pass on a
+host whose VM path has never worked.
 
 From the Linux server:
 
