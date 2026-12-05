@@ -70,15 +70,17 @@ def test_pytest_pass_counts_its_passes():
     assert r.pass_rate == 1.0
 
 
-def test_node_test_harness_failure_is_a_test_run_the_roster_cannot_read():
+def test_node_test_harness_failure_is_counted_from_its_tap_footer():
     # Every file failed to import, and node:test still printed its TAP footer.
-    # The pass rate reads that footer; the gate's roster parser has no TAP
-    # shape, so the counts are unknown rather than zero.
+    # The pass rate always read that footer. Since DEV-984 the counts do too:
+    # they were unknown, because the summary had no TAP shape. The excerpt
+    # names one of the forty failures; the rest are counted, not invented.
     r = dg.read(load_fixture("dev838_node_test_harness_failure.txt"),
                 "node_test", passed=False)
     assert r.verdict == "tests_failed"
     assert r.pass_rate == pytest.approx(31 / 71)
-    assert (r.passed, r.failed, r.total, r.roster) == (None, None, None, ())
+    assert (r.passed, r.failed, r.total) == (31, 40, 71)
+    assert r.roster == ("retry_history/retry_0/test/centipede.test.js",)
     assert r.build_failure is None and r.crash is None
 
 
