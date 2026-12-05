@@ -61,14 +61,49 @@ def _detach_locked() -> None:
         pass
 
 
-def memory_mib() -> Optional[Tuple[int, int]]:
+# How long a caller waits for one reading. A healthy read takes microseconds;
+# a driver wedged in the kernel (after an Xid, say) never returns, and the
+# swap path reads VRAM while holding the swap lock, so an unbounded read there
+# stops every model swap while /health stays green (DEV-920).
+READ_TIMEOUT_S = 2.0
+
+_stuck_logged = False
+
+
+def memory_mib(timeout: float = READ_TIMEOUT_S) -> Optional[Tuple[int, int]]:
     """``(free, total)`` MiB for device 0, or None when the GPU can't be read.
 
     ``free`` is what a new CUDA context can actually allocate, so reserved
     memory is excluded; this matches what ``nvidia-smi --query-gpu=memory.free``
     reported to the callers that were ported from it.
+
+    Never blocks longer than *timeout*. The read runs on its own thread, since
+    a call stuck in the driver cannot be interrupted; when it does not come
+    back the caller gets None, the same answer as an unreadable GPU. The stuck
+    thread keeps the lock, so later calls give up waiting for the lock after
+    the same *timeout* and at most one thread is ever lost.
     """
-    with _lock:
+    global _stuck_logged
+    box: list[Optional[Tuple[int, int]]] = []
+    reader = threading.Thread(target=lambda: box.append(_read_memory(timeout)),
+                              name="nvml-read", daemon=True)
+    reader.start()
+    reader.join(timeout)
+    if reader.is_alive() or not box:
+        if not _stuck_logged:
+            _stuck_logged = True
+            logger.error("NVML did not answer within %.1fs — treating the GPU "
+                         "as unreadable until it does (DEV-920)", timeout)
+        return None
+    if box[0] is not None:
+        _stuck_logged = False
+    return box[0]
+
+
+def _read_memory(lock_timeout: float) -> Optional[Tuple[int, int]]:
+    if not _lock.acquire(timeout=lock_timeout):
+        return None  # an earlier read is still inside the driver
+    try:
         h = _attach_locked()
         if h is None:
             return None
@@ -82,3 +117,5 @@ def memory_mib() -> Optional[Tuple[int, int]]:
             _detach_locked()
             return None
         return int(mem.free // _MIB), int(mem.total // _MIB)
+    finally:
+        _lock.release()
