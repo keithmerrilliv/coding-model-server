@@ -171,8 +171,24 @@ class Database:
         # IMMEDIATE takes the write lock up front, so contention degrades to a
         # retryable wait instead of a hard error. Read-only paths don't use
         # transaction() (they execute() directly), so none are penalized.
+        #
+        # Re-entrant on one thread (DEV-919): a block opened inside another
+        # joins it, so two writes that must land together (a task parked on a
+        # gate, and the gate) can be wrapped by their caller without rewriting
+        # the methods that make them. Only the outermost block begins and
+        # commits. An exception that escapes any level rolls the whole thing
+        # back; one caught inside the outer block leaves its earlier writes in.
         conn = self._conn()
+        depth = getattr(self._tls, "tx_depth", 0)
+        if depth:
+            self._tls.tx_depth = depth + 1
+            try:
+                yield conn
+            finally:
+                self._tls.tx_depth = depth
+            return
         conn.execute("BEGIN IMMEDIATE")
+        self._tls.tx_depth = 1
         try:
             yield conn
         except Exception:
@@ -180,6 +196,8 @@ class Database:
             raise
         else:
             conn.execute("COMMIT")
+        finally:
+            self._tls.tx_depth = 0
 
     def close_all(self) -> None:
         """Close every connection this Database created, on any thread.
@@ -672,6 +690,19 @@ class Database:
             reviewer_decision=None, reviewer_notes=None, jira_issue_key=None,
             created_at=now, responded_at=None,
         )
+
+    def block_task_on_gate(self, *, spec_id: str, task_id: str,
+                           gate_type: GateType, prompt_md: str) -> ReviewGate:
+        """Park a task on a new gate, in one commit (DEV-919).
+
+        Written as two commits, a crash between them left the task
+        BLOCKED_ON_REVIEW with no gate for anyone to answer, and the spec
+        waited in EXECUTING for a decision nobody had been asked for.
+        """
+        with self.transaction():
+            self.update_task_status(task_id, TaskStatus.BLOCKED_ON_REVIEW)
+            return self.create_gate(spec_id=spec_id, task_id=task_id,
+                                    gate_type=gate_type, prompt_md=prompt_md)
 
     def get_gate(self, gate_id: str) -> Optional[ReviewGate]:
         row = self._conn().execute(

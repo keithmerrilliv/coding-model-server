@@ -527,7 +527,9 @@ table to read first when a run ends somewhere surprising.
    mid-generation re-runs the pass and records the recovery; five recoveries
    of one task end the spec, because a call that reliably crashes the daemon
    must not loop forever. It used to count on `retry_count` and run 12 — five
-   substantive design reviews, one SIGKILL — died of it (DEV-558).
+   substantive design reviews, one SIGKILL — died of it (DEV-558). A task
+   found parked with no gate to answer is recovered the same way and draws on
+   the same five (DEV-919).
 3. **A no-verdict is free, and that is the point.** A transport error, a
    refusal, a truncation or a dead runner charges nothing and rotates where
    rotating can help; what bounds them is the consecutive cap above, which

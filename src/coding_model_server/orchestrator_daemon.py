@@ -993,23 +993,26 @@ def _accept_plan(db: Database, spec: Spec, spec_dir, result: PlannerYaml) -> Non
             _block_plan_for_unreadable_modification(db, spec, unreadable)
             return
 
-    db.update_spec_status(
-        spec.id,
-        SpecStatus.PLAN_REVIEW,
-        normalized_yaml=yaml_text,
-    )
     yaml_path = spec_dir / "plan.yaml"
     yaml_path.write_text(yaml_text + "\n")
-    db.create_artifact(
-        spec_id=spec.id,
-        kind=ArtifactKind.SPEC_YAML,
-        path="plan.yaml",
-    )
-    db.create_gate(
-        spec_id=spec.id,
-        gate_type=GateType.PLAN_APPROVAL,
-        prompt_md=_format_plan_gate_prompt(spec, yaml_text),
-    )
+    # One commit (DEV-919): PLAN_REVIEW with no plan_approval gate is a spec
+    # waiting on a decision nobody was asked for.
+    with db.transaction():
+        db.update_spec_status(
+            spec.id,
+            SpecStatus.PLAN_REVIEW,
+            normalized_yaml=yaml_text,
+        )
+        db.create_artifact(
+            spec_id=spec.id,
+            kind=ArtifactKind.SPEC_YAML,
+            path="plan.yaml",
+        )
+        db.create_gate(
+            spec_id=spec.id,
+            gate_type=GateType.PLAN_APPROVAL,
+            prompt_md=_format_plan_gate_prompt(spec, yaml_text),
+        )
     logger.info("spec %s: plan accepted (%d bytes), plan_approval gate created",
                 spec.id, len(yaml_text))
 
@@ -1017,12 +1020,13 @@ def _accept_plan(db: Database, spec: Spec, spec_dir, result: PlannerYaml) -> Non
 def _emit_clarification(db: Database, spec: Spec,
                         result: PlannerClarify) -> None:
     """Create a clarification gate and park the spec until the human responds."""
-    db.update_spec_status(spec.id, SpecStatus.NEEDS_CLARIFICATION)
-    db.create_gate(
-        spec_id=spec.id,
-        gate_type=GateType.CLARIFICATION,
-        prompt_md=_format_clarification_gate_prompt(spec, result.questions),
-    )
+    with db.transaction():  # one commit, as in _accept_plan (DEV-919)
+        db.update_spec_status(spec.id, SpecStatus.NEEDS_CLARIFICATION)
+        db.create_gate(
+            spec_id=spec.id,
+            gate_type=GateType.CLARIFICATION,
+            prompt_md=_format_clarification_gate_prompt(spec, result.questions),
+        )
     logger.info("spec %s: planner needs clarification (%d questions)",
                 spec.id, len(result.questions))
 
@@ -1430,6 +1434,20 @@ def _process_executing(db: Database, spec: Spec) -> None:
 
     current = _find_current_task(tasks)
     if current is None:
+        # DEV-919: "every task is done" only means the spec is done when the
+        # tasks cover the plan. A bootstrap cut short before it became one
+        # commit left a prefix, and the prefix finishing read as the whole.
+        owed = _phases_without_tasks(spec, tasks)
+        if owed:
+            with db.transaction():
+                _create_phase_tasks(db, spec, owed)
+            _anomaly(db, spec, None, "reconciler", anomaly="task_dag_completed",
+                     had=len(tasks), added=len(owed))
+            logger.error("spec %s: every task is done but the plan has %d "
+                         "more phase(s) with no task — created them instead "
+                         "of marking the spec DONE (DEV-919)", spec.id,
+                         len(owed))
+            return
         # All tasks done — mark spec done, then deliver (DEV-535). Delivery
         # comes AFTER the terminal transition and fails open: the run's
         # verification stands whether or not the last hop lands, and a
@@ -1473,29 +1491,48 @@ def _process_executing(db: Database, spec: Spec) -> None:
         # rejections, so capping on it meant a well-reviewed spec had no crash
         # tolerance left and died on the next restart — which is how run 12
         # ended after six designs and five rounds of review.
-        recoveries = _crash_recoveries_used(db, spec.id, current.id)
-        if recoveries >= MAX_RETRIES:
-            logger.error("spec %s: task %s crash-recovered %d times "
-                         "(MAX_RETRIES=%d) — failing the spec instead of "
-                         "looping", spec.id, current.id, recoveries,
-                         MAX_RETRIES)
-            _outcome.terminate(db, spec, current, Failure(
-                FailureClass.ABORTED, current.role, "daemon",
-                f"crash-recovered {recoveries} times (MAX_RETRIES={MAX_RETRIES})"))
-            return
-        # retry_count still advances: it is the general "this task was sent
-        # back" counter that rotation and the parse-failure path read. Only
-        # the CAP above moved off it.
-        db.increment_task_retry(current.id)
-        _anomaly(db, spec, current, "crash_recovery", recovery=recoveries + 1,
-                 max_recoveries=MAX_RETRIES, retry_count=current.retry_count + 1)
-        logger.warning("spec %s: task %s stuck in RUNNING (crash recovery?), "
-                       "resetting to PENDING (recovery %d/%d, retry_count now "
-                       "%d)", spec.id, current.id, recoveries + 1, MAX_RETRIES,
-                       current.retry_count + 1)
-        db.update_task_status(current.id, TaskStatus.PENDING)
+        _recover_task(db, spec, current, "stuck in RUNNING (crash recovery?)")
     elif current.status == TaskStatus.BLOCKED_ON_REVIEW:
         _check_execution_gate(db, spec, current)
+    elif current.status == TaskStatus.FAILED:
+        # DEV-919: nothing above acts on a FAILED task, so a spec whose
+        # termination was cut off between the task write and the spec write
+        # sat in EXECUTING for good, with no gate and no log line. A task
+        # only fails as part of ending its spec, so finish ending it.
+        _abort(db, spec, current,
+               f"task {current.id} ({current.role}) is FAILED but the spec was "
+               f"still EXECUTING — an interrupted termination; closing the "
+               f"spec", phase="reconcile", role=current.role)
+
+
+def _recover_task(db: Database, spec: Spec, task, why: str) -> None:
+    """Send a task the daemon lost track of back to PENDING, within a budget.
+
+    Two states reach this: RUNNING at tick time, which means the daemon died
+    mid-call, and BLOCKED_ON_REVIEW with no gate to answer (DEV-919). Both are
+    the daemon's fault, not the model's, and both re-run the agent.
+    """
+    recoveries = _crash_recoveries_used(db, spec.id, task.id)
+    if recoveries >= MAX_RETRIES:
+        logger.error("spec %s: task %s crash-recovered %d times "
+                     "(MAX_RETRIES=%d) — failing the spec instead of "
+                     "looping", spec.id, task.id, recoveries,
+                     MAX_RETRIES)
+        _outcome.terminate(db, spec, task, Failure(
+            FailureClass.ABORTED, task.role, "daemon",
+            f"crash-recovered {recoveries} times (MAX_RETRIES={MAX_RETRIES})"))
+        return
+    # retry_count still advances: it is the general "this task was sent
+    # back" counter that rotation and the parse-failure path read. Only
+    # the CAP above moved off it.
+    db.increment_task_retry(task.id)
+    _anomaly(db, spec, task, "crash_recovery", recovery=recoveries + 1,
+             max_recoveries=MAX_RETRIES, retry_count=task.retry_count + 1,
+             why=why)
+    logger.warning("spec %s: task %s %s, resetting to PENDING (recovery "
+                   "%d/%d, retry_count now %d)", spec.id, task.id, why,
+                   recoveries + 1, MAX_RETRIES, task.retry_count + 1)
+    db.update_task_status(task.id, TaskStatus.PENDING)
 
 
 def _deliver_completed_spec(db: Database, spec: Spec) -> None:
@@ -1768,6 +1805,24 @@ def _bootstrap_tasks(db: Database, spec: Spec) -> None:
                f"plan phases must be mappings, got {', '.join(type(p).__name__ for p in bad)}",
                phase="bootstrap")
         return
+    # DEV-919: a role nothing runs used to be found when its task started,
+    # which set the task FAILED and left the spec EXECUTING with nothing to do.
+    unknown = sorted({str(p.get("role", "implementer")) for p in phases}
+                     - set(_ROLE_TO_GATE_TYPE))
+    if unknown:
+        _abort(db, spec, None,
+               f"plan names role(s) no agent runs: {', '.join(unknown)} "
+               f"(known: {', '.join(_ROLE_TO_GATE_TYPE)})", phase="bootstrap")
+        return
+    # All or none: one commit per task let a crash leave the first few, which
+    # then ran to completion and read as a finished spec.
+    with db.transaction():
+        _create_phase_tasks(db, spec, phases)
+    logger.info("spec %s: bootstrapped %d tasks from plan YAML",
+                spec.id, len(phases))
+
+
+def _create_phase_tasks(db: Database, spec: Spec, phases: list) -> None:
     for phase in phases:
         role = phase.get("role", "implementer")
         db.create_task(
@@ -1778,8 +1833,30 @@ def _bootstrap_tasks(db: Database, spec: Spec) -> None:
             description=str(phase.get("success", "")),
             execution_target=phase.get("execution_target", "server"),
         )
-    logger.info("spec %s: bootstrapped %d tasks from plan YAML",
-                spec.id, len(phases))
+
+
+def _phases_without_tasks(spec: Spec, tasks: list) -> "list | None":
+    """The plan's phases that have no task row, or None when that cannot be told.
+
+    Tasks are created in plan order, so a bootstrap that was cut short leaves a
+    prefix. Anything else (more tasks than phases, a role that does not line
+    up, a plan that no longer parses) is not a shape this can complete, and the
+    caller leaves the spec as it found it.
+    """
+    import yaml as _yaml
+    try:
+        plan = _yaml.safe_load(spec.normalized_yaml or "")
+    except _yaml.YAMLError:
+        return None
+    phases = plan.get("phases") if isinstance(plan, dict) else None
+    if not isinstance(phases, list) or not all(isinstance(p, dict) for p in phases):
+        return None
+    if len(tasks) > len(phases):
+        return None
+    for task, phase in zip(tasks, phases):
+        if task.role != phase.get("role", "implementer"):
+            return None
+    return phases[len(tasks):]
 
 
 def _find_current_task(tasks: list) -> "Task | None":
@@ -2091,8 +2168,7 @@ def _run_architect(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa: C
             _anomaly(db, spec, task, "architect",
                      anomaly="parse_retry_exhausted_kept_prior_design",
                      retry=task.retry_count)
-            db.update_task_status(task.id, TaskStatus.BLOCKED_ON_REVIEW)
-            db.create_gate(
+            db.block_task_on_gate(
                 spec_id=spec.id,
                 task_id=task.id,
                 gate_type=GateType.DESIGN_APPROVAL,
@@ -2300,8 +2376,7 @@ def _run_architect(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa: C
             return
 
     # Create design_approval gate
-    db.update_task_status(task.id, TaskStatus.BLOCKED_ON_REVIEW)
-    db.create_gate(
+    db.block_task_on_gate(
         spec_id=spec.id,
         task_id=task.id,
         gate_type=GateType.DESIGN_APPROVAL,
@@ -4519,8 +4594,7 @@ def _run_implementer(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa:
         logger.info("spec %s: in-flight implementer pass discarded after %s — "
                     "no code_review gate opened (DEV-678)", spec.id, ended.value)
         return
-    db.update_task_status(task.id, TaskStatus.BLOCKED_ON_REVIEW)
-    db.create_gate(
+    db.block_task_on_gate(
         spec_id=spec.id,
         task_id=task.id,
         gate_type=GateType.CODE_REVIEW,
@@ -5918,8 +5992,7 @@ def _run_reviewer(db: Database, spec: Spec, task, spec_dir) -> None:
     tolerant_block = _tolerant_apply_summary_from_events(db, spec.id)
     if tests_passed and result.verdict == "PASS":
         # Everything looks good — create release_approval gate
-        db.update_task_status(task.id, TaskStatus.BLOCKED_ON_REVIEW)
-        db.create_gate(
+        db.block_task_on_gate(
             spec_id=spec.id,
             task_id=task.id,
             gate_type=GateType.RELEASE_APPROVAL,
@@ -5946,8 +6019,7 @@ def _run_reviewer(db: Database, spec: Spec, task, spec_dir) -> None:
         # implementer attempt. The verdict is not overridden — the suite can
         # miss what the reviewer saw — the human on the release gate decides.
         if tests_passed and tests_required and not tests_skipped_reason:
-            db.update_task_status(task.id, TaskStatus.BLOCKED_ON_REVIEW)
-            db.create_gate(
+            db.block_task_on_gate(
                 spec_id=spec.id,
                 task_id=task.id,
                 gate_type=GateType.RELEASE_APPROVAL,
@@ -6813,8 +6885,6 @@ def _synthesize_or_fail(db: Database, spec: Spec, impl_task, reviewer_task,
         _dispose(db, spec, reviewer_task, e.failure)
         return None
     if synth_passed:
-        db.update_task_status(impl_task.id, TaskStatus.DONE)
-        db.update_task_status(reviewer_task.id, TaskStatus.BLOCKED_ON_REVIEW)
         # DEV-636: 61 lines vs 6,130 must read as a red flag here, and a
         # write the ledger refused must be named — the suite may be green
         # only because the repository's own file filled the gap.
@@ -6832,22 +6902,28 @@ def _synthesize_or_fail(db: Database, spec: Spec, impl_task, reviewer_task,
                 "against whatever the repository already holds:\n\n"
                 + "\n".join(f"- `{e.requested or e.path}`: {e.action} — "
                              f"{e.detail}" for e in refused) + "\n")
-        db.create_gate(
-            spec_id=spec.id,
-            task_id=reviewer_task.id,
-            gate_type=GateType.RELEASE_APPROVAL,
-            prompt_md=(
-                f"## Release approval: {spec.title}\n\n"
-                f"Spec ID: `{spec.id}`\n\n"
-                f"**Synthesized after {MAX_RETRIES} failed retries.** This "
-                f"output merges the passing behaviors of every rotation "
-                f"attempt; tests **PASSED** on it, but it has no reviewer "
-                f"verdict.{size_block}{refused_block}\n\n"
-                f"{gate_output.render_for_gate(synth_output, log_path=_test_log_path(db, spec))}\n\n"
-                f"Approve to mark this spec as DONE, or reject to fail "
-                f"the spec (implementer retries are exhausted).\n"
-            ),
+        prompt_md = (
+            f"## Release approval: {spec.title}\n\n"
+            f"Spec ID: `{spec.id}`\n\n"
+            f"**Synthesized after {MAX_RETRIES} failed retries.** This "
+            f"output merges the passing behaviors of every rotation "
+            f"attempt; tests **PASSED** on it, but it has no reviewer "
+            f"verdict.{size_block}{refused_block}\n\n"
+            f"{gate_output.render_for_gate(synth_output, log_path=_test_log_path(db, spec))}\n\n"
+            f"Approve to mark this spec as DONE, or reject to fail "
+            f"the spec (implementer retries are exhausted).\n"
         )
+        # One commit (DEV-919): the implementer closed, the reviewer parked
+        # and the gate it is parked on. Apart, a crash between the last two
+        # left the reviewer parked on a gate that was never opened.
+        with db.transaction():
+            db.update_task_status(impl_task.id, TaskStatus.DONE)
+            db.block_task_on_gate(
+                spec_id=spec.id,
+                task_id=reviewer_task.id,
+                gate_type=GateType.RELEASE_APPROVAL,
+                prompt_md=prompt_md,
+            )
         logger.info("spec %s: synthesis PASSED — release_approval gate "
                     "created", spec.id)
         return None
@@ -6914,8 +6990,18 @@ def _check_execution_gate(db: Database, spec: Spec, task) -> None:
         return
 
     gate = _latest_gate_of_type(db, spec.id, gate_type)
-    if gate is None or gate.status == GateStatus.PENDING:
+    if gate is not None and gate.status == GateStatus.PENDING:
         return  # waiting on the human
+    if gate is None or gate.status == GateStatus.CANCELLED:
+        # DEV-919: parked, with nothing for anyone to answer. "No gate" used
+        # to read as "waiting on the human", so the spec waited for good. The
+        # agent's output was never offered for review, so the task runs again.
+        _recover_task(
+            db, spec, task,
+            f"is BLOCKED_ON_REVIEW with "
+            f"{'no' if gate is None else 'only a cancelled'} "
+            f"{gate_type.value} gate and no clarification gate")
+        return
 
     if gate.status == GateStatus.APPROVED:
         logger.info("spec %s: task %s (%s) approved, marking done",

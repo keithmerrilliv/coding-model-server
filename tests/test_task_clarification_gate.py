@@ -71,8 +71,11 @@ def test_approved_clarification_is_processed_exactly_once(db, spec_tasks):
 
     d._check_execution_gate(db, spec, db.get_task(rev.id))
     # The task parks again before the next tick; the consumed gate must not
-    # release it a second time.
-    db.update_task_status(rev.id, TaskStatus.BLOCKED_ON_REVIEW)
+    # release it a second time. It parks the way the daemon parks it, on a
+    # gate: parked with no gate at all is a wedge the daemon recovers from
+    # (DEV-919), which is not what this test is about.
+    db.block_task_on_gate(spec_id=spec.id, task_id=rev.id,
+                          gate_type=GateType.RELEASE_APPROVAL, prompt_md="ship?")
     d._check_execution_gate(db, spec, db.get_task(rev.id))
 
     assert db.get_gate(clar.id).status is GateStatus.CANCELLED
