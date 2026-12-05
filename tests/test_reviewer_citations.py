@@ -103,6 +103,117 @@ def test_a_resolvable_trail_keeps_its_pass():
     assert "DEV-711" not in res.review_md
 
 
+# ── DEV-983: tests named by a free-text title (vitest, jest, node:test) ────
+#
+# On spec_f66ec284 the reviewer wrote PASS with a complete evidence block and
+# the guard turned it into FAIL. The cited name was read as `\w+`, so
+# `x.test.ts::C1: every slug is unique` became the test `C1`, which no file
+# defines; and `.tsx` was not a cited extension, so three of the seven
+# citations were never looked at.
+
+PROJECTS_TS = '''import { describe, it, expect } from "vitest";
+
+describe("projects", () => {
+  it("C1: every slug is unique", () => { expect(slugs.size).toBe(n); });
+  it("C4: every link is https and labelled", () => {});
+  it("doesn't repeat a link", () => {});
+});
+'''
+
+CARD_TSX = '''import { render } from "@testing-library/react";
+
+test('C5: renders each link as an external anchor, in order', () => {
+  render(<ProjectCard project={p} />);
+});
+it.skip(`C6: renders no anchor for a project without links`, () => {});
+'''
+
+JS_FILES = [("data/projects.test.ts", PROJECTS_TS),
+            ("components/ProjectCard.test.tsx", CARD_TSX)]
+
+
+def test_a_title_with_a_colon_and_spaces_resolves():
+    """The live case, verbatim from the review."""
+    assert _unresolvable_citations(
+        "- C1: every slug unique → data/projects.test.ts::C1: every slug is unique\n"
+        "- C4: all links https → data/projects.test.ts::C4: every link is https and labelled",
+        JS_FILES) == []
+
+
+def test_a_tsx_citation_is_judged():
+    """It was never extracted, so a right one and a wrong one read the same."""
+    assert _unresolvable_citations(
+        "- C5 → components/ProjectCard.test.tsx::C5: renders each link as an "
+        "external anchor, in order", JS_FILES) == []
+    assert _unresolvable_citations(
+        "- C7 → components/ProjectCard.test.tsx::C7: renders no anchor for an "
+        "empty links list", JS_FILES) == [
+            "components/ProjectCard.test.tsx::C7: renders no anchor for an "
+            "empty links list"]
+
+
+def test_a_title_the_file_does_not_declare_still_fails():
+    """The guard has to keep firing on the thing it exists for."""
+    assert _unresolvable_citations(
+        "- C2 → data/projects.test.ts::C2: the first project is this one",
+        JS_FILES) == ["data/projects.test.ts::C2: the first project is this one"]
+
+
+def test_the_title_alone_is_not_enough_of_a_prefix():
+    """`C1` leads the declared title; it is not the declared title."""
+    assert _unresolvable_citations(
+        "- C1 → data/projects.test.ts::C1", JS_FILES) == [
+            "data/projects.test.ts::C1"]
+
+
+def test_the_ways_a_reviewer_writes_a_title_down():
+    for evidence in (
+        "- C1 → `data/projects.test.ts::C1: every slug is unique`",
+        "- C1 → data/projects.test.ts::\"C1: every slug is unique\"",
+        "- C1 → data/projects.test.ts::it(\"C1: every slug is unique\")",
+        "- C1 → data/projects.test.ts::C1: every slug is unique (7 of 7 green)",
+        "- → data/projects.test.ts::doesn't repeat a link",
+        "- C6 → components/ProjectCard.test.tsx::C6: renders no anchor for a "
+        "project without links",
+    ):
+        assert _unresolvable_citations(evidence, JS_FILES) == [], evidence
+
+
+def test_two_citations_on_one_line_are_both_judged():
+    """spec_cc903a48 wrote `…::test('a') AND …::test('b')`."""
+    assert _unresolvable_citations(
+        "- → data/projects.test.ts::it('C1: every slug is unique') AND "
+        "data/projects.test.ts::it('C9: not a test')", JS_FILES) == [
+            "data/projects.test.ts::C9: not a test"]
+
+
+def test_an_identifier_must_match_whole():
+    assert _unresolvable_citations(
+        "- c -> tests/test_x.py::test_scores_by (see above)",
+        [("tests/test_x.py", REAL_PY)]) == ["tests/test_x.py::test_scores_by"]
+    assert _unresolvable_citations(
+        "- c -> tests/test_x.py::test_scores_by_distance (see above)",
+        [("tests/test_x.py", REAL_PY)]) == []
+
+
+def test_a_swift_citation_that_names_no_function_is_not_judged():
+    """`File.swift::@Suite("…") struct X` points at a suite. The old pattern
+    never matched it, and reading the name to the end of the line must not
+    turn it into a finding (spec_1b927743)."""
+    assert _unresolvable_citations(
+        '- c -> Tests/CoreTests/GameTests.swift::@Suite("Game") struct GameTests',
+        [("Tests/CoreTests/GameTests.swift", REAL_SWIFT)]) == []
+
+
+def test_a_review_of_sentence_titled_tests_keeps_its_pass():
+    res = _review(
+        "- C1 → data/projects.test.ts::C1: every slug is unique\n"
+        "- C4 → data/projects.test.ts::C4: every link is https and labelled",
+        "data/projects.test.ts", PROJECTS_TS)
+    assert res.verdict == "PASS"
+    assert "DEV-711" not in res.review_md
+
+
 # ── the belief that caused it ──────────────────────────────────────────────
 
 def test_the_prompt_no_longer_demands_tests_slash_universally():
