@@ -888,8 +888,7 @@ def _park(db: Any, spec: Any, task: Any, failure: Failure, consecutive: int) -> 
     infrastructure is back. Approve (any notes) re-runs the task; reject
     aborts. Reuses the task-bound CLARIFICATION gate the execution gate
     handler already understands."""
-    db.update_task_status(task.id, TaskStatus.BLOCKED_ON_REVIEW)
-    db.create_gate(
+    db.block_task_on_gate(
         spec_id=spec.id, task_id=task.id, gate_type=GateType.CLARIFICATION,
         prompt_md=(
             f"## Infrastructure gate: {failure.cls.value} ×{consecutive} on the "
