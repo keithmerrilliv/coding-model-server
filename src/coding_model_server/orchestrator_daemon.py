@@ -2810,6 +2810,8 @@ def _resolve_edit_mode_response(
     parsed = parse_implementer_response(raw)
     whole = parsed.files if isinstance(parsed, ImplementerResult) else []
     dup = parsed.duplicate_paths if isinstance(parsed, ImplementerResult) else []
+    marker_anomalies = (parsed.marker_anomalies
+                        if isinstance(parsed, ImplementerResult) else [])
     resolved = apply_edits.resolve_edits(whole, raw, dict(existing_files))
     if not resolved.files and not resolved.errors:
         # No whole-file blocks and no edit blocks: genuinely unparseable, same as
@@ -2819,6 +2821,7 @@ def _resolve_edit_mode_response(
             "edit blocks found", raw)
     return ImplementerResult(
         files=resolved.files, raw=raw, duplicate_paths=dup,
+        marker_anomalies=marker_anomalies,
         apply_errors=resolved.errors,
         # DEV-637: parallel to apply_errors, with the COMPLETE SEARCH text.
         apply_failures=[dataclasses.asdict(f) for f in resolved.failures],
@@ -4261,6 +4264,11 @@ def _run_implementer(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa:
     if result.duplicate_paths:
         _anomaly(db, spec, task, "implementer", anomaly="duplicate_file_paths",
                  paths=result.duplicate_paths, retry=task.retry_count)
+    # DEV-946: the same for marker lines the parser could not pair up, so a
+    # file that comes out short or missing can be traced to the marker.
+    if result.marker_anomalies:
+        _anomaly(db, spec, task, "implementer", anomaly="file_marker_anomalies",
+                 notes=result.marker_anomalies, retry=task.retry_count)
 
     # DEV-581: a diff-based-edit response whose SEARCH anchor could not be
     # applied (not found / ambiguous / no base file). NOTHING was written yet —
@@ -4356,7 +4364,8 @@ def _run_implementer(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa:
     if missing_planned:
         # Not truncated: the model finished and chose not to emit them. That
         # is a verdict on real output, which is exactly what DEV-645 is for.
-        _route_missing_planned_outputs(db, spec, task, spec_md, missing_planned)
+        _route_missing_planned_outputs(db, spec, task, spec_md, missing_planned,
+                                       result.marker_anomalies)
         return
 
     check = _pre_gate_build_check(db, spec, task, spec_dir, result.files,
@@ -4911,7 +4920,9 @@ def _missing_planned_outputs(spec: Spec, spec_dir) -> "list[str]":
 
 
 def _route_missing_planned_outputs(db: Database, spec: Spec, task,
-                                   spec_md: str, missing: "list[str]") -> None:
+                                   spec_md: str, missing: "list[str]",
+                                   marker_anomalies: "list[str] | None" = None,
+                                   ) -> None:
     """An incomplete attempt is a verdict on real output, charged and rotated.
 
     Never a no-verdict: the model answered, the answer is just short. What it
@@ -4979,6 +4990,19 @@ def _route_missing_planned_outputs(db: Database, spec: Spec, task,
                 f"- `{path}` — is a NEW file. Emit it whole as a complete "
                 f"`<<<FILE: {path}>>> ... <<<END_FILE>>>` block; never "
                 f"SEARCH/REPLACE blocks, there is no content to search.")
+    # DEV-946: a file can be missing because a marker line cut or swallowed it,
+    # and "you did not emit it" then points the retry at the wrong fix.
+    if marker_anomalies:
+        lines.append(
+            "\nThe FILE/END_FILE marker lines in your response did not pair "
+            "up, so a file above may have been emitted and then lost at a "
+            "marker:")
+        lines.extend(f"- {note}" for note in marker_anomalies)
+        lines.append(
+            "A FILE or END_FILE marker delimits a block only when it is alone "
+            "on its line, and every FILE line needs its own END_FILE line. "
+            "Where a file's content must show a marker line of its own, indent "
+            "it or build the string from parts.")
     # DEV-677: the sentence and the check now agree. A file listed above
     # exists nowhere, or the feedback cited it and this attempt did not
     # re-emit it; planned files the feedback did not cite come forward from
