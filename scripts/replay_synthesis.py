@@ -447,6 +447,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--archive", type=Path, default=ARCHIVE_DB.parent,
                     help="the tasks_db directory to replay from (read only)")
     args = ap.parse_args(argv)
+    # Absolute, always: the test runner runs pytest from inside the scratch
+    # workspace and passes it the workspace's own path, so a relative path
+    # resolves against itself and every pytest replay fails before a test
+    # runs, scored as the model's tests_failed (DEV-990).
+    args.out, args.archive = args.out.resolve(), args.archive.resolve()
     archive_db, archive_specs = args.archive / ARCHIVE_DB.name, args.archive / "specs"
 
     load_env()

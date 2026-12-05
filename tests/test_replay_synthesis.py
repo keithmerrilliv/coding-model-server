@@ -265,3 +265,25 @@ def test_the_scratch_database_holds_only_what_preceded_synthesis(archive, tmp_pa
     conn.close()
     assert specs == [spec_id]
     assert notes == ["EARLY NOTE: keep attempt 0's f"]
+
+
+def test_a_relative_out_reaches_the_replay_as_an_absolute_path(archive, tmp_path,
+                                                                monkeypatch):
+    """DEV-990: the test runner runs pytest from inside the scratch workspace and
+    hands it the workspace's own path. A relative --out resolved against itself,
+    so every pytest replay failed before a test ran and scored as tests_failed."""
+    root, _ = archive
+    monkeypatch.chdir(tmp_path)
+    seen: dict = {}
+
+    def fake_replay(syn, agent, scratch, **kw):
+        seen.update(kw, scratch=scratch)
+        return {"spec": syn.spec_id, "agent": agent, "status": "scored"}
+
+    monkeypatch.setattr(rs, "load_env", lambda: None)
+    monkeypatch.setattr(rs, "replay", fake_replay)
+    rel_archive = os.path.relpath(root, tmp_path)
+    assert rs.main(["deep_reviewer", "--out", "rel_out", "--archive", rel_archive]) == 0
+    assert seen["scratch"] == (tmp_path / "rel_out" / "scratch").resolve()
+    for key in ("scratch", "archive_db", "archive_specs"):
+        assert seen[key].is_absolute(), key
