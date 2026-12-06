@@ -231,8 +231,7 @@ for method, prefill figures, and the caveat about raw-vs-proxy numbers).
 | `deep_reviewer` | Reviewer (DEV-935) | Qwen3.8-Flash-Next UD-Q4_K_XL | 6B/125B + 51B n-gram | 128K | Q8_0 | ngl 49, cpu_moe, expert cache 3456 MiB at 0.95 CPU share (DEV-979), `reasoning_effort=medium` | 25.0 ¶ |
 | `synthesizer` | Synthesis and its repair round | Qwen3.8-Flash-Next UD-Q4_K_XL (shares `deep_reviewer`'s process) | 6B/125B + 51B n-gram | 128K | Q8_0 | ngl 49, cpu_moe, expert cache 3456 MiB at 0.95 CPU share (DEV-979), `reasoning_effort=medium` | 25.0 ¶ |
 | `dense_architect` | Planner | Qwen3.6-27B MTP Q4_K_M (dense) | 27B dense | 64K | Q4_0 | ngl 66, **n_cpu_ffn 33**, MTP speculative decode | 17.4 † |
-| `moe_implementer` | Implementation | MiniMax M2.5 Q4_K_M | 10B/230B | 116K | Q4_0 | ngl 62, cpu_moe | 11.2 |
-| `glimmer_implementer` | Retry-only implementation | Muse-Glimmer-30B UD-Q4_K_XL | 3B/30B | 64K | Q4_0 | ngl 40, `--swa-full` | 13.2 § |
+| `moe_implementer` | Implementation, tier `extreme` (DEV-979) | Ornith-1.5-122B Q4_K_M | ~10B/125B | 128K | Q8_0 | ngl 49, cpu_moe, `--reasoning-budget 8192`, repeat_penalty 1.05 | 16.6 ¶ |
 | `qwen38_architect` | Architect, the design phase (DEV-928) | Qwen3.8-27B UD-Q4_K_M (dense) | 27B dense | 64K | Q4_0 | ngl 66, n_cpu_ffn 38, MTP speculative decode, `reasoning_effort=medium` | 20.5 ‡ |
 | `ornith` | Retry-only implementation (DEV-931) | Ornith-1.5-35B-A3B Q4_K_M | 3B/35B | 64K | Q8_0 | ngl 41, n_cpu_moe 20, `--reasoning-budget 4096` (DEV-931); publisher sampling: temperature 0.6, top_p 0.95, top_k 20 (DEV-989) | 72.7 ‡ |
 
@@ -243,10 +242,8 @@ state their prompt depth and predate that measurement, so they are not directly
 comparable to it — re-measuring the roster on one basis is
 [DEV-95](https://keith-merrill4.atlassian.net/browse/DEV-95).
 
-§ From the DEV-727 re-sweep, which drove llama-server directly rather than
-through the proxy, so it reads a little high against the other rows.
-
-¶ Short-prompt decode on llama-server v1.1.1 with the expert cache, 512 tokens
+¶ Short-prompt decode on llama-server v1.1.1 (`moe_implementer`: the DEV-979
+`n_cpu_moe` sweep, no expert cache); the other two with the expert cache, 512 tokens
 from a cold cache ([DEV-979](https://keith-merrill4.atlassian.net/browse/DEV-979),
 2026-12-04). The same bench without the cache read 19.5 (`deep_implementer`)
 and 19.9 (`deep_reviewer`). Upstream's `moe-cache-tune.py` measured 40.6 and
@@ -266,27 +263,20 @@ with their model files. `qwen38_architect` came back as an eval arm at
 `reasoning_effort=medium` and won the design phase (DEV-928). A new model joins as an agent entry, gets evaluated,
 and leaves the same way if it does not earn a slot.
 
-`glimmer_implementer` is the first Meta model the rotation has had. The
-rotation is ordered by what an attempt costs, and Glimmer averages 1,041 s a
-call, so it sits fifth: behind the fast decoders, `ornith` and MiniMax, ahead
-only of the `deep_implementer` window fallback (DEV-821). `ornith` joined the
-same way (DEV-931). That membership is **retry-only** — it is deliberately absent from
+`moe_implementer` runs Ornith-1.5-122B since DEV-979, which took the slot from
+MiniMax M2.5 on a blind eval (8–0 at these settings, 20–3–1 over three runs at
+the model card's sampling) at about 4× the tokens and 2.5× the wall time. The
+same change retired MiniMax, Muse-Glimmer and the eval-only arms, with their
+model files. The rotation is ordered by what an attempt costs, so the 122B
+sits fourth: behind the fast decoders and `ornith`, ahead only of the
+`deep_implementer` window fallback (DEV-821). `ornith` joined the rotation
+(DEV-931) **retry-only**: it is deliberately absent from
 `ALLOWED_IMPLEMENTER_AGENTS` and the complexity-tier map, so neither an
 architect recommendation nor a tier default can put it on attempt 1. Attempt 1
 is the only attempt whose agent is chosen rather than rotated into, which makes
 it the only one comparable across runs (DEV-431), and keeping a new model off it
-leaves that comparison intact.
-
-Glimmer never served as the architect: DEV-727 found that it 500s inside
-llama-server whenever it emits a tool call in harmony recipient syntax, which it
-starts doing once a conversation carries a tool result — round 1 of the
-architect's DEV-714 tool loop. The implementer never builds that shape (one
-fresh `[system, user]` pair per call), which is what makes the rotation
-membership safe; a test pins that property so a future implementer tool loop
-cannot ship without revisiting it. Registration is also what arms the
-prompt-fit check — the allocator reads each agent's window off its config. Note that Muse **Spark** itself is hosted
-and cannot be served here; Glimmer is its open-weight distill, and there is
-deliberately no `spark` alias.
+leaves that comparison intact. Registration is also what arms the prompt-fit
+check: the allocator reads each agent's window off its config.
 
 **Expert offload.** `cpu_moe=True` (`--cpu-moe`) keeps *all* MoE expert weights
 on CPU. `n_cpu_moe=N` (`--n-cpu-moe N`) keeps only the first N layers' experts

@@ -217,56 +217,43 @@ def _select_implementer_agent(spec_dir) -> "str | None":
 #                        per task (DEV-931), so ~250 s per call: a second
 #                        training lineage on the same 35B-A3B shape, served
 #                        with a 4096-token reasoning budget
-#   moe_implementer      6.6-9 tok/s decode
-#   glimmer_implementer  1,041 s per call, 11 tok/s; ~93 of its 251 minutes
-#                        went to attempts that then failed
+#   moe_implementer      Ornith-1.5-122B, 16.6 / 15.1 tok/s decode, reasoning
+#                        to an 8192-token budget (DEV-979)
 #   deep_implementer     last for a different reason — see the end of this
 #                        comment
 #
-# The chain still spans four model families (Qwen3.6, Qwen3-Coder, MiniMax,
-# Meta), which is what gets a spec out of one model's blind spot; the order
-# only decides which of them is tried while a failure is still cheap.
+# The chain spans three model families (Qwen3.6, Qwen3-Coder, Ornith), which
+# is what gets a spec out of one model's blind spot; the order only decides
+# which of them is tried while a failure is still cheap.
 #
 # The same list is the escalation order when a prompt does not fit the chosen
 # agent (context.plan_dispatch takes the first candidate that holds it), so
 # cheapest-first there means a prompt too big for the 64K agents lands on
-# moe_implementer's 116K before anything slower.
+# moe_implementer's 128K before anything slower.
 #
 # GLM (Zhipu) is absent on purpose: as a reasoning model it burns the
 # per-file/manifest budget on reasoning (even with --reasoning-budget 0, which
 # it ignores) and truncates without emitting usable code.
 #
-# GLIMMER AND ORNITH ARE RETRY-ONLY, and deliberately so. They are in this
-# list but NOT in ALLOWED_IMPLEMENTER_AGENTS or TIER_TO_IMPLEMENTER, so no
-# architect recommendation and no complexity tier can put them on attempt 1.
+# ORNITH IS RETRY-ONLY, and deliberately so. It is in this list but NOT in
+# ALLOWED_IMPLEMENTER_AGENTS or TIER_TO_IMPLEMENTER, so no architect
+# recommendation and no complexity tier can put it on attempt 1.
 # Attempt 1 is the only attempt whose agent is chosen rather than rotated
-# into, so it is the only one comparable across runs (DEV-431); keeping them
-# off it leaves that comparison intact while each model earns its record on
+# into, so it is the only one comparable across runs (DEV-431); keeping it
+# off it leaves that comparison intact while the model earns its record on
 # retries. Ornith entered 2026-10-21 on DEV-931's 4-3-1 over the incumbent
 # with 8/8 answered, a margin inside the judge's noise on an 8-task set and a
 # 57% token premium: evidence for a retry slot, not for attempt 1.
 #
-# WHY THIS IS SAFE DESPITE DEV-727. Glimmer 500s inside llama-server whenever it
-# emits a tool call in harmony recipient syntax (`to=<<<MARKER>>>`), which it
-# starts doing once a conversation carries a tool RESULT — round 1 of the
-# architect's DEV-714 tool loop, reproduced 2026-09-18. The implementer never
-# builds that shape: build_manifest_message and build_per_file_message each
-# return a fresh [system, user] pair, one call per file, and a retry is a new
-# call rather than a continued conversation. Every round-0 probe parses clean.
-# test_implementer_calls_are_single_turn pins that property — if the implementer
-# ever gains a tool loop, it fails, and this membership must be revisited before
-# the loop ships.
-#
 # DEV-821: deep_implementer is LAST whatever its speed — the window fallback,
 # not a retry slot. From 2026-09-13 to 09-26 it made 38 attempts and delivered
-# none, 18 of them from the slot directly after `implementer`; glimmer
-# delivered 4 of 14 from later, harder slots (DEV-720), which is why glimmer
-# is slow-and-late rather than out. deep stays in the chain because its 256K
+# none, 18 of them from the slot directly after `implementer` (DEV-720).
+# deep stays in the chain because its 256K
 # window is the only one some self-target prompts fit, and eligible_agents()
 # still routes those to it (sole_fit).
 _IMPLEMENTER_ROTATION = [
     "implementer", "fast_implementer", "ornith", "moe_implementer",
-    "glimmer_implementer", "deep_implementer",
+    "deep_implementer",
 ]
 
 # DEV-989: one agent for every implementer attempt, for measuring that agent.

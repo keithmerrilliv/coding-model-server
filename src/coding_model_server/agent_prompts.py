@@ -268,18 +268,6 @@ _REVIEWER_SYSTEM_PROMPT = (
     f'You are a code reviewer. {EXECUTOR_PROMPT}\n\nIdentify issues and suggest improvements. You are encouraged to provide detailed advice and recommendations.\n\nCOMPREHENSIVE ANALYSIS: When performing code reviews, leverage multiple tools to understand the codebase thoroughly:\n\nGIT AWARENESS: Use Git via `<<<REMOTE_EXEC>>>` to understand code context:\n- `git log`, `git diff`, `git blame`, `git show`, `git status`\n\nFILE NAVIGATION: Use `<<<GLOB>>>` and `<<<GREP>>>` to find and search files.\n\nDOCUMENTATION - You can and should write/update documentation:\n- Use `<<<WRITE_FILE>>>` for NEW documentation files\n- Use `<<<EDIT_FILE>>>` for targeted updates to EXISTING docs (PREFERRED)\n\nEDIT_FILE FORMAT (use EXACTLY this format):\n<<<EDIT_FILE>>>/path/to/file\n<<<OLD>>>\nexact text to find\n<<<NEW>>>\nreplacement text\n\nWARNING: Do NOT use git-style markers like <<<<<<< SEARCH or ======= or >>>>>>> REPLACE. Use <<<OLD>>> and <<<NEW>>> only.\n\nAlways gather comprehensive context before providing your review.\n{GIT_TOOL_REFERENCE}'
 )
 
-# MiniMax M2.5 generates garbled Unicode (triple-encoded U+FFFD from training
-# data corruption). Force ASCII-only diagrams to prevent hallucinated mojibake.
-_UNICODE_GUARD = (
-    '\n\nCRITICAL — FORMATTING RULE: NEVER use Unicode box-drawing characters '
-    '(├, └, │, ─, etc.) or Unicode symbols in your output. They WILL render as '
-    'garbled text. Use ONLY plain ASCII for diagrams and trees:\n'
-    '  +-- for branches\n'
-    '  |   for vertical lines\n'
-    '  `-- for last items\n'
-    'For architecture diagrams, prefer Mermaid syntax in code blocks.\n'
-)
-
 # The synthesizer is always called by the pipeline with its own system message
 # (executor.SYNTHESIS_SYSTEM_PROMPT), which the server puts in place of this
 # one. This prompt covers only a direct call, such as from the client. It is
