@@ -152,11 +152,10 @@ def test_the_daemon_actually_calls_both_snapshots():
     ticket is about: code whose absence leaves no trace.
     """
     import ast
-    import inspect
 
-    from coding_model_server import orchestrator_daemon as od
+    from daemon_sources import daemon_text
 
-    tree = ast.parse(inspect.getsource(od))
+    tree = ast.parse(daemon_text())
     labels = {
         node.args[1].value
         for node in ast.walk(tree)
@@ -167,5 +166,5 @@ def test_the_daemon_actually_calls_both_snapshots():
         and isinstance(node.args[1], ast.Constant)
     }
     assert labels == {"synthesis", "synthesis_repair"}, (
-        f"orchestrator_daemon snapshots {sorted(labels)}; both phases must be "
+        f"the daemon snapshots {sorted(labels)}; both phases must be "
         "captured or a rolled-back repair is again unauditable")

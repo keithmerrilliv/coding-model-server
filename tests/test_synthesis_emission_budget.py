@@ -14,7 +14,7 @@ exhaustion escape hatch.
 import yaml
 import pytest
 
-import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import synthesis_stage
 from coding_model_server.daemon import planning
 from coding_model_autonomous import settings
 from coding_model_autonomous import context as ctx
@@ -78,7 +78,7 @@ def test_run_28_needed_more_than_its_whole_budget():
 
 def test_an_unanswerable_merge_is_refused_before_dispatch(db, spec, monkeypatch):
     _pin_context(monkeypatch, [("src/pkg/big.py", "x" * RUN28_CHARS)])
-    failure = d._synthesis_cannot_emit(db, spec, db.spec_dir(spec.id))
+    failure = synthesis_stage._synthesis_cannot_emit(db, spec, db.spec_dir(spec.id))
     assert failure is not None
     assert failure.cls is FailureClass.SYNTHESIS_FAILED
     # The operator has to see the arithmetic, not just a refusal.
@@ -90,26 +90,26 @@ def test_an_unanswerable_merge_is_refused_before_dispatch(db, spec, monkeypatch)
 def test_a_merge_that_fits_is_dispatched(db, spec, monkeypatch):
     """Run 26's shape — a 24K file — is well inside the budget."""
     _pin_context(monkeypatch, [("src/pkg/big.py", "x" * 24_222)])
-    assert d._synthesis_cannot_emit(db, spec, db.spec_dir(spec.id)) is None
+    assert synthesis_stage._synthesis_cannot_emit(db, spec, db.spec_dir(spec.id)) is None
 
 
 def test_only_planned_outputs_are_counted(db, spec, monkeypatch):
     """A huge file in the context that the plan does NOT ask the merge to
     produce is context, not output — it costs nothing on the way out."""
     _pin_context(monkeypatch, [("src/pkg/unrelated.py", "x" * RUN28_CHARS)])
-    assert d._synthesis_cannot_emit(db, spec, db.spec_dir(spec.id)) is None
+    assert synthesis_stage._synthesis_cannot_emit(db, spec, db.spec_dir(spec.id)) is None
 
 
 def test_a_greenfield_merge_is_never_refused(db, spec, monkeypatch):
     """Nothing exists yet, so there is nothing to re-emit."""
     _pin_context(monkeypatch, [])
-    assert d._synthesis_cannot_emit(db, spec, db.spec_dir(spec.id)) is None
+    assert synthesis_stage._synthesis_cannot_emit(db, spec, db.spec_dir(spec.id)) is None
 
 
 def test_the_check_can_be_disabled(db, spec, monkeypatch):
     _pin_context(monkeypatch, [("src/pkg/big.py", "x" * RUN28_CHARS)])
     monkeypatch.setattr(settings, "SYNTHESIS_EMIT_HEADROOM", 0.0)
-    assert d._synthesis_cannot_emit(db, spec, db.spec_dir(spec.id)) is None
+    assert synthesis_stage._synthesis_cannot_emit(db, spec, db.spec_dir(spec.id)) is None
 
 
 def test_a_context_failure_does_not_block_the_merge(db, spec, monkeypatch):
@@ -118,4 +118,4 @@ def test_a_context_failure_does_not_block_the_merge(db, spec, monkeypatch):
     def _boom(*a, **k):
         raise RuntimeError("context unavailable")
     monkeypatch.setattr(planning, "_spec_context", _boom)
-    assert d._synthesis_cannot_emit(db, spec, db.spec_dir(spec.id)) is None
+    assert synthesis_stage._synthesis_cannot_emit(db, spec, db.spec_dir(spec.id)) is None

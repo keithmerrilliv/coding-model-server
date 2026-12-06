@@ -13,6 +13,7 @@ from unittest import mock
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import synthesis_stage
 from coding_model_server.daemon import reviewer_stage
 from coding_model_autonomous import _http
 from coding_model_autonomous.db import Database
@@ -71,16 +72,16 @@ def _run_synthesis(db, spec, impl_task, spec_dir, *, guard_results,
         return "raw"
 
     with mock.patch.object(_http, "call_agent", side_effect=fake_call_agent), \
-            mock.patch.object(d, "build_synthesis_message", return_value=[]), \
-            mock.patch.object(d, "build_synthesis_repair_message",
+            mock.patch.object(synthesis_stage, "build_synthesis_message", return_value=[]), \
+            mock.patch.object(synthesis_stage, "build_synthesis_repair_message",
                               return_value=[]), \
-            mock.patch.object(d, "implementer_max_tokens_for",
+            mock.patch.object(synthesis_stage, "implementer_max_tokens_for",
                               return_value=1000), \
-            mock.patch.object(d, "parse_implementer_response",
+            mock.patch.object(synthesis_stage, "parse_implementer_response",
                               side_effect=[synth, repair]), \
             mock.patch.object(reviewer_stage, "_run_tests_with_guard",
                               side_effect=guard_results):
-        passed, output = d._run_synthesis(
+        passed, output = synthesis_stage._run_synthesis(
             db, spec, impl_task, spec_dir, "node_test", {})
     return passed, output, calls["agent"]
 

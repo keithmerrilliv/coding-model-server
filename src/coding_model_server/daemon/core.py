@@ -117,8 +117,8 @@ def _hooks() -> Hooks:
     time: the one place the layering bends, and the only late import here.
     """
     def synthesize(*args, **kwargs):
-        from coding_model_server import orchestrator_daemon
-        return orchestrator_daemon._synthesize_or_fail(*args, **kwargs)
+        from coding_model_server.daemon import synthesis_stage
+        return synthesis_stage._synthesize_or_fail(*args, **kwargs)
 
     return Hooks(
         max_retries=lambda: settings.MAX_RETRIES,

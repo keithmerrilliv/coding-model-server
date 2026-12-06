@@ -10,7 +10,7 @@ import os
 
 import pytest
 
-import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import synthesis_stage
 from coding_model_server.config import Config
 from coding_model_server.llama_server import LlamaServerManager
 
@@ -18,7 +18,7 @@ from coding_model_server.llama_server import LlamaServerManager
 @pytest.mark.skipif("AUTONOMOUS_SYNTHESIS_AGENT" in os.environ,
                     reason="this environment overrides the synthesis agent")
 def test_synthesis_defaults_to_the_synthesizer_agent():
-    assert d._SYNTHESIS_AGENT == "synthesizer"
+    assert synthesis_stage._SYNTHESIS_AGENT == "synthesizer"
 
 
 def test_the_synthesizer_is_a_served_agent():

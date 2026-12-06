@@ -15,6 +15,8 @@ import pathlib
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import implementer_stage
+from coding_model_server.daemon import synthesis_stage
 from coding_model_server.daemon import reviewer_stage
 from coding_model_server.daemon import build_feedback
 from coding_model_autonomous import outcome as _outcome
@@ -107,7 +109,7 @@ def test_router_fires_on_run3s_second_failure(db):
             break
     assert shared is not None, "run 3 had no adjacent overlap to replay"
 
-    routed = d._route_build_failure_to_architect(
+    routed = implementer_stage._route_build_failure_to_architect(
         db, db.get_spec(spec.id), db.get_task(impl.id), spec_dir,
         shared, "first diagnostic")
     assert routed is True
@@ -131,7 +133,7 @@ def test_a_genuinely_new_failure_does_not_route(db):
     spec_dir.mkdir(parents=True, exist_ok=True)
     _reject(db, spec.id, _build_failures()[0][1])
 
-    assert d._route_build_failure_to_architect(
+    assert implementer_stage._route_build_failure_to_architect(
         db, db.get_spec(spec.id), db.get_task(impl.id), spec_dir,
         "X.swift:1:1: error: something entirely new and unrelated",
         "new") is False
@@ -164,7 +166,7 @@ def test_driver_noise_is_not_counted_as_a_diagnostic():
              "error: emit-module command failed with exit code 1 "
              "(use -v to see invocation)\n")
     assert build_feedback._diagnostic_messages(noise) == set()
-    assert d._attributed_diagnostics(noise) == []
+    assert synthesis_stage._attributed_diagnostics(noise) == []
 
 
 def test_two_failures_sharing_only_driver_noise_do_not_route(db):
@@ -181,7 +183,7 @@ def test_two_failures_sharing_only_driver_noise_do_not_route(db):
     second = ("B.swift:9:9: error: beta only here\nerror: fatalError\n")
     _reject(db, spec.id, first)
 
-    assert d._route_build_failure_to_architect(
+    assert implementer_stage._route_build_failure_to_architect(
         db, db.get_spec(spec.id), db.get_task(impl.id), spec_dir,
         second, "beta") is False
     # a fresh task is already PENDING, so retry_count is the meaningful signal

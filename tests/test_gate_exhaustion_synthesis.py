@@ -16,6 +16,7 @@ from unittest import mock
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import synthesis_stage
 from coding_model_autonomous import _http
 from coding_model_autonomous import test_runner
 from coding_model_autonomous import settings
@@ -54,7 +55,7 @@ def _reject_at_gate(db, spec, impl_task, *, tests_pass, notes="not good enough")
     synth_result = SimpleNamespace(files=[("impl.py", "def f():\n    return 2\n")])
     with mock.patch.object(settings, "MAX_RETRIES", 0), \
             mock.patch.object(_http, "call_agent", return_value="raw"), \
-            mock.patch.object(d, "parse_implementer_response",
+            mock.patch.object(synthesis_stage, "parse_implementer_response",
                               return_value=synth_result), \
             mock.patch.object(test_runner, "run_tests",
                               return_value=(tests_pass,
@@ -125,7 +126,7 @@ def test_collect_rejection_notes_keeps_human_reviews_oldest_first(db):
                            prompt_md="## Code review: demo")
         db.respond_to_gate(g.id, "rejected", notes=notes, responded_by=("human", "test"))
 
-    assert d._collect_rejection_notes(db, spec.id) == ["first review", "second review"]
+    assert synthesis_stage._collect_rejection_notes(db, spec.id) == ["first review", "second review"]
 
 
 def test_collect_rejection_notes_skips_automated_gates(db):
@@ -141,7 +142,7 @@ def test_collect_rejection_notes_skips_automated_gates(db):
                            prompt_md="## Code review: demo")
     db.respond_to_gate(human.id, "rejected", notes="keep the locomotion", responded_by=("human", "test"))
 
-    assert d._collect_rejection_notes(db, spec.id) == ["keep the locomotion"]
+    assert synthesis_stage._collect_rejection_notes(db, spec.id) == ["keep the locomotion"]
 
 
 def test_collect_rejection_notes_ignores_approved_gates(db):
@@ -149,7 +150,7 @@ def test_collect_rejection_notes_ignores_approved_gates(db):
     g = db.create_gate(spec_id=spec.id, task_id=None,
                        gate_type=GateType.CODE_REVIEW, prompt_md="## Code review")
     db.respond_to_gate(g.id, "approved", notes="looks good", responded_by=("human", "test"))
-    assert d._collect_rejection_notes(db, spec.id) == []
+    assert synthesis_stage._collect_rejection_notes(db, spec.id) == []
 
 
 def test_synthesis_prompt_carries_the_reviewer_notes():

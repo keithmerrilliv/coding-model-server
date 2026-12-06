@@ -14,6 +14,7 @@ import json
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import implementer_stage
 from coding_model_server.daemon import planning
 from coding_model_server.daemon import core
 
@@ -52,26 +53,26 @@ def test_only_the_implement_phase_outputs_are_required(db, spec):
     spec_dir = db.spec_dir(spec.id)
     _write(spec_dir, "src/pkg/mod.py")
     _write(spec_dir, "tests/test_mod.py")
-    assert d._missing_planned_outputs(spec, spec_dir) == []
+    assert implementer_stage._missing_planned_outputs(spec, spec_dir) == []
 
 
 def test_a_dropped_output_is_named(db, spec):
     """Run 25's shape: the test landed, the module never did."""
     spec_dir = db.spec_dir(spec.id)
     _write(spec_dir, "tests/test_mod.py")
-    assert d._missing_planned_outputs(spec, spec_dir) == ["src/pkg/mod.py"]
+    assert implementer_stage._missing_planned_outputs(spec, spec_dir) == ["src/pkg/mod.py"]
 
 
 def test_the_other_half_of_run_26_is_caught_too(db, spec):
     """Attempts 2-5 alternated which file they dropped."""
     spec_dir = db.spec_dir(spec.id)
     _write(spec_dir, "src/pkg/mod.py")
-    assert d._missing_planned_outputs(spec, spec_dir) == ["tests/test_mod.py"]
+    assert implementer_stage._missing_planned_outputs(spec, spec_dir) == ["tests/test_mod.py"]
 
 
 def test_both_missing_are_both_named(db, spec):
     spec_dir = db.spec_dir(spec.id)
-    assert d._missing_planned_outputs(spec, spec_dir) == [
+    assert implementer_stage._missing_planned_outputs(spec, spec_dir) == [
         "src/pkg/mod.py", "tests/test_mod.py"]
 
 
@@ -82,7 +83,7 @@ def test_existence_on_disk_is_the_test_not_the_response(db, spec):
     spec_dir = db.spec_dir(spec.id)
     _write(spec_dir, "src/pkg/mod.py")
     _write(spec_dir, "tests/test_implementer_mod.py")   # the renamed landing
-    assert d._missing_planned_outputs(spec, spec_dir) == ["tests/test_mod.py"]
+    assert implementer_stage._missing_planned_outputs(spec, spec_dir) == ["tests/test_mod.py"]
 
 
 # ── manifest mode keeps its own contract ─────────────────────────────────────
@@ -95,7 +96,7 @@ def test_manifest_mode_is_left_to_its_own_verification(db, spec):
     spec_dir = db.spec_dir(spec.id)
     (spec_dir / "manifest.json").write_text(json.dumps(
         [{"path": "src/pkg/other.py", "purpose": "x"}]))
-    assert d._missing_planned_outputs(spec, spec_dir) == []
+    assert implementer_stage._missing_planned_outputs(spec, spec_dir) == []
 
 
 # ── a plan with nothing to check ─────────────────────────────────────────────
@@ -109,7 +110,7 @@ def test_a_plan_with_no_implement_outputs_requires_nothing(db):
         {"phases": [{"name": "implement", "role": "implementer"}]}))
     spec_dir = db.spec_dir(s.id)
     spec_dir.mkdir(parents=True, exist_ok=True)
-    assert d._missing_planned_outputs(db.get_spec(s.id), spec_dir) == []
+    assert implementer_stage._missing_planned_outputs(db.get_spec(s.id), spec_dir) == []
 
 
 # ── DEV-677: what a targeted retry was told to leave alone ───────────────────
@@ -139,11 +140,11 @@ def test_an_uncited_planned_file_comes_forward_from_the_previous_attempt(
     spec_dir = db.spec_dir(spec.id)
     _write(spec_dir, "src/pkg/mod.py", "new = 1\n")
     with caplog.at_level("INFO"):
-        carried = d._carry_forward_uncited_outputs(
+        carried = implementer_stage._carry_forward_uncited_outputs(
             db, spec, retry_task, spec_dir, NOTES_CITING_MOD)
     assert carried == [("tests/test_mod.py", "def test(): pass\n")]
     assert (spec_dir / "tests/test_mod.py").read_text() == "def test(): pass\n"
-    assert d._missing_planned_outputs(spec, spec_dir) == []
+    assert implementer_stage._missing_planned_outputs(spec, spec_dir) == []
     assert "carried forward" in caplog.text and "DEV-677" in caplog.text
     ev = [json.loads(e.payload_json) for e in db.list_events_by_kind(
         spec_id=spec.id, kind=d.EventKind.AGENT_RAN)]
@@ -161,19 +162,19 @@ def test_a_cited_file_that_was_not_re_emitted_is_still_missing(db, spec, retry_t
     """Asked for, not produced: DEV-645's verdict stands."""
     spec_dir = db.spec_dir(spec.id)
     _write(spec_dir, "tests/test_mod.py")
-    carried = d._carry_forward_uncited_outputs(
+    carried = implementer_stage._carry_forward_uncited_outputs(
         db, spec, retry_task, spec_dir, NOTES_CITING_MOD)
     assert carried == []
-    assert d._missing_planned_outputs(spec, spec_dir) == ["src/pkg/mod.py"]
+    assert implementer_stage._missing_planned_outputs(spec, spec_dir) == ["src/pkg/mod.py"]
 
 
 def test_a_file_no_attempt_ever_produced_is_still_missing(db, spec, retry_task):
     spec_dir = db.spec_dir(spec.id)
     (spec_dir / "retry_history/retry_0/tests/test_mod.py").unlink()
     _write(spec_dir, "src/pkg/mod.py")
-    assert d._carry_forward_uncited_outputs(
+    assert implementer_stage._carry_forward_uncited_outputs(
         db, spec, retry_task, spec_dir, NOTES_CITING_MOD) == []
-    assert d._missing_planned_outputs(spec, spec_dir) == ["tests/test_mod.py"]
+    assert implementer_stage._missing_planned_outputs(spec, spec_dir) == ["tests/test_mod.py"]
 
 
 def test_nothing_cited_carries_every_omitted_planned_file(db, spec, retry_task):
@@ -181,10 +182,10 @@ def test_nothing_cited_carries_every_omitted_planned_file(db, spec, retry_task):
     tells the model to fix what it names and leave the rest; the rest comes
     forward."""
     spec_dir = db.spec_dir(spec.id)
-    carried = d._carry_forward_uncited_outputs(
+    carried = implementer_stage._carry_forward_uncited_outputs(
         db, spec, retry_task, spec_dir, "Please tighten the error handling.")
     assert sorted(p for p, _ in carried) == ["src/pkg/mod.py", "tests/test_mod.py"]
-    assert d._missing_planned_outputs(spec, spec_dir) == []
+    assert implementer_stage._missing_planned_outputs(spec, spec_dir) == []
 
 
 def test_attempt_zero_has_nothing_to_carry(db, spec):
@@ -192,8 +193,8 @@ def test_attempt_zero_has_nothing_to_carry(db, spec):
     task = db.create_task(spec_id=spec.id, agent="implementer",
                           role="implementer", title="implement")
     _write(spec_dir, "retry_history/retry_0/tests/test_mod.py")
-    assert d._carry_forward_uncited_outputs(db, spec, task, spec_dir, None) == []
-    assert d._missing_planned_outputs(spec, spec_dir) == [
+    assert implementer_stage._carry_forward_uncited_outputs(db, spec, task, spec_dir, None) == []
+    assert implementer_stage._missing_planned_outputs(spec, spec_dir) == [
         "src/pkg/mod.py", "tests/test_mod.py"]
 
 
@@ -201,7 +202,7 @@ def test_manifest_mode_keeps_its_own_restore(db, spec, retry_task):
     spec_dir = db.spec_dir(spec.id)
     (spec_dir / "manifest.json").write_text(json.dumps(
         [{"path": "src/pkg/mod.py", "purpose": "x"}]))
-    assert d._carry_forward_uncited_outputs(
+    assert implementer_stage._carry_forward_uncited_outputs(
         db, spec, retry_task, spec_dir, NOTES_CITING_MOD) == []
     assert not (spec_dir / "tests/test_mod.py").exists()
 
@@ -216,7 +217,7 @@ def test_the_feedback_no_longer_claims_the_workspace_is_reset(db, spec, retry_ta
     def no_fetch(*a, **k):
         raise RuntimeError("no fetch")
     monkeypatch.setattr(planning, "_spec_context", no_fetch)
-    d._route_missing_planned_outputs(db, spec, retry_task, "# spec", ["tests/test_mod.py"])
+    implementer_stage._route_missing_planned_outputs(db, spec, retry_task, "# spec", ["tests/test_mod.py"])
     fb = captured["f"].feedback
     assert "workspace is reset" not in fb
     assert "carried forward" in fb and "tests/test_mod.py" in fb

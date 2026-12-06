@@ -12,6 +12,7 @@ from unittest import mock
 import requests
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import implementer_stage
 from coding_model_server.daemon import planning
 from coding_model_autonomous.models import SpecStatus, TaskStatus
 
@@ -28,7 +29,7 @@ def _executing_spec_with_task(db):
 
 def test_start_task_transport_error_resets_task_and_keeps_spec_executing(db):
     spec, task = _executing_spec_with_task(db)
-    with mock.patch.object(d, "_run_implementer",
+    with mock.patch.object(implementer_stage, "_run_implementer",
                            side_effect=requests.ConnectionError("server restarting")):
         d._start_task(db, spec, task)
     # Task reset to PENDING for the next tick; spec NOT failed.
@@ -38,7 +39,7 @@ def test_start_task_transport_error_resets_task_and_keeps_spec_executing(db):
 
 def test_start_task_read_timeout_is_also_recoverable(db):
     spec, task = _executing_spec_with_task(db)
-    with mock.patch.object(d, "_run_implementer",
+    with mock.patch.object(implementer_stage, "_run_implementer",
                            side_effect=requests.Timeout("read timed out")):
         d._start_task(db, spec, task)
     assert db.get_task(task.id).status is TaskStatus.PENDING
@@ -50,7 +51,7 @@ def test_start_task_genuine_error_is_no_verdict(db):
     judgement on the code — the task is requeued with its budget untouched
     (a run of them parks it behind a gate; see the seam tier)."""
     spec, task = _executing_spec_with_task(db)
-    with mock.patch.object(d, "_run_implementer",
+    with mock.patch.object(implementer_stage, "_run_implementer",
                            side_effect=ValueError("unparseable model output")):
         d._start_task(db, spec, task)
     after = db.get_task(task.id)
@@ -64,7 +65,7 @@ def test_start_task_http_error_is_no_verdict(db):
     """A 4xx/5xx the server returned is transport shaping — nothing was
     judged (DEV-624 → DEV-629): requeued, never terminal."""
     spec, task = _executing_spec_with_task(db)
-    with mock.patch.object(d, "_run_implementer",
+    with mock.patch.object(implementer_stage, "_run_implementer",
                            side_effect=requests.HTTPError("500 persisted")):
         d._start_task(db, spec, task)
     after = db.get_task(task.id)

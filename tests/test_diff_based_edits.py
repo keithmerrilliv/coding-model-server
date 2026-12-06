@@ -12,7 +12,7 @@ from unittest import mock
 
 import pytest
 
-import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import implementer_stage
 from coding_model_server.daemon import code_generation
 from coding_model_autonomous import _http
 from coding_model_server.daemon import build_feedback
@@ -242,7 +242,7 @@ def test_unappliable_edits_route_to_implementer(db):
     task = db.get_task(task.id)
     errors = ["`src/App.swift`: edit block #1: SEARCH text not found in the current file."]
 
-    d._route_unappliable_edits(db, db.get_spec(spec.id), task, errors)
+    implementer_stage._route_unappliable_edits(db, db.get_spec(spec.id), task, errors)
 
     # A REJECTED code_review gate carries the diagnostic (same channel a build
     # failure uses), and the task is requeued for another implementer attempt.

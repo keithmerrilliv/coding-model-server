@@ -16,7 +16,7 @@ from unittest import mock
 
 import pytest
 
-import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import implementer_stage
 from coding_model_server.daemon import code_generation
 from coding_model_server.daemon import reviewer_stage
 from coding_model_server.daemon import build_feedback
@@ -256,7 +256,7 @@ def _run_implementer_with(db, spec, task, spec_dir, files):
                                                            "repo": "centipede"}}), \
          mock.patch.object(reviewer_stage, "_run_tests_with_guard",
                            return_value=(True, "Executed 3 tests")) as run_tests:
-        d._run_implementer(db, spec, task, spec_dir)
+        implementer_stage._run_implementer(db, spec, task, spec_dir)
     return run_tests
 
 

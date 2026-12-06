@@ -18,7 +18,7 @@ from unittest import mock
 
 import pytest
 
-import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import synthesis_stage
 from coding_model_autonomous import _http
 from coding_model_autonomous import test_runner
 from coding_model_autonomous import executor
@@ -143,15 +143,15 @@ def _drive(db, spec, impl, spec_dir, first_output, repair_files):
 
     parsed = iter([synth, repair])
     with mock.patch.object(_http, "call_agent", return_value="raw"), \
-         mock.patch.object(d, "build_synthesis_message", return_value=[]), \
-         mock.patch.object(d, "parse_implementer_response",
+         mock.patch.object(synthesis_stage, "build_synthesis_message", return_value=[]), \
+         mock.patch.object(synthesis_stage, "parse_implementer_response",
                            side_effect=lambda _raw: next(parsed)), \
          mock.patch.object(test_runner, "run_tests",
                            side_effect=[(False, first_output),
                                         (False, first_output)]), \
-         mock.patch.object(d, "build_synthesis_repair_message",
+         mock.patch.object(synthesis_stage, "build_synthesis_repair_message",
                            side_effect=_build):
-        d._run_synthesis(db, spec, impl, spec_dir, "swift_test", {})
+        synthesis_stage._run_synthesis(db, spec, impl, spec_dir, "swift_test", {})
     return seen
 
 

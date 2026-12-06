@@ -17,7 +17,7 @@ from unittest import mock
 
 import pytest
 
-import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import synthesis_stage
 from coding_model_autonomous import _http
 from coding_model_autonomous import test_runner
 from coding_model_autonomous.db import Database
@@ -120,8 +120,8 @@ def test_the_archive_is_read_as_one_synthesis_with_its_verdict(archive):
 
 def test_the_prompt_is_what_synthesis_saw_and_is_byte_stable(archive, tmp_path):
     root, _ = archive
-    real = d.build_synthesis_message
-    with mock.patch.object(d, "build_synthesis_message", wraps=real) as built:
+    real = synthesis_stage.build_synthesis_message
+    with mock.patch.object(synthesis_stage, "build_synthesis_message", wraps=real) as built:
         first = _replay(root, tmp_path, prompt_only=True)
         second = _replay(root, tmp_path, "dense_architect", prompt_only=True)
     assert first["status"] == second["status"] == "prompt_only"
@@ -243,7 +243,7 @@ def test_a_self_target_overlay_is_the_pinned_commit_both_halves(archive, tmp_pat
         seen["new_test"] = (out / "tests/test_new.py").exists()
         return False, ""
 
-    with mock.patch.object(d, "_run_synthesis", fake_synthesis):
+    with mock.patch.object(synthesis_stage, "_run_synthesis", fake_synthesis):
         row = _replay(root, tmp_path)
     assert row["pinned_ref"]
     assert seen == {"old_src": True, "new_src": False, "old_test": True, "new_test": False}
