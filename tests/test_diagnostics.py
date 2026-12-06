@@ -14,6 +14,8 @@ from pathlib import Path
 
 import pytest
 
+from daemon_sources import DAEMON_SOURCES
+
 from coding_model_autonomous import diagnostics as dg
 from fixture_files import load_fixture
 
@@ -161,7 +163,7 @@ def _compiled_patterns(path: Path) -> set:
 
 
 @pytest.mark.parametrize("module", [
-    "coding_model_server/orchestrator_daemon.py",
+    *(str(p.relative_to(_SRC)) for p in DAEMON_SOURCES),
     "coding_model_autonomous/outcome.py",
     "coding_model_autonomous/languages/swift/rules.py",
     "coding_model_autonomous/citations.py",

@@ -9,10 +9,11 @@ import logging
 import types
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import core
 
 
 def _plan(monkeypatch):
-    monkeypatch.setattr(d, "_load_plan", lambda s: {"test_strategy": {"repo": "coding-model-server"}})
+    monkeypatch.setattr(core, "_load_plan", lambda s: {"test_strategy": {"repo": "coding-model-server"}})
 
 
 def test_r1_architect_role_logs_correctly(monkeypatch, caplog):

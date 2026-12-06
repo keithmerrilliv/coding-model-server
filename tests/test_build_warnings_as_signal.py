@@ -17,6 +17,7 @@ from unittest import mock
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import core
 from coding_model_autonomous import executor
 from coding_model_autonomous.executor import ImplementerResult
 from coding_model_autonomous.models import (
@@ -192,7 +193,7 @@ def _run(db, spec, task, spec_dir, *, build_passed, build_output,
     # The context stage reads the repo's files from the runner; stubbed so the
     # suite never reaches the live Mac through the loopback tunnel.
     with mock.patch.object(d, "_generate_implementation", return_value=result), \
-         mock.patch.object(d, "_load_plan", return_value={"test_strategy": strategy}), \
+         mock.patch.object(core, "_load_plan", return_value={"test_strategy": strategy}), \
          mock.patch.object(d.test_runner, "fetch_repo_files", return_value=([], [])), \
          mock.patch.object(d, "_run_tests_with_guard",
                            return_value=(build_passed, build_output)):

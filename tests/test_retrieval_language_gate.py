@@ -23,6 +23,7 @@ import re
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import core
 from coding_model_autonomous import _http
 from coding_model_autonomous import settings
 from coding_model_autonomous import executor as ex
@@ -223,7 +224,7 @@ def test_the_guard_can_fail():
 
 
 def test_the_language_comes_from_the_plan():
-    src = inspect.getsource(d._spec_language)
+    src = inspect.getsource(core._spec_language)
     assert "_load_plan" in src
     assert re.search(r'get\(\s*["\']language["\']\s*\)', src)
 
@@ -239,25 +240,25 @@ class TestSpecLanguage:
 
     def test_reads_the_plans_language(self, db):
         spec = self._spec(db, "title: t\nlanguage: swift\n")
-        assert d._spec_language(spec) == "swift"
+        assert core._spec_language(spec) == "swift"
 
     def test_python_is_read_as_python(self, db):
         spec = self._spec(db, "title: t\nlanguage: python\n")
-        assert d._spec_language(spec) == "python"
+        assert core._spec_language(spec) == "python"
 
     def test_a_plan_without_a_language_is_none(self, db):
         # None, not a default: the gate must treat this as "not known to be
         # covered" rather than silently choosing an answer.
         spec = self._spec(db, "title: t\n")
-        assert d._spec_language(spec) is None
+        assert core._spec_language(spec) is None
 
     def test_an_unreadable_plan_is_none(self, db):
         spec = self._spec(db, "this: is: not: yaml:\n")
-        assert d._spec_language(spec) is None
+        assert core._spec_language(spec) is None
 
     def test_a_blank_language_is_none(self, db):
         spec = self._spec(db, 'title: t\nlanguage: "   "\n')
-        assert d._spec_language(spec) is None
+        assert core._spec_language(spec) is None
 
 
 # ── the tally (DEV-657 part 2, the half that was missing) ───────────────────

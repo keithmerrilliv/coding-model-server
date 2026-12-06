@@ -9,6 +9,7 @@ never hard-stops.
 from types import SimpleNamespace
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import core
 
 # Run 19's table, verbatim shape (descriptive second column).
 RUN19_TABLE = """
@@ -84,7 +85,7 @@ class TestFetchCandidates:
             requested.extend(paths)
             return [(p, "content") for p in paths], []
 
-        monkeypatch.setattr(d, "_load_plan",
+        monkeypatch.setattr(core, "_load_plan",
                             lambda spec: {"test_strategy": {"repo": "r"}})
         monkeypatch.setattr(d.test_runner, "fetch_repo_files", fake_fetch)
         files = _ctx_files(self._spec(), RUN19_TABLE)
@@ -98,7 +99,7 @@ class TestFetchCandidates:
             requested.extend(paths)
             return [], []
 
-        monkeypatch.setattr(d, "_load_plan",
+        monkeypatch.setattr(core, "_load_plan",
                             lambda spec: {"test_strategy": {"repo": "r"}})
         monkeypatch.setattr(d.test_runner, "fetch_repo_files", fake_fetch)
         _ctx_files(

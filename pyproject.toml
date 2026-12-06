@@ -98,6 +98,7 @@ files = [
     "src/coding_model_autonomous",
     "mac_runner",
     "src/coding_model_server/orchestrator_daemon.py",
+    "src/coding_model_server/daemon",
 ]
 python_version = "3.12"
 ignore_missing_imports = true

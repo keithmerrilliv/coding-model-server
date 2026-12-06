@@ -11,6 +11,7 @@ import pytest
 import requests
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_autonomous import settings
 from coding_model_autonomous import context as _context
 from coding_model_autonomous.models import GateType, SpecStatus, TaskStatus
 from coding_model_autonomous.outcome import (
@@ -134,12 +135,12 @@ def test_refusal_with_exhausted_budget_still_does_not_fail(db, monkeypatch):
     """The budget is for verdicts; a refusal at retry 5/5 is still nothing
     judged and must not end the spec (DEV-629)."""
     spec, task, spec_dir = _spec_with_task(db)
-    for _ in range(d.MAX_RETRIES):
+    for _ in range(settings.MAX_RETRIES):
         db.increment_task_retry(task.id)
     monkeypatch.setattr(d, "_generate_implementation", _boom)
 
     d._run_implementer(db, db.get_spec(spec.id), db.get_task(task.id), spec_dir)
 
     assert db.get_task(task.id).status == TaskStatus.PENDING
-    assert db.get_task(task.id).retry_count == d.MAX_RETRIES
+    assert db.get_task(task.id).retry_count == settings.MAX_RETRIES
     assert db.get_spec(spec.id).status is not SpecStatus.FAILED

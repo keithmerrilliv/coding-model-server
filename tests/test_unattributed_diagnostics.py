@@ -9,6 +9,7 @@ produced. Seven attempts rewrote test files while the actual defect sat
 untouched in the sources.
 """
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import core
 
 # Trimmed from retry_history/retry_6/build_failure.txt of spec_ead8f7fc.
 REAL_OUTPUT = """\
@@ -87,7 +88,7 @@ def test_note_is_prepended_to_the_retry_feedback(tmp_path, monkeypatch):
 
         result = ImplementerResult(files=[("Sources/A.swift", "struct A {}")], raw="")
         with mock.patch.object(d, "_generate_implementation", return_value=result), \
-             mock.patch.object(d, "_load_plan",
+             mock.patch.object(core, "_load_plan",
                                return_value={"test_strategy": {"framework": "swift_test",
                                                                "repo": "centipede"}}), \
              mock.patch.object(d, "_run_tests_with_guard",

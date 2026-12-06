@@ -16,6 +16,7 @@ from unittest import mock
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import core
 from coding_model_autonomous.executor import ArchitectResult, build_architect_message
 from coding_model_autonomous.models import SpecStatus, TaskStatus
 
@@ -175,21 +176,21 @@ def _architect_spec(db, plan_yaml=PLAN):
 
 def test_load_plan_tolerates_missing_and_broken_yaml(db):
     spec, _task, _dir = _architect_spec(db, plan_yaml=None)
-    assert d._load_plan(spec) == {}
+    assert core._load_plan(spec) == {}
 
     db.update_spec_status(spec.id, SpecStatus.EXECUTING,
                           normalized_yaml="language: [unclosed\n")
-    assert d._load_plan(db.get_spec(spec.id)) == {}
+    assert core._load_plan(db.get_spec(spec.id)) == {}
 
     db.update_spec_status(spec.id, SpecStatus.EXECUTING,
                           normalized_yaml="- just\n- a list\n")
-    assert d._load_plan(db.get_spec(spec.id)) == {}, \
+    assert core._load_plan(db.get_spec(spec.id)) == {}, \
         "a non-mapping plan is not a plan"
 
 
 def test_load_plan_returns_the_parsed_plan(db):
     spec, _task, _dir = _architect_spec(db)
-    plan = d._load_plan(spec)
+    plan = core._load_plan(spec)
     assert plan["language"] == "javascript"
     assert plan["test_strategy"]["framework"] == "node_test"
 

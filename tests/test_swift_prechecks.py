@@ -17,6 +17,7 @@ from unittest import mock
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import core
 from coding_model_autonomous.languages.swift import prechecks as sp
 from coding_model_autonomous.executor import ImplementerResult
 from coding_model_autonomous.models import (
@@ -247,7 +248,7 @@ def _run_implementer_with(db, spec, task, spec_dir, files):
     mock so callers can assert whether the Mac dispatch happened."""
     result = ImplementerResult(files=files, raw="")
     with mock.patch.object(d, "_generate_implementation", return_value=result), \
-         mock.patch.object(d, "_load_plan",
+         mock.patch.object(core, "_load_plan",
                            return_value={"test_strategy": {"framework": "swift_test",
                                                            "repo": "centipede"}}), \
          mock.patch.object(d, "_run_tests_with_guard",

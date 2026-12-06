@@ -11,6 +11,7 @@ import pytest
 import yaml
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_autonomous import settings
 from coding_model_autonomous.models import (
     EventKind, GateStatus, GateType, SpecStatus, TaskStatus,
 )
@@ -122,7 +123,7 @@ def test_gateless_recovery_spends_the_crash_recovery_budget(db):
     """It re-runs an agent, so it is bounded like any other recovery."""
     spec = _spec(db)
     task = _task(db, spec, "architect", TaskStatus.BLOCKED_ON_REVIEW)
-    for _ in range(d.MAX_RETRIES):
+    for _ in range(settings.MAX_RETRIES):
         d._process_executing(db, db.get_spec(spec.id))
         db.update_task_status(task.id, TaskStatus.BLOCKED_ON_REVIEW)
 

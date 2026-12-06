@@ -21,6 +21,7 @@ from unittest import mock
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import core
 from coding_model_autonomous import settings
 from coding_model_autonomous.context import SpecContext
 from coding_model_autonomous import design_testability, executor
@@ -95,7 +96,7 @@ def _run_architect(db, spec, task, spec_dir, findings):
                            return_value=[]), \
          mock.patch.object(settings, "DESIGN_REVIEW_ENABLED", False), \
          mock.patch.object(d, "_spec_context", return_value=SpecContext.empty("spec")), \
-         mock.patch.object(d, "_approved_gate_conditions", return_value=None):
+         mock.patch.object(core, "_approved_gate_conditions", return_value=None):
         d._run_architect(db, spec, task, spec_dir)
 
 

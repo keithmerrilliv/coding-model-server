@@ -21,10 +21,11 @@ on a NEW call site that does neither, which is how this drifted in the first
 place.
 """
 import ast
-from pathlib import Path
 from unittest import mock
 
 import pytest
+
+from daemon_sources import DAEMON_SOURCES
 
 from coding_model_autonomous import _http
 import coding_model_autonomous.executor as ex
@@ -205,8 +206,12 @@ class TestAccumulate:
 
 # ── Structural guard ─────────────────────────────────────────────────────────
 
-_DAEMON = (Path(__file__).resolve().parents[1]
-           / "src" / "coding_model_server" / "orchestrator_daemon.py")
+_DAEMON_SOURCES = DAEMON_SOURCES   # every part of the split daemon (DEV-1007)
+
+
+def _daemon_trees():
+    for path in _DAEMON_SOURCES:
+        yield path, ast.parse(path.read_text())
 
 
 def _agent_ran_payloads():
@@ -216,16 +221,16 @@ def _agent_ran_payloads():
     way would be invisible here, so the guard also asserts the count it found
     against a floor — a refactor that hides them all must not pass silently.
     """
-    tree = ast.parse(_DAEMON.read_text())
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Call) or not node.args:
-            continue
-        first = node.args[0]
-        if not (isinstance(first, ast.Attribute) and first.attr == "AGENT_RAN"):
-            continue
-        for kw in node.keywords:
-            if kw.arg == "payload" and isinstance(kw.value, ast.Dict):
-                yield node.lineno, kw.value
+    for path, tree in _daemon_trees():
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call) or not node.args:
+                continue
+            first = node.args[0]
+            if not (isinstance(first, ast.Attribute) and first.attr == "AGENT_RAN"):
+                continue
+            for kw in node.keywords:
+                if kw.arg == "payload" and isinstance(kw.value, ast.Dict):
+                    yield f"{path.name}:{node.lineno}", kw.value
 
 
 def _describes_a_model_call(payload: ast.Dict) -> bool:
@@ -249,10 +254,11 @@ def _marked_as_bookkeeping(payload: ast.Dict) -> bool:
 def _anomaly_calls() -> int:
     """`_anomaly(...)` calls: AGENT_RAN with `model_call: False` by
     construction (DEV-837), so they need no payload literal to be checked."""
-    tree = ast.parse(_DAEMON.read_text())
-    return sum(1 for node in ast.walk(tree)
+    return sum(1 for _path, tree in _daemon_trees() for node in ast.walk(tree)
                if isinstance(node, ast.Call)
-               and isinstance(node.func, ast.Name) and node.func.id == "_anomaly")
+               and ((isinstance(node.func, ast.Name) and node.func.id == "_anomaly")
+                    or (isinstance(node.func, ast.Attribute)
+                        and node.func.attr == "_anomaly")))
 
 
 class TestEveryCallSiteIsAttributable:
@@ -266,8 +272,7 @@ class TestEveryCallSiteIsAttributable:
 
     def test_anomaly_marks_itself_as_bookkeeping(self):
         """The one literal every _anomaly() call shares must say no model ran."""
-        tree = ast.parse(_DAEMON.read_text())
-        fn = next(n for n in tree.body
+        fn = next(n for _path, tree in _daemon_trees() for n in tree.body
                   if isinstance(n, ast.FunctionDef) and n.name == "_anomaly")
         payloads = [kw.value for n in ast.walk(fn) if isinstance(n, ast.Call)
                     for kw in n.keywords
@@ -287,7 +292,7 @@ class TestEveryCallSiteIsAttributable:
             and not _marked_as_bookkeeping(payload)
         ]
         assert not offenders, (
-            f"{_DAEMON.name} lines {offenders}: AGENT_RAN payload neither "
+            f"{offenders}: AGENT_RAN payload neither "
             "carries an agent (splat **executor.agent_event_fields(meta), or "
             "set 'agent') nor declares 'model_call': False"
         )
@@ -297,7 +302,7 @@ class TestEveryCallSiteIsAttributable:
         """Between them these were 146 of the 151 genuine omissions. Both
         already built a `meta` and passed it to call_agent — they just never
         read it back."""
-        src = _DAEMON.read_text()
+        src = "".join(path.read_text() for path in _DAEMON_SOURCES)
         marker = f'"role": "{role}",'
         idx = src.index(marker)
         window = src[idx:idx + 400]

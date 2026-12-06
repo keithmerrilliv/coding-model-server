@@ -14,6 +14,7 @@ import json
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import core
 
 PLAN = {
     "phases": [
@@ -209,7 +210,7 @@ def test_the_feedback_no_longer_claims_the_workspace_is_reset(db, spec, retry_ta
     says leave uncited files untouched, so the missing-output feedback must
     not say every file has to come back."""
     captured = {}
-    monkeypatch.setattr(d, "_dispose", lambda db_, s, t, f, **k: captured.setdefault("f", f))
+    monkeypatch.setattr(core, "_dispose", lambda db_, s, t, f, **k: captured.setdefault("f", f))
 
     def no_fetch(*a, **k):
         raise RuntimeError("no fetch")

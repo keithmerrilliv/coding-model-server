@@ -14,6 +14,8 @@ from unittest import mock
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import core
+from coding_model_autonomous import settings
 from coding_model_autonomous.models import (
     GateStatus, SpecStatus, TaskStatus,
 )
@@ -135,7 +137,7 @@ def test_a_different_diagnostic_is_progress_and_stays_local(db, spec_with_roles)
 def test_an_exhausted_architect_does_not_loop(db, spec_with_roles):
     """Otherwise design and implementation ping-pong forever."""
     spec, arch, impl, spec_dir = spec_with_roles
-    for _ in range(d.MAX_RETRIES):
+    for _ in range(settings.MAX_RETRIES):
         db.increment_task_retry(arch.id)
     notes = f"## does not compile\n{DIAG}"
     _prior_build_failure(db, spec.id, notes)
@@ -143,7 +145,7 @@ def test_an_exhausted_architect_does_not_loop(db, spec_with_roles):
     routed = d._route_build_failure_to_architect(db, spec, impl, spec_dir,
                                                  notes, DIAG)
     assert routed is False
-    assert db.get_task(arch.id).retry_count == d.MAX_RETRIES
+    assert db.get_task(arch.id).retry_count == settings.MAX_RETRIES
 
 
 def test_no_architect_task_is_handled(db):
@@ -174,7 +176,7 @@ def test_run_implementer_routes_upstream_instead_of_rotating(db, spec_with_roles
     result = ImplementerResult(files=[("Sources/A.swift", "struct A {}")], raw="")
     build_out = f"Building for debugging...\n{DIAG}\n"
     with mock.patch.object(d, "_generate_implementation", return_value=result), \
-         mock.patch.object(d, "_load_plan",
+         mock.patch.object(core, "_load_plan",
                            return_value={"test_strategy": {"framework": "swift_test",
                                                            "repo": "centipede"}}), \
          mock.patch.object(d, "_run_tests_with_guard",
