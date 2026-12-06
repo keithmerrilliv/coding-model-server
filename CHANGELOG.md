@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### Shipped
+
+- [DEV-977](https://keith-merrill4.atlassian.net/browse/DEV-977) (item 3): code-aware chunking is back on. `tree_sitter_languages` has no wheel past Python 3.12, so on the 3.14 venv every file had been split by `simple_chunk`. `code_chunker` now loads each grammar from its own PyPI wheel (`tree-sitter-python`, `-swift`, `-javascript`, `-typescript`, `-c`, `-cpp`, `-objc`, `-bash`, `-json`, `-yaml`, `-toml`, `-html`, `-css`, `-markdown`, `-go`, `-rust`) through the `tree-sitter` core; each wheel bundles its parser, so nothing is fetched at runtime. `tree-sitter-language-pack`, the ticket's first choice, was not used: its 1.x line downloads grammar libraries from a GitHub release on first use. Swift is chunked by declaration for the first time (Electric Sheep's `HallucinationSimulator.swift`: 18 chunks at method boundaries, against 7 fixed-size blocks). Languages without a wheel (Ruby, Kotlin, Java and the rest of the map) keep the simple chunker, quietly. The three tests that skipped without a parser now run.
+  **Upgrading:** `pip install -e .` picks up the grammar wheels; already-indexed memory keeps its old chunks until it is re-ingested.
+
 ## v0.7.1 — 2026-12-06
 
 The model-refresh release ([DEV-999](https://keith-merrill4.atlassian.net/browse/DEV-999)): `llama-server` moves to upstream v1.1.1, the two CPU-expert reviewer and deep-implementer rungs keep a GPU expert cache, and `moe_implementer` runs Ornith-1.5-122B in place of MiniMax M2.5, which retires with Muse-Glimmer and the eval-only arms. `ornith` gets its publisher's sampling and an edit parser that reads the envelopes it writes, and a pin makes one agent every implementer attempt for measuring it. Around them, a spec can no longer wedge in EXECUTING, the waits that had no bound have one, a VM that never answers says why, and two guards stop rejecting correct code.
