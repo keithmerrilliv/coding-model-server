@@ -298,3 +298,58 @@ def test_ordinary_forms_still_auto_approve(command):
     from coding_model_server.tool_handlers.safety import _is_auto_approvable_command
     ok, reason = _is_auto_approvable_command(command)
     assert ok, f"should auto-approve: {command!r} ({reason})"
+
+
+# ── BUG-8: the confidence-marker sanitizer spares identifiers ────────────────
+
+_IDENTIFIER_CODE = (
+    "CONFIDENCE_THRESHOLD = 0.8\n"
+    "label = \"CONFIDENTIAL\"\n"
+    "if score < CONFIDENCE_THRESHOLD:\n"
+    "    print(CONFIDENT_ENOUGH)\n"
+)
+
+
+def test_sanitizer_keeps_identifiers_and_strings():
+    from coding_model_server.tool_handlers.editing import _sanitize_generated_content
+    assert _sanitize_generated_content(_IDENTIFIER_CODE) == _IDENTIFIER_CODE
+
+
+@pytest.mark.parametrize("marker", [
+    "<<<CONFIDENCE>>>95",
+    "<<<CONFIDENCE>>> 95",
+    "<CONFIDENCE>42",
+    "<CONFIDENCY>95</CONFIDENCY>",
+    "<<CONFIDENT>>80",
+])
+def test_sanitizer_still_strips_marker_shapes(marker):
+    from coding_model_server.tool_handlers.editing import _sanitize_generated_content
+    out = _sanitize_generated_content(f"x = 1\n{marker}\ny = 2\n")
+    assert "CONFIDEN" not in out
+    assert "x = 1" in out and "y = 2" in out
+
+
+def test_write_file_payload_keeps_identifiers(tmp_path):
+    target = tmp_path / "settings.py"
+    resp = f"<<<WRITE_FILE>>>{target}\n{_IDENTIFIER_CODE}<<<CONFIDENCE>>>90"
+    th.process_remote_commands(resp)
+    assert target.read_text().rstrip("\n") == _IDENTIFIER_CODE.rstrip("\n")
+
+
+def test_dispatch_leaves_fenced_content_alone(tmp_path):
+    """A marker quoted in a fenced block of a WRITE_FILE payload is content,
+    as it already is for the write-time sanitizer."""
+    target = tmp_path / "README.md"
+    body = "Report it like this:\n```\n<<<CONFIDENCE>>>85\n```\n"
+    th.process_remote_commands(f"<<<WRITE_FILE>>>{target}\n{body}")
+    assert "<<<CONFIDENCE>>>85" in target.read_text()
+
+
+def test_agentic_context_keeps_identifiers():
+    from coding_model_client.agentic.context import AgenticContext
+    ctx = AgenticContext("fix the threshold")
+    cleaned = ctx.process_response(f"<<<CONFIDENCE>>>70\n{_IDENTIFIER_CODE}")
+    assert "CONFIDENCE_THRESHOLD = 0.8" in cleaned
+    assert '"CONFIDENTIAL"' in cleaned
+    assert "<<<CONFIDENCE>>>" not in cleaned
+    assert ctx.confidence.update_from_response("<<<CONFIDENCE>>>70") is True

@@ -19,6 +19,13 @@ except ImportError:
 from coding_model_server.tool_state import state
 
 
+# The agentic confidence marker, <<<CONFIDENCE>>>N, in the shapes models emit
+# it: 1-3 brackets, misspelled (CONFIDENCY, CONFIDENT), or as an XML pair
+# <CONFIDENCY>95</CONFIDENCY>. A bracket is required on both sides because the
+# bare word is an ordinary identifier or string (CONFIDENCE_THRESHOLD,
+# "CONFIDENTIAL") that has to reach the file intact.
+_CONFIDENCE_MARKER_RE = re.compile(r'<{1,3}/?CONFIDEN\w*>{1,3}\s*\d*')
+
 _SANITIZE_PATTERNS = [
     # Git conflict / Aider / Cursor edit markers
     (re.compile(r'^\s*<{1,7}\s*SEARCH\s*>{0,7}\s*$', re.MULTILINE), ''),
@@ -27,7 +34,7 @@ _SANITIZE_PATTERNS = [
     (re.compile(r'^\s*={7}\s*$', re.MULTILINE), ''),               # =======
     (re.compile(r'^\s*>{7}(?:\s+\S+)?\s*$', re.MULTILINE), ''),   # >>>>>>> or >>>>>>> branch
     # Agentic markers that escaped process_response stripping
-    (re.compile(r'<{0,3}/?CONFIDEN\w*>{0,3}\s*\d*'), ''),
+    (_CONFIDENCE_MARKER_RE, ''),
     (re.compile(r'<{1,3}SCRATCHPAD>{1,3}.*?(?=<{1,3}\w+>{1,3}|\Z)', re.DOTALL), ''),
     (re.compile(r'<{1,3}PLAN>{1,3}.*?(?=<{1,3}\w+>{1,3}|\Z)', re.DOTALL), ''),
     # Coding Model special tokens
@@ -70,6 +77,20 @@ def _sanitize_generated_content(content: str) -> str:
         out.append(m.group(0))
         last = m.end()
     out.append(_sanitize_segment(content[last:]))
+    return ''.join(out)
+
+
+def _strip_confidence_markers(text: str) -> str:
+    """Remove confidence markers from a whole response, leaving fenced code
+    blocks verbatim for the same reason _sanitize_generated_content does: a
+    marker quoted inside ``` fences is content, not a leaked annotation."""
+    out = []
+    last = 0
+    for m in _CONTENT_FENCE_RE.finditer(text):
+        out.append(_CONFIDENCE_MARKER_RE.sub('', text[last:m.start()]))
+        out.append(m.group(0))
+        last = m.end()
+    out.append(_CONFIDENCE_MARKER_RE.sub('', text[last:]))
     return ''.join(out)
 
 

@@ -10,7 +10,7 @@ import re
 from typing import List, Optional
 
 from coding_model_server.tool_state import state
-from coding_model_server.tool_handlers.editing import _compact_summary
+from coding_model_server.tool_handlers.editing import _compact_summary, _strip_confidence_markers
 from coding_model_server.tool_handlers.files import (
     _confirm_protected_read,
     edit_file_content,
@@ -160,7 +160,7 @@ def process_remote_commands(response_text: str) -> Optional[str]:
     response_text = re.sub(
         r'<{1,3}PLAN>{1,3}\s*.*?(?=<{1,3}\w+>{1,3}|\Z)', '', response_text, flags=re.DOTALL
     )
-    response_text = re.sub(r'<{0,3}/?CONFIDEN\w*>{0,3}\s*\d*', '', response_text)
+    response_text = _strip_confidence_markers(response_text)
 
     # Pre-process: convert standalone git-style SEARCH/REPLACE into EDIT_FILE blocks
     response_text = _normalize_standalone_search_replace(response_text)
