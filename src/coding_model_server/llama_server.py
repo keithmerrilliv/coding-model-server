@@ -1665,7 +1665,8 @@ class LlamaServerManager:
             finish_reason = None
             accumulated_text = []  # Diagnostic: capture full response
             think_stripper = ThinkingStripper(
-                expect_thinking=self.current_expects_thinking)
+                expect_thinking=(self.current_expects_thinking
+                                 and not self._thinking_known_off(chat_template_kwargs)))
 
             try:
                 # _post_with_recovery handles the case where the child died
@@ -1834,6 +1835,7 @@ class LlamaServerManager:
                 text = message.get("content") or ""
                 finish_reason = result["choices"][0].get("finish_reason", "stop")
                 if (self.current_expects_thinking and finish_reason == "length"
+                        and not self._thinking_known_off(attempt_kwargs)
                         and '</think>' not in text):
                     # Truncated while still thinking: the whole body is raw
                     # reasoning. An orphan-template model emits no literal tags
@@ -1897,6 +1899,17 @@ class LlamaServerManager:
                     self._live_proxies -= 1
                 if not reserved:
                     self._active_requests -= 1
+
+    def _thinking_known_off(self, chat_template_kwargs: Optional[Dict[str, Any]]) -> bool:
+        """Did this call turn thinking off on a template that honours it?
+
+        Then the output is the answer with no tags at all, and a truncation
+        cuts an answer, not reasoning: treating the missing </think> as an
+        unterminated think block would discard it. A template without the
+        toggle ignores the kwarg and may still think, so it gets no exemption.
+        """
+        return (self.current_thinking_toggle
+                and (chat_template_kwargs or {}).get('enable_thinking') is False)
 
     def _thinking_fallback_applies(self, model_config: Optional[dict],
                                    chat_template_kwargs: Optional[Dict[str, Any]]) -> bool:
