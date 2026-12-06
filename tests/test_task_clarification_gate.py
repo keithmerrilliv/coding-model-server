@@ -8,7 +8,7 @@ was read by nothing and the spec sat in EXECUTING forever.
 """
 import pytest
 
-import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import execution
 from coding_model_autonomous.models import (
     GateStatus,
     GateType,
@@ -43,7 +43,7 @@ def test_pending_clarification_keeps_the_task_parked(db, spec_tasks):
     spec, _impl, rev = spec_tasks
     _parked(db, spec, rev)  # PENDING — the human hasn't answered
 
-    d._check_execution_gate(db, spec, db.get_task(rev.id))
+    execution._check_execution_gate(db, spec, db.get_task(rev.id))
 
     assert db.get_task(rev.id).status is TaskStatus.BLOCKED_ON_REVIEW
     clars = db.list_gates_for_spec(spec.id, GateType.CLARIFICATION)
@@ -55,7 +55,7 @@ def test_approved_clarification_reruns_the_task_without_charging_it(db, spec_tas
     before = db.get_task(rev.id).retry_count
     clar = _parked(db, spec, rev, decision="approved", notes="runner is back")
 
-    d._check_execution_gate(db, spec, db.get_task(rev.id))
+    execution._check_execution_gate(db, spec, db.get_task(rev.id))
 
     fresh = db.get_task(rev.id)
     assert fresh.status is TaskStatus.PENDING
@@ -69,14 +69,14 @@ def test_approved_clarification_is_processed_exactly_once(db, spec_tasks):
     spec, _impl, rev = spec_tasks
     clar = _parked(db, spec, rev, decision="approved", notes="fixed")
 
-    d._check_execution_gate(db, spec, db.get_task(rev.id))
+    execution._check_execution_gate(db, spec, db.get_task(rev.id))
     # The task parks again before the next tick; the consumed gate must not
     # release it a second time. It parks the way the daemon parks it, on a
     # gate: parked with no gate at all is a wedge the daemon recovers from
     # (DEV-919), which is not what this test is about.
     db.block_task_on_gate(spec_id=spec.id, task_id=rev.id,
                           gate_type=GateType.RELEASE_APPROVAL, prompt_md="ship?")
-    d._check_execution_gate(db, spec, db.get_task(rev.id))
+    execution._check_execution_gate(db, spec, db.get_task(rev.id))
 
     assert db.get_gate(clar.id).status is GateStatus.CANCELLED
     assert db.get_task(rev.id).status is TaskStatus.BLOCKED_ON_REVIEW
@@ -86,7 +86,7 @@ def test_rejected_clarification_aborts_the_spec(db, spec_tasks):
     spec, _impl, rev = spec_tasks
     clar = _parked(db, spec, rev, decision="rejected", notes="give up")
 
-    d._check_execution_gate(db, spec, db.get_task(rev.id))
+    execution._check_execution_gate(db, spec, db.get_task(rev.id))
 
     assert db.get_task(rev.id).status is TaskStatus.FAILED
     assert db.get_spec(spec.id).status is SpecStatus.FAILED
@@ -102,7 +102,7 @@ def test_retry_style_rejection_keeps_its_gate_for_rejection_notes(db, spec_tasks
                           gate_type=GateType.CODE_REVIEW, prompt_md="code")
     db.respond_to_gate(code.id, "rejected", notes="fix the loop bounds", responded_by=("human", "test"))
 
-    d._check_execution_gate(db, spec, db.get_task(impl.id))
+    execution._check_execution_gate(db, spec, db.get_task(impl.id))
 
     assert db.get_task(impl.id).status is TaskStatus.PENDING
     assert db.get_gate(code.id).status is GateStatus.REJECTED, (

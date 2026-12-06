@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import execution
 from coding_model_autonomous import (
     ArtifactKind, Database, EventKind, GateStatus, GateType, SpecStatus,
     TaskStatus,
@@ -213,7 +214,7 @@ def approve_design(db: Database, spec: Spec, *, complexity: bool = True) -> None
         (spec_dir / "complexity.json").write_text(json.dumps(
             {"tier": "medium", "recommended_agent": "implementer",
              "justification": "fixture"}, indent=2) + "\n")
-    d._bootstrap_tasks(db, spec)
+    execution._bootstrap_tasks(db, spec)
     arch = db.list_tasks_for_spec_by_role(spec.id, "architect")[0]
     db.update_task_status(arch.id, TaskStatus.DONE)
 

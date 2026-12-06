@@ -12,6 +12,7 @@ All twelve now go through ``outcome.terminate`` with ``FailureClass.ABORTED``.
 """
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import execution
 from coding_model_server.daemon import planning
 from coding_model_autonomous.models import SpecStatus, TaskStatus
 
@@ -53,7 +54,7 @@ def test_executing_without_a_plan_records_why(db):
     db.update_spec_status(spec.id, SpecStatus.EXECUTING)
     assert db.get_spec(spec.id).normalized_yaml is None
 
-    d._bootstrap_tasks(db, db.get_spec(spec.id))
+    execution._bootstrap_tasks(db, db.get_spec(spec.id))
 
     _assert_one_row_saying_why(db, spec.id, phase="bootstrap", role="daemon",
                                detail_has="no normalized_yaml")

@@ -13,13 +13,13 @@ from unittest import mock
 import requests
 
 import coding_model_autonomous._http as h
-import coding_model_server.orchestrator_daemon as d
 from coding_model_server.daemon import architect_stage
 from coding_model_autonomous import _http
 from coding_model_autonomous import executor
 from coding_model_autonomous.models import SpecStatus
 from coding_model_autonomous.outcome import FailureClass, classify_exception
 from coding_model_server.streaming import build_completion_response
+from coding_model_autonomous import test_runner
 
 PLAN = textwrap.dedent("""\
     title: "demo"
@@ -67,7 +67,7 @@ def _architect_budgets(db, *, retry):
     with mock.patch.object(_http, "call_agent", agent), \
             mock.patch.object(architect_stage, "_latest_architect_feedback",
                               return_value="testability check: 1 finding"), \
-            mock.patch.object(d.test_runner, "fetch_repo_files",
+            mock.patch.object(test_runner, "fetch_repo_files",
                               return_value=([], [])):
         architect_stage._run_architect(db, db.get_spec(spec.id), db.get_task(task.id), spec_dir)
     return budgets

@@ -2,7 +2,7 @@
 pollers, artifact-row accumulation, and unbounded event growth."""
 from unittest import mock
 
-import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import execution
 from coding_model_server.daemon import implementer_stage
 from coding_model_server.daemon import reviewer_stage
 from coding_model_autonomous.models import (
@@ -21,7 +21,7 @@ def test_string_phases_fail_the_spec_instead_of_looping(db):
     db.update_spec_status(spec.id, SpecStatus.EXECUTING,
                           normalized_yaml="phases: [design, implement, test]\n")
 
-    d._process_executing(db, db.get_spec(spec.id))
+    execution._process_executing(db, db.get_spec(spec.id))
 
     assert db.get_spec(spec.id).status is SpecStatus.FAILED, (
         "a plausible-LLM plan shape must fail once, not retry-log forever"
@@ -36,8 +36,8 @@ def test_valid_phases_still_bootstrap(db):
         spec.id, SpecStatus.EXECUTING,
         normalized_yaml="phases:\n  - name: build\n    role: implementer\n",
     )
-    with mock.patch.object(d, "_start_task"):
-        d._process_executing(db, db.get_spec(spec.id))
+    with mock.patch.object(execution, "_start_task"):
+        execution._process_executing(db, db.get_spec(spec.id))
     tasks = db.list_tasks_for_spec(spec.id)
     assert len(tasks) == 1 and tasks[0].role == "implementer"
 
@@ -61,7 +61,7 @@ def test_start_task_skips_an_already_claimed_task(db):
     db.claim_task(task.id)  # the other poller got here first
 
     with mock.patch.object(implementer_stage, "_run_implementer") as run:
-        d._start_task(db, db.get_spec(spec.id), db.get_task(task.id))
+        execution._start_task(db, db.get_spec(spec.id), db.get_task(task.id))
     run.assert_not_called()
 
 

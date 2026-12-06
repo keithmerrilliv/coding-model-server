@@ -10,12 +10,13 @@ from unittest import mock
 
 import pytest
 
-import coding_model_server.orchestrator_daemon as d
 from coding_model_server.daemon import architect_stage
 from coding_model_autonomous import _http
 from coding_model_server.daemon import budgeting
 from coding_model_autonomous.models import EventKind, SpecStatus
 from coding_model_autonomous import architect_tools
+from coding_model_autonomous import settings
+from coding_model_autonomous import test_runner
 
 PLAN = textwrap.dedent("""\
     title: "demo"
@@ -91,7 +92,7 @@ class _Agent:
 
 def _run(db, spec, task, spec_dir, agent, tools=True):
     with mock.patch.object(architect_stage, "ARCHITECT_TOOLS", tools), \
-            mock.patch.object(d.test_runner, "fetch_repo_files", _fetch), \
+            mock.patch.object(test_runner, "fetch_repo_files", _fetch), \
             mock.patch.object(_http, "call_agent", agent):
         architect_stage._run_architect(db, spec, task, spec_dir)
 
@@ -187,7 +188,7 @@ def test_a_model_that_only_ever_asks_terminates(db, spec_task):
     _run(db, spec, task, spec_dir, agent)
     rounds = architect_tools.DEFAULT_MAX_ROUNDS
     assert len(agent.prompts) == (rounds + 1) * (
-        d.settings.ARCHITECT_PARSE_RETRIES + 1)
+        settings.ARCHITECT_PARSE_RETRIES + 1)
     assert "budget is now SPENT" in agent.prompts[rounds][-1]["content"]
 
 
@@ -234,7 +235,7 @@ def test_a_runner_outage_mid_loop_does_not_fail_the_design(db, spec_task):
         return _fetch(repo, paths, base_ref)
 
     with mock.patch.object(architect_stage, "ARCHITECT_TOOLS", True), \
-            mock.patch.object(d.test_runner, "fetch_repo_files", flaky), \
+            mock.patch.object(test_runner, "fetch_repo_files", flaky), \
             mock.patch.object(_http, "call_agent", agent):
         architect_stage._run_architect(db, spec, task, spec_dir)
 
@@ -247,7 +248,7 @@ def test_tools_off_leaves_a_request_unanswered_and_unparsed(db, spec_task):
     spec, task, spec_dir = spec_task()
     agent = _Agent("<<<READ_FILE>>>ElectricSheep/Bridge.swift")
     _run(db, spec, task, spec_dir, agent, tools=False)
-    assert len(agent.prompts) == d.settings.ARCHITECT_PARSE_RETRIES + 1
+    assert len(agent.prompts) == settings.ARCHITECT_PARSE_RETRIES + 1
 
 
 # ── the window ──────────────────────────────────────────────────────────────

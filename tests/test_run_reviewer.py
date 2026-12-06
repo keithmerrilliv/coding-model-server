@@ -16,13 +16,13 @@ from unittest import mock
 
 import pytest
 
-import coding_model_server.orchestrator_daemon as d
 from coding_model_server.daemon import reviewer_stage
 from coding_model_autonomous import _http
 from coding_model_autonomous import test_runner
 from coding_model_server.daemon import core
 from coding_model_autonomous.executor import ParseError, ReviewerResult
 from coding_model_autonomous.models import ArtifactKind, GateType, SpecStatus, TaskStatus
+from coding_model_autonomous import settings
 
 
 @pytest.fixture
@@ -304,7 +304,7 @@ def test_parse_error_soft_fails_to_retry_when_exhausted(db, spec_and_task):
         db.create_task(spec_id=spec.id, agent="implementer", role="implementer",
                        title="implement")
     perr = ParseError(reason="no REVIEW block", raw="prose")
-    with mock.patch.object(d.settings, "REVIEWER_PARSE_RETRIES", 0), \
+    with mock.patch.object(settings, "REVIEWER_PARSE_RETRIES", 0), \
             mock.patch.object(_http, "call_agent", return_value="prose"), \
             mock.patch.object(reviewer_stage, "build_reviewer_message", return_value=[]), \
             mock.patch.object(reviewer_stage, "parse_reviewer_response", return_value=perr):

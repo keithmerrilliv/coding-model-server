@@ -13,9 +13,11 @@ from coding_model_autonomous import delivery
 from coding_model_autonomous.db import Database
 from coding_model_autonomous.models import EventKind, SpecStatus
 from coding_model_server import orchestrator_daemon as daemon
+from coding_model_server.daemon import execution
 from coding_model_server.daemon import delivery_stage
 from coding_model_server.daemon import common
 from coding_model_server.routes import autonomous as routes
+from coding_model_autonomous import settings
 
 
 @pytest.fixture
@@ -69,7 +71,7 @@ class FakeDelivery:
 def fake(monkeypatch):
     f = FakeDelivery()
     monkeypatch.setattr(delivery_stage, "_deliver_completed_spec", f)
-    monkeypatch.setattr(daemon.settings, "DELIVERY_MAX_ATTEMPTS", 3)
+    monkeypatch.setattr(settings, "DELIVERY_MAX_ATTEMPTS", 3)
     return f
 
 
@@ -260,13 +262,13 @@ class TestReleasePath:
         db.update_spec_status(spec.id, SpecStatus.EXECUTING)
         monkeypatch.setattr(db, "list_tasks_for_spec",
                             lambda spec_id: [SimpleNamespace(status=TaskStatus.DONE)])
-        monkeypatch.setattr(daemon, "_find_current_task", lambda tasks: None)
+        monkeypatch.setattr(execution, "_find_current_task", lambda tasks: None)
         return db.get_spec(spec.id)
 
     def test_debt_is_recorded_before_done_and_settled_by_the_delivery(
             self, db, fake, monkeypatch):
         spec = self._finish_all_tasks(db, monkeypatch)
-        daemon._process_executing(db, spec)
+        execution._process_executing(db, spec)
         assert db.get_spec(spec.id).status == SpecStatus.DONE
         assert fake.calls == [spec.id]
         assert _roles(db, spec.id) == ["delivery_requested", "delivery_attempt", "delivery"]
@@ -279,7 +281,7 @@ class TestReleasePath:
             self, db, fake, monkeypatch, tmp_path):
         fake.mode = "interrupted"
         spec = self._finish_all_tasks(db, monkeypatch)
-        daemon._process_executing(db, spec)
+        execution._process_executing(db, spec)
         assert db.get_spec(spec.id).status == SpecStatus.DONE
         assert delivery.delivery_debt(db, spec.id) == delivery.DeliveryDebt(True, 1)
 

@@ -16,7 +16,6 @@ from unittest import mock
 
 import pytest
 
-import coding_model_server.orchestrator_daemon as d
 from coding_model_server.daemon import implementer_stage
 from coding_model_server.daemon import synthesis_stage
 from coding_model_server.daemon import code_generation
@@ -27,6 +26,7 @@ from coding_model_autonomous import test_runner
 from coding_model_server.daemon import core
 from coding_model_autonomous import executor
 from coding_model_autonomous.executor import ImplementerResult
+from coding_model_autonomous import diagnostics
 from coding_model_autonomous.models import (
     EventKind, GateStatus, GateType, SpecStatus, TaskStatus,
 )
@@ -94,7 +94,7 @@ NO_SIGNAL = "the runner produced nothing useful\n"
 
 def test_run9_warning_is_parsed_with_location_and_id():
     """The exact diagnostic that killed run 9."""
-    warnings = d._parse_build_warnings(RUN9_WARNING_BUILD)
+    warnings = diagnostics.parse_build_warnings(RUN9_WARNING_BUILD)
     assert len(warnings) == 1
     w = warnings[0]
     assert w.path == "Sources/CentipedeCore/World.swift"
@@ -109,26 +109,26 @@ def test_run9_warning_is_parsed_with_location_and_id():
 
 def test_caret_echo_line_is_not_counted_twice():
     """The compiler repeats the message under a caret with no path:line:col."""
-    assert len(d._parse_build_warnings(RUN9_WARNING_BUILD)) == 1
+    assert len(diagnostics.parse_build_warnings(RUN9_WARNING_BUILD)) == 1
 
 
 def test_worktree_prefix_is_stripped():
     """The dispatch dir changes every run, so it is noise in an artifact and
     breaks any comparison against protected_paths."""
-    w = d._parse_build_warnings(RUN9_WARNING_BUILD)[0]
+    w = diagnostics.parse_build_warnings(RUN9_WARNING_BUILD)[0]
     assert "worktrees" not in w.path
     assert not w.path.startswith("/")
 
 
 def test_empty_output_parses_to_nothing():
-    assert d._parse_build_warnings("") == []
-    assert d._parse_build_warnings("Build complete! (3.00s)\n") == []
+    assert diagnostics.parse_build_warnings("") == []
+    assert diagnostics.parse_build_warnings("Build complete! (3.00s)\n") == []
 
 
 def test_warning_without_a_diagnostic_id_still_parses():
     """Older toolchains and most non-Swift compilers emit no [#id]."""
     out = "/tmp/wt/worktrees/s-1/Sources/A.swift:9:5: warning: code after 'return' will never be executed\n"
-    w = d._parse_build_warnings(out)[0]
+    w = diagnostics.parse_build_warnings(out)[0]
     assert w.diag_id == ""
     assert w.blocking is True
 
@@ -143,7 +143,7 @@ def test_warning_without_a_diagnostic_id_still_parses():
 ])
 def test_high_signal_classes_block(message):
     out = f"/wt/worktrees/s-1/Sources/A.swift:3:4: warning: {message}\n"
-    assert d._parse_build_warnings(out)[0].blocking is True
+    assert diagnostics.parse_build_warnings(out)[0].blocking is True
 
 
 @pytest.mark.parametrize("message", [
@@ -156,7 +156,7 @@ def test_high_signal_classes_block(message):
 ])
 def test_style_warnings_are_recorded_but_never_block(message):
     out = f"/wt/worktrees/s-1/Sources/A.swift:3:4: warning: {message}\n"
-    parsed = d._parse_build_warnings(out)
+    parsed = diagnostics.parse_build_warnings(out)
     assert len(parsed) == 1, "still recorded, so DEV-529 can widen this later"
     assert parsed[0].blocking is False
 
@@ -166,13 +166,13 @@ def test_warning_on_a_protected_path_never_blocks():
     dispatch — so rejecting an attempt over one would loop until exhaustion."""
     out = ("/wt/worktrees/s-1/Sources/CentipedeCore/GameState.swift:12:9: "
            "warning: value 'q' was defined but never used\n")
-    parsed = d._parse_build_warnings(
+    parsed = diagnostics.parse_build_warnings(
         out, ["Sources/CentipedeCore/GameState.swift"])
     assert parsed[0].blocking is False
-    assert d._blocking_build_warnings(
+    assert diagnostics.blocking_build_warnings(
         out, ["Sources/CentipedeCore/GameState.swift"]) == []
     # …and the identical warning on a generated file does block.
-    assert len(d._blocking_build_warnings(out, ["Package.swift"])) == 1
+    assert len(diagnostics.blocking_build_warnings(out, ["Package.swift"])) == 1
 
 
 # ── the rotation ─────────────────────────────────────────────────────────────
@@ -201,7 +201,7 @@ def _run(db, spec, task, spec_dir, *, build_passed, build_output,
     # suite never reaches the live Mac through the loopback tunnel.
     with mock.patch.object(code_generation, "_generate_implementation", return_value=result), \
          mock.patch.object(core, "_load_plan", return_value={"test_strategy": strategy}), \
-         mock.patch.object(d.test_runner, "fetch_repo_files", return_value=([], [])), \
+         mock.patch.object(test_runner, "fetch_repo_files", return_value=([], [])), \
          mock.patch.object(reviewer_stage, "_run_tests_with_guard",
                            return_value=(build_passed, build_output)):
         implementer_stage._run_implementer(db, spec, task, spec_dir)

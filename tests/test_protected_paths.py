@@ -14,7 +14,6 @@ writing.
 """
 from unittest import mock
 
-import coding_model_server.orchestrator_daemon as d
 from coding_model_server.daemon import implementer_stage
 from coding_model_server.daemon import code_generation
 from coding_model_server.daemon import reviewer_stage
@@ -114,7 +113,7 @@ def _run_implementer(db, *, emitted, protected):
     # suite never reaches the live Mac through the loopback tunnel.
     with mock.patch.object(code_generation, "_generate_implementation", return_value=result), \
          mock.patch.object(core, "_load_plan", return_value={"test_strategy": strategy}), \
-         mock.patch.object(d.test_runner, "fetch_repo_files", return_value=([], [])), \
+         mock.patch.object(tr, "fetch_repo_files", return_value=([], [])), \
          mock.patch.object(reviewer_stage, "_run_tests_with_guard",
                            return_value=(True, "Executed 2 tests")):
         implementer_stage._run_implementer(db, db.get_spec(spec.id), db.get_task(task.id), spec_dir)
