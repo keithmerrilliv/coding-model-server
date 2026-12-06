@@ -14,6 +14,7 @@ from __future__ import annotations
 import logging
 import re
 import subprocess
+from datetime import datetime, timezone
 from typing import Optional
 
 logger = logging.getLogger("mac_runner.environment")
@@ -238,3 +239,95 @@ def resolve_environment(opts: dict) -> dict:
             "ad-hoc, which will raise an 'unidentified developer' prompt "
             "on this Mac's screen")
     return resolved
+
+
+# ── signing certificate expiry (DEV-977 item 4, DEV-856) ────────────────────
+# The team's signing certificate expired on 2026-11-28 and nothing said so
+# until device runs had failed for days. The runner now reads the code-signing
+# identities' certificates at startup and on /health, and warns inside
+# EXPIRY_WARN_DAYS. The team is the certificate subject's OU: the "(XXXXXXXXXX)"
+# at the end of the common name is a per-certificate ID, not the team.
+
+EXPIRY_WARN_DAYS = 30
+# Any listed identity, valid or not: "  2) <SHA-1> "<name>" (CSSMERR_TP_CERT_EXPIRED)"
+_ANY_IDENTITY_RE = re.compile(r'^\s*\d+\)\s+([0-9A-F]{40})\s+"', re.M)
+_PEM_BLOCK_RE = re.compile(
+    r"SHA-1 hash:\s*([0-9A-F]{40})\s*\n(-----BEGIN CERTIFICATE-----.+?-----END CERTIFICATE-----)",
+    re.S)
+_OU_RE = re.compile(r"(?:^|,)\s*OU\s*=\s*([^,/]+)")
+
+
+def _cert_fields(pem: str) -> "tuple[datetime | None, str | None]":
+    """(notAfter, subject OU) of one PEM certificate, via the system openssl."""
+    try:
+        r = subprocess.run(["openssl", "x509", "-noout", "-enddate", "-subject",
+                            "-nameopt", "RFC2253"],
+                           input=pem, capture_output=True, text=True,
+                           timeout=_DISCOVERY_TIMEOUT)
+    except (subprocess.TimeoutExpired, FileNotFoundError, OSError) as e:
+        logger.warning("openssl failed reading a certificate: %s", e)
+        return None, None
+    if r.returncode != 0:
+        return None, None
+    not_after = ou = None
+    for line in r.stdout.splitlines():
+        if line.startswith("notAfter="):
+            try:
+                not_after = datetime.strptime(line[len("notAfter="):].strip(),
+                                              "%b %d %H:%M:%S %Y %Z").replace(tzinfo=timezone.utc)
+            except ValueError:
+                pass
+        elif line.startswith("subject="):
+            m = _OU_RE.search(line[len("subject="):])
+            ou = m.group(1).strip() if m else None
+    return not_after, ou
+
+
+def signing_certificate_status(team: "str | None" = None,
+                               keychain: "str | None" = None,
+                               now: "datetime | None" = None) -> dict:
+    """How long the runner can still sign: the latest-expiring code-signing
+    identity (for ``team`` when given), and whether that is inside
+    EXPIRY_WARN_DAYS.
+
+    ``state`` is ``ok``, ``expiring`` (inside the window), ``expired``,
+    ``missing`` (no identity for the team) or ``unknown`` (the keychain or
+    openssl could not be read), with ``days_left`` and ``not_after`` when known.
+    """
+    now = now or datetime.now(timezone.utc)
+    where = [keychain] if keychain else []
+    listing = _run(["security", "find-identity", "-p", "codesigning", *where])
+    pems = _run(["security", "find-certificate", "-a", "-Z", "-p", *where])
+    if listing is None or pems is None:
+        return {"state": "unknown", "team": team}
+    identities = set(_ANY_IDENTITY_RE.findall(listing))
+    best: "tuple[datetime, str] | None" = None
+    for sha, pem in _PEM_BLOCK_RE.findall(pems):
+        if sha not in identities:
+            continue  # CA and intermediate certificates have no private key
+        not_after, ou = _cert_fields(pem)
+        if not_after is None or (team and ou != team):
+            continue
+        if best is None or not_after > best[0]:
+            best = (not_after, sha)
+    if best is None:
+        return {"state": "missing", "team": team}
+    not_after, sha = best
+    days_left = (not_after - now).total_seconds() / 86400
+    state = ("expired" if days_left <= 0
+             else "expiring" if days_left <= EXPIRY_WARN_DAYS else "ok")
+    return {"state": state, "team": team, "sha1": sha,
+            "not_after": not_after.isoformat(), "days_left": int(days_left)}
+
+
+def signing_warning(status: dict) -> "str | None":
+    """One line for /health, or None when there is nothing to warn about. It
+    names no team or certificate: /health is unauthenticated (DEV-170)."""
+    state = status.get("state")
+    if state == "expiring":
+        return f"signing certificate expires in {status['days_left']} days"
+    if state == "expired":
+        return "signing certificate has expired"
+    if state == "missing":
+        return "no signing certificate for the configured team"
+    return None
