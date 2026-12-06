@@ -189,6 +189,17 @@ _TEST_TITLE_RE = re.compile(
 
 
 _CITED_CALL_RE = re.compile(r"^(?:test|it)(?:\.\w+)*\s*\(\s*")
+# vitest and jest print a test inside `describe` blocks as
+# `Suite > Nested suite > test title`, and reviewers cite it that way
+# (DEV-1022, spec_4779f143). The same title form as _TEST_TITLE_RE.
+_SUITE_TITLE_RE = re.compile(
+    r"\bdescribe(?:\.\w+)*\s*\(\s*([\"'`])((?:\\.|(?!\1)[^\n\\])*)\1")
+_SUITE_SEPARATOR = " > "
+
+
+def _declared_suites(content: str) -> set[str]:
+    return {re.sub(r"\\(.)", r"\1", title).strip()
+            for _quote, title in _SUITE_TITLE_RE.findall(content)} - {""}
 
 
 def _declared_tests(content: str) -> set[str]:
@@ -265,6 +276,12 @@ def _unresolvable_citations(
             if bare != cited.strip():
                 bare = bare.rstrip().rstrip(")").rstrip("\"'")
             cited = bare.lstrip("\"'").strip()
+            # `Suite > test`: every part before the last must be a suite the
+            # file declares, and the last must name one of its tests.
+            if _SUITE_SEPARATOR in cited:
+                *suites, test = cited.split(_SUITE_SEPARATOR)
+                if set(s.strip() for s in suites) <= _declared_suites(content):
+                    cited = test.strip()
         if not _names_a_declared_test(cited, _declared_tests(content)):
             shown = cited if len(cited) <= 80 else cited[:77] + "..."
             bad.append(f"{path}::{shown}")

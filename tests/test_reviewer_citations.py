@@ -297,3 +297,41 @@ def test_the_dev947_review_resolves():
     body = report.read_text().split("### Verdict Evidence", 1)[1]
     body = body.split("**[orchestrator guard]**", 1)[0]
     assert _unresolvable_citations(body, [(_SWIFT_PATH, tests.read_text())]) == []
+
+
+# ── DEV-1022: vitest/jest's `Suite > test` citation form ─────────────────────
+
+SUITE_FILE = '''
+describe("C1 cursor paging equivalence", () => {
+  it("reads same issues in same order as DC sync across 4 token pages", async () => {});
+});
+describe("Outer", () => {
+  describe('Inner suite', () => {
+    test("nested case", () => {});
+  });
+});
+'''
+
+
+def _suite_unresolved(evidence: str) -> list[str]:
+    return _unresolvable_citations(evidence, [("src/x.test.ts", SUITE_FILE)])
+
+
+def test_a_suite_qualified_vitest_citation_resolves():
+    """spec_4779f143: the reviewer cited tests the way vitest prints them."""
+    assert _suite_unresolved(
+        "- C1 → src/x.test.ts::C1 cursor paging equivalence > reads same issues "
+        "in same order as DC sync across 4 token pages") == []
+
+
+def test_nested_suites_resolve():
+    assert _suite_unresolved("- src/x.test.ts::Outer > Inner suite > nested case") == []
+
+
+def test_a_real_suite_does_not_excuse_a_missing_test():
+    assert _suite_unresolved(
+        "- src/x.test.ts::C1 cursor paging equivalence > a test nobody wrote") != []
+
+
+def test_an_unknown_suite_does_not_resolve():
+    assert _suite_unresolved("- src/x.test.ts::No such suite > nested case") != []
