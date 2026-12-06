@@ -16,6 +16,7 @@ import pytest
 
 from coding_model_autonomous import executor
 from coding_model_server.daemon import planning
+from coding_model_server.daemon import code_generation
 from coding_model_autonomous.executor import (
     SWIFT_VALUE_SEMANTICS,
     build_architect_message,
@@ -214,8 +215,7 @@ def test_manifest_path_fetches_protected_files_once():
     """One runner call for the whole manifest, not one per file — the link drops
     often enough (DEV-518) that N round trips are N chances to lose one."""
     import inspect
-    from coding_model_server import orchestrator_daemon as od
-    src = inspect.getsource(od._build_from_manifest)
+    src = inspect.getsource(code_generation._build_from_manifest)
     # DEV-632: one context selection for the whole manifest, before the loop.
     assert src.count("_spec_context(") == 1
     assert src.index("_spec_context(") < src.index("for entry in entries:")

@@ -16,6 +16,7 @@ import json
 from unittest import mock
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import code_generation
 from coding_model_autonomous import _http
 from coding_model_server.daemon import planning
 from coding_model_autonomous import settings
@@ -119,7 +120,7 @@ def test_generate_implementation_surfaces_structured_failures(db):
             mock.patch.object(planning, "_spec_context", return_value=SpecContext.from_files(
                 spec.id, [("src/app.py", CURRENT)])), \
             mock.patch.object(_http, "call_agent", return_value=EDIT_WITH_LONG_ANCHOR):
-        res = d._generate_implementation(db, spec, task, spec_dir, "S",
+        res = code_generation._generate_implementation(db, spec, task, spec_dir, "S",
                                          "## Files\nsrc/app.py", "implementer",
                                          [], None)
     assert isinstance(res, ImplementerResult)
@@ -185,7 +186,7 @@ def test_persist_never_raises(tmp_path):
 
 def test_run_implementer_writes_the_response_and_cleanup_snapshots_it(db):
     spec, task, spec_dir = _spec_with_task(db)
-    with mock.patch.object(d, "_generate_implementation",
+    with mock.patch.object(code_generation, "_generate_implementation",
                            return_value=_failed_result()):
         d._run_implementer(db, spec, task, spec_dir)
 
@@ -226,7 +227,7 @@ def test_persisted_header_names_the_agent_the_call_went_to(db):
         tally["agent"] = "deep_implementer"          # what the call reported
         return _failed_result()
 
-    with mock.patch.object(d, "_generate_implementation", side_effect=generate), \
+    with mock.patch.object(code_generation, "_generate_implementation", side_effect=generate), \
             mock.patch.object(retry_policy, "_rotation_pick",
                               return_value="fast_implementer"):
         d._run_implementer(db, spec, task, spec_dir)

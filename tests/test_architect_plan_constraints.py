@@ -15,7 +15,7 @@ from unittest import mock
 
 import pytest
 
-import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import architect_stage
 from coding_model_autonomous import _http
 from coding_model_server.daemon import core
 from coding_model_autonomous.executor import ArchitectResult, build_architect_message
@@ -213,9 +213,9 @@ def test_run_architect_reads_plan_yaml_from_the_spec_dir(db):
         seen["plan_yaml"] = plan_yaml
         raise _Stop  # skip the agent call — the handoff is the test
 
-    with mock.patch.object(d, "build_architect_message", capture):
+    with mock.patch.object(architect_stage, "build_architect_message", capture):
         with pytest.raises(_Stop):
-            d._run_architect(db, spec, task, spec_dir)
+            architect_stage._run_architect(db, spec, task, spec_dir)
 
     assert seen["plan_yaml"].strip() == PLAN.strip()
 
@@ -235,9 +235,9 @@ def test_run_architect_falls_back_to_the_db_copy(db):
         seen["plan_yaml"] = plan_yaml
         raise _Stop
 
-    with mock.patch.object(d, "build_architect_message", capture):
+    with mock.patch.object(architect_stage, "build_architect_message", capture):
         with pytest.raises(_Stop):
-            d._run_architect(db, spec, task, spec_dir)
+            architect_stage._run_architect(db, spec, task, spec_dir)
 
     assert seen["plan_yaml"].strip() == PLAN.strip()
 
@@ -252,10 +252,10 @@ def test_run_architect_sends_the_plan_constraints_to_the_agent(db):
                            complexity={"tier": "low",
                                        "recommended_agent": "fast_implementer"})
     with mock.patch.object(_http, "call_agent", return_value="raw") as call, \
-            mock.patch.object(d, "parse_architect_response", return_value=ares), \
-            mock.patch.object(d, "parse_design_review",
+            mock.patch.object(architect_stage, "parse_architect_response", return_value=ares), \
+            mock.patch.object(architect_stage, "parse_design_review",
                               return_value=("PASS", "")):
-        d._run_architect(db, spec, task, spec_dir)
+        architect_stage._run_architect(db, spec, task, spec_dir)
 
     # call_args_list[0] — the design-review pass calls the same mock afterwards.
     role, messages = call.call_args_list[0].args[0], call.call_args_list[0].args[1]

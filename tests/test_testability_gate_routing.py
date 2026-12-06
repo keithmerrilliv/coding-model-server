@@ -10,8 +10,10 @@ from unittest import mock
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import architect_stage
 from coding_model_autonomous import _http
 from coding_model_autonomous.models import GateType, SpecStatus
+from coding_model_autonomous import design_testability
 
 STRANDED = """\
 # Architecture: Demo
@@ -50,10 +52,10 @@ def arch(db):
 def _run_architect(db, spec, task, spec_dir, design_md):
     parsed = mock.Mock(design_md=design_md, complexity=None)
     with mock.patch.object(_http, "call_agent", return_value="raw"), \
-         mock.patch.object(d, "build_architect_message", return_value=[]), \
-         mock.patch.object(d, "parse_architect_response", return_value=parsed), \
-         mock.patch.object(d, "_run_design_review", return_value=("PASS", "")):
-        d._run_architect(db, spec, task, spec_dir)
+         mock.patch.object(architect_stage, "build_architect_message", return_value=[]), \
+         mock.patch.object(architect_stage, "parse_architect_response", return_value=parsed), \
+         mock.patch.object(architect_stage, "_run_design_review", return_value=("PASS", "")):
+        architect_stage._run_architect(db, spec, task, spec_dir)
 
 
 def _gates(db, spec):
@@ -136,7 +138,7 @@ class TestBounded:
         """Fail-open. This is regex parsing of LLM prose sitting in the
         architect path; a crash must cost the check, not the spec."""
         spec, task, spec_dir = arch
-        monkeypatch.setattr(d.design_testability, "check_design_testability",
+        monkeypatch.setattr(design_testability, "check_design_testability",
                             mock.Mock(side_effect=RuntimeError("boom")))
         _run_architect(db, spec, task, spec_dir, STRANDED)
         assert len(_gates(db, spec)) == 1

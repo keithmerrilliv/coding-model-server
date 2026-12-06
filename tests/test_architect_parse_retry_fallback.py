@@ -14,7 +14,7 @@ genuinely nothing to carry forward (first cycle, or design.md absent).
 import textwrap
 from unittest import mock
 
-import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import architect_stage
 from coding_model_autonomous import _http
 from coding_model_autonomous import settings
 from coding_model_autonomous.executor import ParseError
@@ -49,7 +49,7 @@ def _spec(db, retry_count=0):
 
 def _all_parse_errors():
     return mock.patch.object(
-        d, "parse_architect_response",
+        architect_stage, "parse_architect_response",
         return_value=ParseError(reason="no <<<DESIGN>>> marker", raw="prose"))
 
 
@@ -63,7 +63,7 @@ def test_parse_exhaustion_on_a_revision_falls_back_to_the_prior_design(db):
 
     with mock.patch.object(_http, "call_agent", return_value="prose"), \
             _all_parse_errors():
-        d._run_architect(db, spec, task, spec_dir)
+        architect_stage._run_architect(db, spec, task, spec_dir)
 
     assert db.get_spec(spec.id).status is not SpecStatus.FAILED
     assert db.get_task(task.id).status is TaskStatus.BLOCKED_ON_REVIEW
@@ -85,7 +85,7 @@ def test_parse_exhaustion_on_the_first_cycle_charges_a_revision(db):
 
     with mock.patch.object(_http, "call_agent", return_value="prose"), \
             _all_parse_errors():
-        d._run_architect(db, spec, task, spec_dir)
+        architect_stage._run_architect(db, spec, task, spec_dir)
 
     assert db.get_spec(spec.id).status is SpecStatus.EXECUTING
     after = db.get_task(task.id)
@@ -102,7 +102,7 @@ def test_parse_exhaustion_on_a_revision_with_no_prior_design_charges_again(db):
 
     with mock.patch.object(_http, "call_agent", return_value="prose"), \
             _all_parse_errors():
-        d._run_architect(db, spec, task, spec_dir)
+        architect_stage._run_architect(db, spec, task, spec_dir)
 
     assert db.get_spec(spec.id).status is SpecStatus.EXECUTING
     assert db.get_task(task.id).retry_count == 2
@@ -112,6 +112,6 @@ def test_parse_exhaustion_past_the_budget_is_terminal(db):
     spec, task, spec_dir = _spec(db, retry_count=settings.MAX_RETRIES)
     with mock.patch.object(_http, "call_agent", return_value="prose"), \
             _all_parse_errors():
-        d._run_architect(db, spec, task, spec_dir)
+        architect_stage._run_architect(db, spec, task, spec_dir)
     assert db.get_spec(spec.id).status is SpecStatus.FAILED
     assert db.get_task(task.id).status is TaskStatus.FAILED

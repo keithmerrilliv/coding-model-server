@@ -21,7 +21,7 @@ from unittest import mock
 
 import pytest
 
-import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import code_generation
 from coding_model_autonomous import _http
 from coding_model_server.daemon import planning
 from coding_model_autonomous import settings
@@ -63,8 +63,8 @@ def test_manifest_paths_arm_the_existing_file_fetch(db, spec_task):
         return SpecContext.empty(spec_arg.id)
 
     with mock.patch.object(planning, "_spec_context", side_effect=fake_ctx), \
-         mock.patch.object(d, "_generate_one_file", return_value="content"):
-        d._build_from_manifest(
+         mock.patch.object(code_generation, "_generate_one_file", return_value="content"):
+        code_generation._build_from_manifest(
             db, spec, task, "SPEC", "DESIGN", ENTRIES, "implementer", [],
             None, prior_files=None, only=None, raw="raw")
     assert seen["extra_paths"] == ["game.js", "main.js"]
@@ -150,7 +150,7 @@ def _gen(db, spec, task, response_or_responses, existing=GAME):
     with mock.patch.object(settings, "DIFF_BASED_EDITS", True), \
          mock.patch.object(settings, "PER_FILE_PARSE_RETRIES", 1), \
          mock.patch.object(_http, "call_agent", side_effect=fake_call_agent):
-        content = d._generate_one_file(
+        content = code_generation._generate_one_file(
             db, spec, task, "SPEC", "DESIGN", ENTRIES, ENTRIES[0], [],
             "implementer", [], None,
             existing_by_path={"game.js": existing})
@@ -189,7 +189,7 @@ def test_oversized_existing_file_is_refused_without_edit_mode(db, spec_task):
     big = "x = 1\n" * 20_000  # > MANIFEST_WHOLE_FILE_MAX_CHARS
     with mock.patch.object(settings, "DIFF_BASED_EDITS", False), \
          mock.patch.object(_http, "call_agent") as agent:
-        content = d._generate_one_file(
+        content = code_generation._generate_one_file(
             db, spec, task, "SPEC", "DESIGN", ENTRIES, ENTRIES[0], [],
             "implementer", [], None,
             existing_by_path={"game.js": big})
@@ -202,7 +202,7 @@ def test_small_existing_file_still_regenerates_whole_without_edit_mode(db, spec_
     whole = f"<<<FILE: game.js>>>\n{GAME}<<<END_FILE>>>"
     with mock.patch.object(settings, "DIFF_BASED_EDITS", False), \
          mock.patch.object(_http, "call_agent", return_value=whole):
-        content = d._generate_one_file(
+        content = code_generation._generate_one_file(
             db, spec, task, "SPEC", "DESIGN", ENTRIES, ENTRIES[0], [],
             "implementer", [], None,
             existing_by_path={"game.js": GAME})

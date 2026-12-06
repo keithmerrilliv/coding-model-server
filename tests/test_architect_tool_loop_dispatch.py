@@ -11,9 +11,11 @@ from unittest import mock
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import architect_stage
 from coding_model_autonomous import _http
 from coding_model_server.daemon import budgeting
 from coding_model_autonomous.models import EventKind, SpecStatus
+from coding_model_autonomous import architect_tools
 
 PLAN = textwrap.dedent("""\
     title: "demo"
@@ -88,10 +90,10 @@ class _Agent:
 
 
 def _run(db, spec, task, spec_dir, agent, tools=True):
-    with mock.patch.object(d, "ARCHITECT_TOOLS", tools), \
+    with mock.patch.object(architect_stage, "ARCHITECT_TOOLS", tools), \
             mock.patch.object(d.test_runner, "fetch_repo_files", _fetch), \
             mock.patch.object(_http, "call_agent", agent):
-        d._run_architect(db, spec, task, spec_dir)
+        architect_stage._run_architect(db, spec, task, spec_dir)
 
 
 def _events(db, spec_id, kind, role="architect"):
@@ -183,7 +185,7 @@ def test_a_model_that_only_ever_asks_terminates(db, spec_task):
     spec, task, spec_dir = spec_task()
     agent = _Agent("<<<READ_FILE>>>ElectricSheep/Bridge.swift")
     _run(db, spec, task, spec_dir, agent)
-    rounds = d.architect_tools.DEFAULT_MAX_ROUNDS
+    rounds = architect_tools.DEFAULT_MAX_ROUNDS
     assert len(agent.prompts) == (rounds + 1) * (
         d.settings.ARCHITECT_PARSE_RETRIES + 1)
     assert "budget is now SPENT" in agent.prompts[rounds][-1]["content"]
@@ -231,10 +233,10 @@ def test_a_runner_outage_mid_loop_does_not_fail_the_design(db, spec_task):
             raise ConnectionResetError("ECONNRESET")
         return _fetch(repo, paths, base_ref)
 
-    with mock.patch.object(d, "ARCHITECT_TOOLS", True), \
+    with mock.patch.object(architect_stage, "ARCHITECT_TOOLS", True), \
             mock.patch.object(d.test_runner, "fetch_repo_files", flaky), \
             mock.patch.object(_http, "call_agent", agent):
-        d._run_architect(db, spec, task, spec_dir)
+        architect_stage._run_architect(db, spec, task, spec_dir)
 
     assert "COULD NOT READ" in agent.prompts[1][-1]["content"]
     assert (spec_dir / "design.md").exists()
@@ -281,7 +283,7 @@ def test_reads_are_capped_by_the_headroom_not_the_constant(db, spec_task):
     spec, task, spec_dir = spec_task()
     agent = _Agent("<<<READ_FILE>>>ElectricSheep/Bridge+Waves.swift", DESIGN)
     real = budgeting._prompt_budget
-    cap = d.architect_tools.MIN_USEFUL_CHARS + 1
+    cap = architect_tools.MIN_USEFUL_CHARS + 1
 
     def tight(*a, **kw):
         alloc = real(*a, **kw)

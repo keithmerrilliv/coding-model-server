@@ -9,6 +9,7 @@ produced. Seven attempts rewrote test files while the actual defect sat
 untouched in the sources.
 """
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import code_generation
 from coding_model_server.daemon import reviewer_stage
 from coding_model_server.daemon import core
 
@@ -26,24 +27,24 @@ error: emit-module command failed with exit code 1 (use -v to see invocation)
 
 
 def test_bare_error_is_detected():
-    assert d._unattributed_errors(REAL_OUTPUT) == [
+    assert code_generation._unattributed_errors(REAL_OUTPUT) == [
         "emit-module command failed with exit code 1 (use -v to see invocation)"
     ]
 
 
 def test_located_errors_are_not_counted_as_unattributed():
     located = "/x/y/Foo.swift:3:5: error: cannot find 'Bar' in scope\n"
-    assert d._unattributed_errors(located) == []
+    assert code_generation._unattributed_errors(located) == []
 
 
 def test_duplicate_bare_errors_are_deduped():
     out = "error: boom\nerror: boom\nerror: other\n"
-    assert d._unattributed_errors(out) == ["boom", "other"]
+    assert code_generation._unattributed_errors(out) == ["boom", "other"]
 
 
 def test_empty_output_has_none():
-    assert d._unattributed_errors("") == []
-    assert d._unattributed_errors(None) == []
+    assert code_generation._unattributed_errors("") == []
+    assert code_generation._unattributed_errors(None) == []
 
 
 def test_note_warns_that_located_errors_may_be_consequences():
@@ -88,7 +89,7 @@ def test_note_is_prepended_to_the_retry_feedback(tmp_path, monkeypatch):
         (spec_dir / "design.md").write_text("# design\n")
 
         result = ImplementerResult(files=[("Sources/A.swift", "struct A {}")], raw="")
-        with mock.patch.object(d, "_generate_implementation", return_value=result), \
+        with mock.patch.object(code_generation, "_generate_implementation", return_value=result), \
              mock.patch.object(core, "_load_plan",
                                return_value={"test_strategy": {"framework": "swift_test",
                                                                "repo": "centipede"}}), \

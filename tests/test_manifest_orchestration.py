@@ -10,6 +10,8 @@ from unittest import mock
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import architect_stage
+from coding_model_server.daemon import code_generation
 from coding_model_autonomous import _http
 from coding_model_server.daemon import build_feedback
 from coding_model_autonomous import settings
@@ -36,7 +38,7 @@ FILE_M = "<<<FILE: client/m.ts>>>\nimport { T } from './t';\nconst x: T = 1;\n<<
 def test_manifest_mode_generates_each_file_in_order(db, spec_task):
     spec, task, spec_dir = spec_task
     with mock.patch.object(_http, "call_agent", side_effect=[MANIFEST, FILE_T, FILE_M]) as ca:
-        res = d._generate_via_manifest(db, spec, task, spec_dir, "SPEC", "DESIGN",
+        res = code_generation._generate_via_manifest(db, spec, task, spec_dir, "SPEC", "DESIGN",
                                        "implementer", [], None)
     assert isinstance(res, ImplementerResult)
     assert [p for p, _ in res.files] == ["shared/t.ts", "client/m.ts"]
@@ -53,7 +55,7 @@ def test_manifest_enforces_canonical_path_over_model_drift(db, spec_task):
     drifted = "<<<FILE: ./shared/t.ts>>>\nexport type T = string;\n<<<END_FILE>>>"
     one = "<<<MANIFEST>>>\nshared/t.ts | types | T\n<<<END_MANIFEST>>>"
     with mock.patch.object(_http, "call_agent", side_effect=[one, drifted]):
-        res = d._generate_via_manifest(db, spec, task, spec_dir, "S", "D",
+        res = code_generation._generate_via_manifest(db, spec, task, spec_dir, "S", "D",
                                        "implementer", [], None)
     assert [p for p, _ in res.files] == ["shared/t.ts"]
 
@@ -66,7 +68,7 @@ def test_manifest_parse_failure_propagates_as_parse_error(db, spec_task):
     with mock.patch.object(settings, "MANIFEST_PARSE_RETRIES", 2):
         with mock.patch.object(_http, "call_agent",
                                side_effect=["no markers at all"] * 3) as ca:
-            res = d._generate_via_manifest(db, spec, task, spec_dir, "S", "D",
+            res = code_generation._generate_via_manifest(db, spec, task, spec_dir, "S", "D",
                                            "implementer", [], None)
     assert isinstance(res, ParseError)
     assert ca.call_count == 3  # the initial call + 2 parse retries
@@ -80,7 +82,7 @@ def test_per_file_retry_then_success(db, spec_task):
     good = FILE_T
     with mock.patch.object(settings, "PER_FILE_PARSE_RETRIES", 2):
         with mock.patch.object(_http, "call_agent", side_effect=[one, bad, good]) as ca:
-            res = d._generate_via_manifest(db, spec, task, spec_dir, "S", "D",
+            res = code_generation._generate_via_manifest(db, spec, task, spec_dir, "S", "D",
                                            "implementer", [], None)
     assert isinstance(res, ImplementerResult)
     assert [p for p, _ in res.files] == ["shared/t.ts"]
@@ -109,7 +111,7 @@ def test_per_file_truncation_bails_and_records_agent(db, spec_task):
 
     with mock.patch.object(settings, "PER_FILE_PARSE_RETRIES", 2):
         with mock.patch.object(_http, "call_agent", side_effect=fake_call) as ca:
-            res = d._generate_via_manifest(db, spec, task, spec_dir, "S", "D",
+            res = code_generation._generate_via_manifest(db, spec, task, spec_dir, "S", "D",
                                            "native_implementer", [], None)
     # no usable files → ParseError → caller rotates to the next implementer
     assert isinstance(res, ParseError)
@@ -132,7 +134,7 @@ def test_dispatch_single_vs_manifest(db, spec_task):
     with mock.patch.object(settings, "IMPLEMENTER_MODE", "auto"):
         with mock.patch.object(_http, "call_agent",
                                side_effect=["<<<FILE: only/one.ts>>>\nx\n<<<END_FILE>>>"]) as ca:
-            res = d._generate_implementation(db, spec, task, spec_dir, "S", small,
+            res = code_generation._generate_implementation(db, spec, task, spec_dir, "S", small,
                                              "implementer", [], None)
         assert isinstance(res, ImplementerResult)
         assert ca.call_count == 1  # single shot
@@ -142,7 +144,7 @@ def test_dispatch_single_vs_manifest(db, spec_task):
     files = [f"<<<FILE: d/f{i}.ts>>>\ncontent{i}\n<<<END_FILE>>>" for i in range(20)]
     with mock.patch.object(settings, "IMPLEMENTER_MODE", "auto"):
         with mock.patch.object(_http, "call_agent", side_effect=[mani, *files]) as ca:
-            res = d._generate_implementation(db, spec, task, spec_dir, "S", big,
+            res = code_generation._generate_implementation(db, spec, task, spec_dir, "S", big,
                                              "implementer", [], None)
         assert isinstance(res, ImplementerResult)
         assert len(res.files) == 20
@@ -178,7 +180,7 @@ def test_targeted_retry_regenerates_only_cited(db, spec_task):
     rej = "### Verdict Evidence\n- major client/m.ts:1 - broken import"
     new_m = "<<<FILE: client/m.ts>>>\nimport { T } from './t'; // FIXED\n<<<END_FILE>>>"
     with mock.patch.object(_http, "call_agent", side_effect=[new_m]) as ca:
-        res = d._generate_via_manifest(db, spec, task, spec_dir, "S", "D",
+        res = code_generation._generate_via_manifest(db, spec, task, spec_dir, "S", "D",
                                        "implementer", [], rej)
     assert isinstance(res, ImplementerResult)
     fm = dict(res.files)
@@ -192,7 +194,7 @@ def test_targeted_retry_falls_back_to_full_when_no_snapshot(db, spec_task):
     spec, task, spec_dir = spec_task
     task = _retry(db, task)  # retry 1, but no retry_history snapshot exists
     with mock.patch.object(_http, "call_agent", side_effect=[MANIFEST, FILE_T, FILE_M]) as ca:
-        res = d._generate_via_manifest(db, spec, task, spec_dir, "S", "D",
+        res = code_generation._generate_via_manifest(db, spec, task, spec_dir, "S", "D",
                                        "implementer", [], "- client/m.ts:1 - broken")
     assert isinstance(res, ImplementerResult)
     assert ca.call_count == 3  # full regen: manifest + 2 files
@@ -203,7 +205,7 @@ def test_targeted_retry_falls_back_when_nothing_cited(db, spec_task):
     _seed_prior_snapshot(spec_dir, [("shared/t.ts", "old"), ("client/m.ts", "old")])
     task = _retry(db, task)
     with mock.patch.object(_http, "call_agent", side_effect=[MANIFEST, FILE_T, FILE_M]) as ca:
-        res = d._generate_via_manifest(db, spec, task, spec_dir, "S", "D",
+        res = code_generation._generate_via_manifest(db, spec, task, spec_dir, "S", "D",
                                        "implementer", [], "Generic failure, no file paths.")
     assert isinstance(res, ImplementerResult)
     assert ca.call_count == 3  # full regen (nothing matched the manifest)
@@ -236,10 +238,10 @@ def test_run_architect_design_review_reject_revises(db):
     # behaviour, so it turns it on explicitly rather than relying on a default.
     with mock.patch.object(_http, "call_agent", return_value="raw"), \
             mock.patch.object(settings, "DESIGN_REVIEW_ENABLED", True), \
-            mock.patch.object(d, "parse_architect_response", return_value=ares), \
-            mock.patch.object(d, "parse_design_review",
+            mock.patch.object(architect_stage, "parse_architect_response", return_value=ares), \
+            mock.patch.object(architect_stage, "parse_design_review",
                               return_value=("FAIL", "the formula collapses for count=20")):
-        d._run_architect(db, spec, task, spec_dir)
+        architect_stage._run_architect(db, spec, task, spec_dir)
     assert db.get_task(task.id).status is TaskStatus.PENDING
     assert db.get_task(task.id).retry_count == 1
     assert "collapses" in (spec_dir / "design_review_feedback.md").read_text()
@@ -256,9 +258,9 @@ def test_run_architect_design_review_pass_creates_gate(db):
     # this line it would be asserting nothing about the PASS path.
     with mock.patch.object(_http, "call_agent", return_value="raw"), \
             mock.patch.object(settings, "DESIGN_REVIEW_ENABLED", True), \
-            mock.patch.object(d, "parse_architect_response", return_value=ares), \
-            mock.patch.object(d, "parse_design_review", return_value=("PASS", "")):
-        d._run_architect(db, spec, task, spec_dir)
+            mock.patch.object(architect_stage, "parse_architect_response", return_value=ares), \
+            mock.patch.object(architect_stage, "parse_design_review", return_value=("PASS", "")):
+        architect_stage._run_architect(db, spec, task, spec_dir)
     assert db.get_task(task.id).status is TaskStatus.BLOCKED_ON_REVIEW
     gates = db.list_open_gates(spec.id)
     assert len(gates) == 1 and gates[0].gate_type is GateType.DESIGN_APPROVAL

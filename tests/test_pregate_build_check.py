@@ -14,6 +14,7 @@ from unittest import mock
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import code_generation
 from coding_model_server.daemon import reviewer_stage
 from coding_model_server.daemon import core
 from coding_model_autonomous import settings
@@ -101,7 +102,7 @@ def impl_spec(db):
 
 def _run(db, spec, task, spec_dir, *, build_passed, build_output):
     result = ImplementerResult(files=[("Sources/A.swift", "struct A {}")], raw="")
-    with mock.patch.object(d, "_generate_implementation", return_value=result), \
+    with mock.patch.object(code_generation, "_generate_implementation", return_value=result), \
          mock.patch.object(core, "_load_plan",
                            return_value={"test_strategy": {"framework": "swift_test",
                                                            "repo": "centipede"}}), \
@@ -162,7 +163,7 @@ def test_dispatch_error_does_not_burn_a_retry(db, impl_spec):
     """Mac asleep, key missing, network down — never cost the spec an attempt."""
     spec, task, spec_dir = impl_spec
     result = ImplementerResult(files=[("Sources/A.swift", "struct A {}")], raw="")
-    with mock.patch.object(d, "_generate_implementation", return_value=result), \
+    with mock.patch.object(code_generation, "_generate_implementation", return_value=result), \
          mock.patch.object(core, "_load_plan",
                            return_value={"test_strategy": {"framework": "swift_test",
                                                            "repo": "centipede"}}), \
@@ -214,7 +215,7 @@ def test_build_failure_at_budget_with_no_reviewer_fails_the_spec(db, impl_spec):
 def test_no_test_strategy_skips_the_check_entirely(db, impl_spec):
     spec, task, spec_dir = impl_spec
     result = ImplementerResult(files=[("a.py", "x = 1")], raw="")
-    with mock.patch.object(d, "_generate_implementation", return_value=result), \
+    with mock.patch.object(code_generation, "_generate_implementation", return_value=result), \
          mock.patch.object(core, "_load_plan", return_value={}), \
          mock.patch.object(reviewer_stage, "_run_tests_with_guard") as run_tests:
         d._run_implementer(db, spec, task, spec_dir)

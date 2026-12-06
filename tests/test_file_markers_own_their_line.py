@@ -9,6 +9,7 @@ thinking.py, which was then charged as a planned file the model never emitted.
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import code_generation
 from coding_model_server.daemon import planning
 from coding_model_server.daemon import core
 from coding_model_autonomous.executor import (
@@ -190,7 +191,7 @@ def test_the_reviewer_parser_reads_blocks_the_same_way():
 
 def test_edit_mode_carries_the_anomalies_through():
     raw = _block("a.py", "x = 1") + f"{OPEN.format('b.py')}\ny = 2\n"
-    r = d._resolve_edit_mode_response(raw, [])
+    r = code_generation._resolve_edit_mode_response(raw, [])
     assert isinstance(r, ImplementerResult)
     assert [p for p, _ in r.files] == ["a.py"]
     assert len(r.marker_anomalies) == 1

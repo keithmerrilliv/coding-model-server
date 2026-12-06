@@ -20,7 +20,7 @@ from unittest import mock
 
 import pytest
 
-import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import architect_stage
 from coding_model_autonomous import _http
 from coding_model_server.daemon import planning
 from coding_model_server.daemon import core
@@ -62,9 +62,9 @@ def _record_round(db, spec, task, n, revised=True):
 
 def test_rounds_are_counted_from_the_checks_own_firings(db, spec_task):
     spec, task, _ = spec_task
-    assert d._testability_rounds_used(db, spec.id) == 0
+    assert architect_stage._testability_rounds_used(db, spec.id) == 0
     _record_round(db, spec, task, 2)
-    assert d._testability_rounds_used(db, spec.id) == 2
+    assert architect_stage._testability_rounds_used(db, spec.id) == 2
 
 
 def test_a_firing_that_did_not_revise_does_not_spend_a_round(db, spec_task):
@@ -72,7 +72,7 @@ def test_a_firing_that_did_not_revise_does_not_spend_a_round(db, spec_task):
     check would retire itself by observing."""
     spec, task, _ = spec_task
     _record_round(db, spec, task, 3, revised=False)
-    assert d._testability_rounds_used(db, spec.id) == 0
+    assert architect_stage._testability_rounds_used(db, spec.id) == 0
 
 
 def test_other_agent_events_are_not_counted(db, spec_task):
@@ -82,7 +82,7 @@ def test_other_agent_events_are_not_counted(db, spec_task):
                     payload={"role": "architect", "model_call": True})
     db.record_event(EventKind.AGENT_RAN, spec_id=spec.id, task_id=task.id,
                     payload={"role": "manifest", "model_call": False})
-    assert d._testability_rounds_used(db, spec.id) == 0
+    assert architect_stage._testability_rounds_used(db, spec.id) == 0
 
 
 # ── the behaviour ────────────────────────────────────────────────────────────
@@ -91,7 +91,7 @@ def _run_architect(db, spec, task, spec_dir, findings):
     """Drive the real _run_architect with the model call stubbed out."""
     result = mock.Mock(design_md="# design\n", complexity=None)
     with mock.patch.object(_http, "call_agent", return_value="raw"), \
-         mock.patch.object(d, "parse_architect_response", return_value=result), \
+         mock.patch.object(architect_stage, "parse_architect_response", return_value=result), \
          mock.patch.object(design_testability, "check_design_testability",
                            return_value=findings), \
          mock.patch.object(design_testability, "check_design_completeness",
@@ -99,7 +99,7 @@ def _run_architect(db, spec, task, spec_dir, findings):
          mock.patch.object(settings, "DESIGN_REVIEW_ENABLED", False), \
          mock.patch.object(planning, "_spec_context", return_value=SpecContext.empty("spec")), \
          mock.patch.object(core, "_approved_gate_conditions", return_value=None):
-        d._run_architect(db, spec, task, spec_dir)
+        architect_stage._run_architect(db, spec, task, spec_dir)
 
 
 def test_findings_with_budget_left_still_revise(db, spec_task):

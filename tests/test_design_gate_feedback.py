@@ -11,6 +11,7 @@ gate: an unbounded reject→regenerate cycle where the README-promised
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import architect_stage
 from coding_model_autonomous.models import GateType, SpecStatus, TaskStatus
 
 
@@ -57,7 +58,7 @@ def test_feedback_flows_through_latest_architect_feedback(db, spec_arch):
     d._check_execution_gate(db, spec, db.get_task(task.id))
 
     spec_dir = db.spec_dir(spec.id)
-    feedback = d._latest_architect_feedback(db, spec, spec_dir)
+    feedback = architect_stage._latest_architect_feedback(db, spec, spec_dir)
     assert feedback is not None and "cache invariant" in feedback
     assert not (spec_dir / "design_review_feedback.md").exists(), (
         "feedback is consume-once"

@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 import os
 
-import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import code_generation
 from coding_model_autonomous.executor import ManifestResult, parse_manifest_response
 
 
@@ -47,7 +47,7 @@ def test_prior_manifest_read_refuses_traversal(tmp_path):
     ])
     (snap / "src").mkdir()
     (snap / "src" / "a.py").write_text("x = 1\n")
-    entries, files = d._load_prior_manifest_run(spec_dir, 1)
+    entries, files = code_generation._load_prior_manifest_run(spec_dir, 1)
     assert files == {"src/a.py": "x = 1\n"}
 
 
@@ -59,5 +59,5 @@ def test_prior_manifest_read_refuses_a_symlink(tmp_path):
     (snap / "src").mkdir()
     (snap / "src" / "a.py").write_text("x = 1\n")
     os.symlink(secret, snap / "src" / "link.py")
-    entries, files = d._load_prior_manifest_run(spec_dir, 1)
+    entries, files = code_generation._load_prior_manifest_run(spec_dir, 1)
     assert files == {"src/a.py": "x = 1\n"}

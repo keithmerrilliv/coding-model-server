@@ -10,7 +10,7 @@ from unittest.mock import MagicMock
 from coding_model_autonomous.db import Database
 from coding_model_autonomous.models import SpecStatus
 
-from coding_model_server.orchestrator_daemon import _latest_architect_feedback
+from coding_model_server.daemon.architect_stage import _latest_architect_feedback
 
 
 def _db(tmp_path):

@@ -17,6 +17,7 @@ from unittest import mock
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import code_generation
 from coding_model_server.daemon import reviewer_stage
 from coding_model_server.daemon import build_feedback
 from coding_model_server.daemon import core
@@ -249,7 +250,7 @@ def _run_implementer_with(db, spec, task, spec_dir, files):
     """Drive _run_implementer over *files*; return the _run_tests_with_guard
     mock so callers can assert whether the Mac dispatch happened."""
     result = ImplementerResult(files=files, raw="")
-    with mock.patch.object(d, "_generate_implementation", return_value=result), \
+    with mock.patch.object(code_generation, "_generate_implementation", return_value=result), \
          mock.patch.object(core, "_load_plan",
                            return_value={"test_strategy": {"framework": "swift_test",
                                                            "repo": "centipede"}}), \

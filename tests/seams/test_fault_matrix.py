@@ -16,6 +16,7 @@ from __future__ import annotations
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import code_generation
 from coding_model_server.daemon import budgeting
 from coding_model_autonomous import settings
 from coding_model_autonomous import (
@@ -374,11 +375,10 @@ class TestModelServerFaults:
     def test_daemon_fault_is_no_verdict_and_caps(self, db, model, runner, monkeypatch):
         """An exception the daemon itself raises inside a runner is not a
         judgement on the code: requeue, then park behind a gate at the cap."""
-        import coding_model_server.orchestrator_daemon as d
         spec = _impl_ready(db, model, runner)
         def boom(*a, **k):
             raise KeyError("a daemon bug")
-        monkeypatch.setattr(d, "_generate_implementation", boom)
+        monkeypatch.setattr(code_generation, "_generate_implementation", boom)
 
         out = drive(db, spec.id, model, wait_at(GateType.CLARIFICATION), runner=runner)
 
@@ -1274,7 +1274,7 @@ class TestUnknownIsNotAbsent:
         from it. The guard used to stand down silently; it now says so."""
         import logging
         assert "| Covers R1 through R4 |" in _UNREAD_TABLE_SPEC  # the rows are still there
-        assert d._change_surface(_UNREAD_TABLE_SPEC).kind == "unrecognised"
+        assert code_generation._change_surface(_UNREAD_TABLE_SPEC).kind == "unrecognised"
         spec = make_pending_plan_spec(db, spec_md=_UNREAD_TABLE_SPEC)
         model.script("planner", Reply(planner_reply()))
 
