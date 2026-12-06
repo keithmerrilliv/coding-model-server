@@ -2035,20 +2035,26 @@ def _run_architect(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa: C
     # DEV-633: the architect's editable render was the pipeline's one entirely
     # unbudgeted file section — a raw join of every modified file into a model
     # whose whole reply fits in 8000 tokens (DEV-543 watched it spend that
-    # budget and return empty). No candidates: which architect runs is an eval
-    # decision (DEV-99), not a window decision, so an oversized prompt is
-    # trimmed here rather than quietly rerouted to a different model.
+    # budget and return empty). Which architect runs is an eval decision
+    # (DEV-99), so the only candidates are the same model at longer windows
+    # (DEV-1008): a design whose files the 64K architect cannot hold goes to
+    # 160K, then 192K, instead of being refused (DEV-927).
+    architect_default = settings.role_to_agent("architect")
     alloc = _prompt_budget(
         spec.id, "architect",
         fixed_chars=_message_chars(_architect_prompt([], [])),
         completion_tokens=arch_max_tokens,
-        agent=settings.role_to_agent("architect"),
+        agent=architect_default,
+        candidates=settings.ARCHITECT_WINDOW_FALLBACKS,
         sections=[
             _context.Section(_context.SECTION_EDITABLE, view.existing_files,
                              settings.EXISTING_FILES_MAX_CHARS),
             _context.Section(_context.SECTION_PROTECTED, view.reference_files,
                              settings.PROTECTED_FILES_MAX_CHARS),
         ])
+    architect_agent = alloc.agent or architect_default
+    if architect_agent != architect_default:
+        _note_reroute(db, spec, task, architect_default, architect_agent)
     # DEV-714: tool results are prompt text like any other, and they arrive
     # AFTER the allocation above has already sized the window. Bound them by
     # what the allocation actually left free, or an architect that reads three
@@ -2082,7 +2088,7 @@ def _run_architect(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa: C
     language = _spec_language(spec)
     for attempt in range(1, max_attempts + 1):
         meta: dict = {}
-        raw = call_agent("architect", messages, meta=meta,
+        raw = call_agent("architect", messages, meta=meta, agent=architect_agent,
                          max_tokens=arch_max_tokens,
                          memory_query=memory_query, language=language)
         _note_truncation(db, spec, task, "architect", meta, arch_max_tokens)
@@ -2106,7 +2112,7 @@ def _run_architect(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa: C
             convo = [*convo, {"role": "assistant", "content": raw},
                      {"role": "user", "content": answer}]
             meta = {}
-            raw = call_agent("architect", convo, meta=meta,
+            raw = call_agent("architect", convo, meta=meta, agent=architect_agent,
                              max_tokens=arch_max_tokens,
                              memory_query=memory_query, language=language)
             _note_truncation(db, spec, task, "architect", meta, arch_max_tokens)
