@@ -10,9 +10,9 @@ keeps a future call site from silently inheriting that fallback: a
 carry a `# no-memory-query:` comment saying why not.
 """
 import re
-from pathlib import Path
 
-DAEMON = Path(__file__).resolve().parents[1] / "src" / "coding_model_server" / "orchestrator_daemon.py"
+from daemon_sources import daemon_text
+
 _CALL = re.compile(r"\bcall_agent\(")
 
 
@@ -40,7 +40,7 @@ def _call_texts(source: str):
 
 
 def test_every_daemon_call_agent_site_names_its_query_and_language():
-    source = DAEMON.read_text()
+    source = daemon_text()
     sites = _call_texts(source)
     assert len(sites) >= 8, "the scan found fewer call sites than the daemon has"
     missing = [line for line, text, exempt in sites
@@ -49,7 +49,7 @@ def test_every_daemon_call_agent_site_names_its_query_and_language():
 
 
 def test_single_call_implementer_uses_the_spec_title():
-    source = DAEMON.read_text()
+    source = daemon_text()
     sites = _call_texts(source)
     impl = [text for _, text, _ in sites if text.lstrip().startswith('call_agent("implementer", messages, agent=chosen_agent')]
     assert impl and "spec_memory_query(spec_md)" in impl[0]

@@ -19,6 +19,7 @@ from unittest import mock
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import code_generation
 from coding_model_server.daemon import reviewer_stage
 from coding_model_server.daemon import core
 from coding_model_autonomous.models import GateStatus, SpecStatus
@@ -128,7 +129,7 @@ def impl_spec(db):
 def _run(db, spec, impl, spec_dir, output):
     from coding_model_autonomous.executor import ImplementerResult
     result = ImplementerResult(files=[("Sources/A.swift", "struct A {}")], raw="")
-    with mock.patch.object(d, "_generate_implementation", return_value=result), \
+    with mock.patch.object(code_generation, "_generate_implementation", return_value=result), \
          mock.patch.object(core, "_load_plan",
                            return_value={"test_strategy": {"framework": "swift_test",
                                                            "repo": "centipede"}}), \
@@ -170,7 +171,7 @@ def test_a_passing_build_still_keeps_its_output(db, impl_spec):
     from coding_model_autonomous.executor import ImplementerResult
     result = ImplementerResult(files=[("Sources/A.swift", "struct A {}")], raw="")
     passing = "✔ Test run with 17 tests passed after 0.4 seconds.\n"
-    with mock.patch.object(d, "_generate_implementation", return_value=result), \
+    with mock.patch.object(code_generation, "_generate_implementation", return_value=result), \
          mock.patch.object(core, "_load_plan",
                            return_value={"test_strategy": {"framework": "swift_test",
                                                            "repo": "centipede"}}), \

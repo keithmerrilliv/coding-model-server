@@ -14,6 +14,7 @@ from unittest import mock
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import code_generation
 from coding_model_server.daemon import reviewer_stage
 from coding_model_server.daemon import core
 from coding_model_autonomous import settings
@@ -176,7 +177,7 @@ def test_run_implementer_routes_upstream_instead_of_rotating(db, spec_with_roles
 
     result = ImplementerResult(files=[("Sources/A.swift", "struct A {}")], raw="")
     build_out = f"Building for debugging...\n{DIAG}\n"
-    with mock.patch.object(d, "_generate_implementation", return_value=result), \
+    with mock.patch.object(code_generation, "_generate_implementation", return_value=result), \
          mock.patch.object(core, "_load_plan",
                            return_value={"test_strategy": {"framework": "swift_test",
                                                            "repo": "centipede"}}), \

@@ -1,10 +1,12 @@
-"""Small helpers every daemon stage uses: abort and anomaly records, gate prompts, truncation notes.
+"""Small helpers every daemon stage uses: abort and anomaly records, gate prompts,
+truncation notes, and the shutdown flag SIGTERM sets.
 
 Moved out of orchestrator_daemon.py (DEV-1007).
 """
 from __future__ import annotations
 
 import logging
+import signal
 
 from coding_model_autonomous import (
     Database,
@@ -126,3 +128,23 @@ def _note_truncation(db: Database, spec: Spec, task, role: str,
         "agent before raising the budget",
         spec.id, agent, role, max_tokens,
     )
+
+
+class _ShutdownFlag:
+    """Shared flag flipped by SIGTERM/SIGINT handlers."""
+    def __init__(self) -> None:
+        self.set = False
+
+    def install_handlers(self) -> None:
+        signal.signal(signal.SIGINT, self._handle)
+        signal.signal(signal.SIGTERM, self._handle)
+
+    def _handle(self, signum, frame):
+        logger.info("received signal %d, shutting down after this tick", signum)
+        self.set = True
+
+
+# Module-level so long-running work deep inside a tick (the per-file
+# manifest chain) can notice a pending SIGTERM between agent calls instead
+# of letting systemd's stop timeout escalate to SIGKILL mid-run (DEV-141).
+_shutdown_flag = _ShutdownFlag()

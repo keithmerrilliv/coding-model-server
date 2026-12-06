@@ -10,6 +10,7 @@ fact they could not express.
 import logging
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import architect_stage
 from coding_model_server.daemon import planning
 from coding_model_autonomous import test_strategy as ts
 from coding_model_autonomous.context import change_surface
@@ -100,5 +101,5 @@ class TestCapsNeverResetSilently:
 
     def test_testability_round_cap_warns_by_name(self, caplog):
         with caplog.at_level(logging.WARNING, logger="orchestrator"):
-            assert d._testability_rounds_used(self._BrokenDB(), "spec_x") == 0
+            assert architect_stage._testability_rounds_used(self._BrokenDB(), "spec_x") == 0
         assert any("revision cap is NOT enforced" in r.message for r in caplog.records)

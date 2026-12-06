@@ -11,6 +11,7 @@ import pytest
 import requests
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import code_generation
 from coding_model_server.daemon import budgeting
 from coding_model_autonomous import settings
 from coding_model_autonomous import context as _context
@@ -117,7 +118,7 @@ def test_http_refusal_is_no_verdict(db, monkeypatch):
     to PENDING with its budget untouched; a 4xx also advances the rotation
     so the next dispatch reaches an agent with a bigger window."""
     spec, task, spec_dir = _spec_with_task(db)
-    monkeypatch.setattr(d, "_generate_implementation", _boom)
+    monkeypatch.setattr(code_generation, "_generate_implementation", _boom)
 
     d._run_implementer(db, db.get_spec(spec.id), db.get_task(task.id), spec_dir)
 
@@ -138,7 +139,7 @@ def test_refusal_with_exhausted_budget_still_does_not_fail(db, monkeypatch):
     spec, task, spec_dir = _spec_with_task(db)
     for _ in range(settings.MAX_RETRIES):
         db.increment_task_retry(task.id)
-    monkeypatch.setattr(d, "_generate_implementation", _boom)
+    monkeypatch.setattr(code_generation, "_generate_implementation", _boom)
 
     d._run_implementer(db, db.get_spec(spec.id), db.get_task(task.id), spec_dir)
 

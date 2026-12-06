@@ -14,6 +14,7 @@ import time
 from unittest import mock
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import code_generation
 from coding_model_autonomous import _http
 from coding_model_server.daemon import planning
 from coding_model_server.daemon import core
@@ -297,7 +298,7 @@ def test_generate_implementation_records_the_tier_and_names_new_paths(db):
             mock.patch.object(core, "_planned_implement_outputs",
                               return_value=["src/App.swift", "tests/test_new.py"]), \
             mock.patch.object(_http, "call_agent", return_value=model_out) as ca:
-        res = d._generate_implementation(db, spec, task, spec_dir, "S", "## Files\nsrc/App.swift",
+        res = code_generation._generate_implementation(db, spec, task, spec_dir, "S", "## Files\nsrc/App.swift",
                                          "implementer", [], None)
     assert isinstance(res, ImplementerResult) and not res.apply_errors
     assert dict(res.files)["src/App.swift"] == "let x = 2\nlet y = 2\n"
@@ -357,7 +358,7 @@ def test_code_review_gate_names_tolerant_applies(db):
         files=[("src/app.py", "x = 2\n")], raw="",
         edit_applies=[{"path": "src/app.py", "block": 1, "tier": "fuzzy",
                        "ratio": 0.9634, "line": 17}])
-    with mock.patch.object(d, "_generate_implementation", return_value=result), \
+    with mock.patch.object(code_generation, "_generate_implementation", return_value=result), \
             mock.patch.object(planning, "_spec_context", return_value=SpecContext.empty("spec")), \
             mock.patch.object(core, "_load_plan", return_value={}):
         d._run_implementer(db, spec, task, spec_dir)

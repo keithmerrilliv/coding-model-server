@@ -15,6 +15,7 @@ writing.
 from unittest import mock
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import code_generation
 from coding_model_server.daemon import reviewer_stage
 from coding_model_server.daemon import core
 from coding_model_autonomous import test_runner as tr
@@ -110,7 +111,7 @@ def _run_implementer(db, *, emitted, protected):
                 "protected_paths": protected}
     # The context stage reads the repo's files from the runner; stubbed so the
     # suite never reaches the live Mac through the loopback tunnel.
-    with mock.patch.object(d, "_generate_implementation", return_value=result), \
+    with mock.patch.object(code_generation, "_generate_implementation", return_value=result), \
          mock.patch.object(core, "_load_plan", return_value={"test_strategy": strategy}), \
          mock.patch.object(d.test_runner, "fetch_repo_files", return_value=([], [])), \
          mock.patch.object(reviewer_stage, "_run_tests_with_guard",

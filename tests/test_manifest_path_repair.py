@@ -20,7 +20,7 @@ from types import SimpleNamespace
 
 import pytest
 
-import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import code_generation
 
 # The design lays its files out as a tree — `Tests/` on one line, then
 # `└── CentipedeCoreTests/` — so no full path prefix ever appears contiguously.
@@ -49,7 +49,7 @@ def _repair(entries, design=DESIGN):
     db = SimpleNamespace(record_event=lambda *a, **kw: None)
     spec = SimpleNamespace(id="spec_test")
     task = SimpleNamespace(id="task_test")
-    return d._repair_manifest_dirs(db, spec, task, entries, design)
+    return code_generation._repair_manifest_dirs(db, spec, task, entries, design)
 
 
 # ── extracting what the design declares ─────────────────────────────────────
@@ -57,7 +57,7 @@ def _repair(entries, design=DESIGN):
 def test_tree_layout_directories_are_found():
     """Prefix matching finds nothing here — the whole reason this is
     component-based."""
-    known = d._design_dir_components(DESIGN)
+    known = code_generation._design_dir_components(DESIGN)
     assert {"Sources", "CentipedeCore", "Tests", "CentipedeCoreTests"} <= known
 
 
@@ -99,7 +99,7 @@ def test_a_genuinely_new_directory_is_left_alone():
 def test_an_ambiguous_near_miss_is_left_alone():
     """Two candidates one edit away means we cannot know which was meant."""
     design = "```\nSources/\n└── Foo/\n└── Fooo/\n└── Fooa/\n```"
-    assert d._closest_component("Foob", d._design_dir_components(design)) is None
+    assert code_generation._closest_component("Foob", code_generation._design_dir_components(design)) is None
 
 
 def test_the_filename_is_never_repaired():
@@ -142,4 +142,4 @@ def test_repairs_are_counted_across_entries():
     ("Sourcse", "Sources"),
 ])
 def test_known_corruption_shapes(bad, good):
-    assert d._closest_component(bad, d._design_dir_components(DESIGN)) == good
+    assert code_generation._closest_component(bad, code_generation._design_dir_components(DESIGN)) == good

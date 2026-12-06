@@ -11,7 +11,7 @@ onward the retry rewrote test files exclusively and World.swift was never
 revisited. Seven generations, seven Mac dispatches, same error every time.
 """
 
-import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import code_generation
 from coding_model_autonomous import _http
 from coding_model_server.daemon import build_feedback
 
@@ -145,13 +145,13 @@ def _manifest_decision(db, spec, notes, *, entries=("a.swift", "b.swift", "c.swi
         captured["only"] = kwargs.get("only")
         return "RESULT"
 
-    with mock.patch.object(d, "_load_prior_manifest_run",
+    with mock.patch.object(code_generation, "_load_prior_manifest_run",
                            return_value=(manifest, prior_files)), \
-         mock.patch.object(d, "_build_from_manifest", side_effect=_fake_build), \
+         mock.patch.object(code_generation, "_build_from_manifest", side_effect=_fake_build), \
          mock.patch.object(_http, "call_agent", side_effect=_Stop), \
-         mock.patch.object(d, "_persist_manifest"):
+         mock.patch.object(code_generation, "_persist_manifest"):
         try:
-            d._generate_via_manifest(
+            code_generation._generate_via_manifest(
                 db, db.get_spec(spec.id), db.get_task(task.id),
                 db.spec_dir(spec.id), "# spec", "# design", None, [], notes)
         except _Stop:
@@ -207,4 +207,4 @@ def test_the_run_that_motivated_this_would_have_widened(db):
 
     repeats = build_feedback._consecutive_identical_failures(db, spec.id, current)
     assert repeats == 4
-    assert repeats >= d.TARGETED_RETRY_MAX_REPEATS  # would widen
+    assert repeats >= code_generation.TARGETED_RETRY_MAX_REPEATS  # would widen

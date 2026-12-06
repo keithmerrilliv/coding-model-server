@@ -18,7 +18,7 @@ from unittest import mock
 
 import pytest
 
-import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import code_generation
 from coding_model_autonomous import _http
 from coding_model_autonomous import settings
 from coding_model_autonomous.executor import ImplementerResult, ManifestEntry
@@ -50,8 +50,8 @@ def test_failed_cited_regeneration_falls_back_to_prior_version(db, spec_task):
     # The reviewer cited main.js; its regeneration fails every parse retry.
     # The stale prior version must ride along rather than vanish.
     spec, task, _spec_dir = spec_task
-    with mock.patch.object(d, "_generate_one_file", return_value=None):
-        res = d._build_from_manifest(
+    with mock.patch.object(code_generation, "_generate_one_file", return_value=None):
+        res = code_generation._build_from_manifest(
             db, spec, task, "SPEC", "DESIGN", ENTRIES, "implementer", [],
             "main.js is broken", prior_files=PRIOR, only={"main.js"},
             raw="targeted-retry",
@@ -78,7 +78,7 @@ def test_targeted_retry_end_to_end_keeps_the_file_set_complete(db, spec_task):
 
     with mock.patch.object(settings, "PER_FILE_PARSE_RETRIES", 0), \
          mock.patch.object(_http, "call_agent", return_value="no markers, sorry"):
-        res = d._generate_via_manifest(
+        res = code_generation._generate_via_manifest(
             db, spec, task, spec_dir, "SPEC", "DESIGN", "implementer", [],
             "please fix main.js",
         )
@@ -97,7 +97,7 @@ def test_verify_restores_a_missing_declared_file_from_the_newest_snapshot(db, sp
     new.mkdir(parents=True)
     (new / "game.js").write_text(PRIOR["game.js"])
 
-    restored, still_missing = d._verify_manifest_workspace(db, spec, task, spec_dir)
+    restored, still_missing = code_generation._verify_manifest_workspace(db, spec, task, spec_dir)
 
     assert restored == ["game.js"]
     assert still_missing == []
@@ -112,7 +112,7 @@ def test_verify_flags_an_unrestorable_missing_file(db, spec_task):
     (spec_dir / "main.js").write_text(PRIOR["main.js"])
     # game.js exists nowhere — not in the workspace, no snapshots at all.
 
-    restored, still_missing = d._verify_manifest_workspace(db, spec, task, spec_dir)
+    restored, still_missing = code_generation._verify_manifest_workspace(db, spec, task, spec_dir)
 
     assert restored == []
     assert still_missing == ["game.js"]
@@ -123,4 +123,4 @@ def test_verify_is_a_noop_without_manifest_json(db, spec_task):
     # Single-call mode never persists manifest.json; nothing to verify.
     spec, task, spec_dir = spec_task
     spec_dir.mkdir(parents=True, exist_ok=True)
-    assert d._verify_manifest_workspace(db, spec, task, spec_dir) == ([], [])
+    assert code_generation._verify_manifest_workspace(db, spec, task, spec_dir) == ([], [])

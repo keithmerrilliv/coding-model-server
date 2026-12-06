@@ -13,6 +13,7 @@ from unittest import mock
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import code_generation
 from coding_model_autonomous import _http
 from coding_model_server.daemon import build_feedback
 from coding_model_server.daemon import planning
@@ -172,7 +173,7 @@ def test_single_call_applies_edits_when_flag_on(db, spec_task):
     p_exist, p_prot = _patch_context(list(EXISTING))
     with mock.patch.object(settings, "DIFF_BASED_EDITS", True), p_exist, p_prot, \
             mock.patch.object(_http, "call_agent", return_value=model_out):
-        res = d._generate_implementation(db, spec, task, spec_dir, "S",
+        res = code_generation._generate_implementation(db, spec, task, spec_dir, "S",
                                          SMALL_DESIGN, "implementer", [], None)
     assert isinstance(res, ImplementerResult)
     assert not res.apply_errors
@@ -192,7 +193,7 @@ def test_single_call_surfaces_unappliable_anchor_as_apply_error(db, spec_task):
     p_exist, p_prot = _patch_context(list(EXISTING))
     with mock.patch.object(settings, "DIFF_BASED_EDITS", True), p_exist, p_prot, \
             mock.patch.object(_http, "call_agent", return_value=model_out):
-        res = d._generate_implementation(db, spec, task, spec_dir, "S",
+        res = code_generation._generate_implementation(db, spec, task, spec_dir, "S",
                                          SMALL_DESIGN, "implementer", [], None)
     assert isinstance(res, ImplementerResult)
     assert res.apply_errors
@@ -208,7 +209,7 @@ def test_single_call_flag_off_never_applies_edits(db, spec_task):
     p_exist, p_prot = _patch_context(list(EXISTING))
     with mock.patch.object(settings, "DIFF_BASED_EDITS", False), p_exist, p_prot, \
             mock.patch.object(_http, "call_agent", return_value=model_out) as ca:
-        res = d._generate_implementation(db, spec, task, spec_dir, "S",
+        res = code_generation._generate_implementation(db, spec, task, spec_dir, "S",
                                          SMALL_DESIGN, "implementer", [], None)
     # Whole-file parser: no <<<FILE>>> blocks → ParseError, exactly as before.
     assert isinstance(res, ParseError)
@@ -225,7 +226,7 @@ def test_single_call_flag_off_whole_file_passthrough(db, spec_task):
     with mock.patch.object(settings, "DIFF_BASED_EDITS", False), p_exist, p_prot, \
             mock.patch.object(_http, "call_agent",
                               return_value="<<<FILE: src/App.swift>>>\nlet x = 5\n<<<END_FILE>>>"):
-        res = d._generate_implementation(db, spec, task, spec_dir, "S",
+        res = code_generation._generate_implementation(db, spec, task, spec_dir, "S",
                                          SMALL_DESIGN, "implementer", [], None)
     assert isinstance(res, ImplementerResult)
     assert not res.apply_errors
