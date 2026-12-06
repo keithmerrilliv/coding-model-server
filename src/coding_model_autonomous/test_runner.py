@@ -1628,6 +1628,25 @@ def _reject_unsafe_read_path(rel: str) -> Optional[str]:
     return None
 
 
+def unsafe_ref_reason(ref: object) -> Optional[str]:
+    """Reason to refuse *ref* as a git revision, or None if it is usable.
+
+    base_ref comes from the plan, which a model writes. Interpolated into
+    `git show <ref>:<path>` a value starting with "-" is parsed as an option
+    (`--output=<file>` writes a file), and `--` cannot help because the ref
+    and the path are one argument. Whitespace and control characters are
+    never part of a ref name, so they only ever mean a malformed or hostile
+    value.
+    """
+    if not isinstance(ref, str) or not ref:
+        return "base_ref is empty"
+    if ref.startswith("-"):
+        return f"base_ref {ref!r} starts with '-' and would be read as a git option"
+    if any(c.isspace() or ord(c) < 0x20 or ord(c) == 0x7f for c in ref):
+        return f"base_ref {ref!r} contains whitespace or a control character"
+    return None
+
+
 _LOCAL_READ_PER_FILE_MAX_BYTES = 2_000_000
 
 
@@ -1638,13 +1657,17 @@ def _read_local_repo_files(root: Path, paths: list[str], base_ref: str,
     in-band per-path problems the runner returns (DEV-674)."""
     files: list[tuple[str, str]] = []
     problems: list[str] = []
+    ref_err = unsafe_ref_reason(base_ref)
+    if ref_err:
+        return [], [f"{rel}: {ref_err}" for rel in paths]
     for rel in paths:
         err = _reject_unsafe_read_path(rel)
         if err:
             problems.append(f"{rel}: {err}")
             continue
         try:
-            proc = subprocess.run(["git", "-C", str(root), "show", f"{base_ref}:{rel}"],
+            proc = subprocess.run(["git", "-C", str(root), "show", "--end-of-options",
+                                   f"{base_ref}:{rel}"],
                                   capture_output=True, check=False)
         except OSError as e:
             problems.append(f"{rel}: git unavailable: {e}")
@@ -1697,6 +1720,12 @@ def fetch_repo_files(
     """
     if not paths:
         return [], []
+    ref_err = unsafe_ref_reason(base_ref)
+    if ref_err:
+        # Per-path, so the caller reads it as an answer about these files
+        # and not as a runner outage to wait out.
+        logger.warning("read_files: repo=%s refused — %s", repo, ref_err)
+        return [], [f"{rel}: {ref_err}" for rel in paths]
     if _is_self_target_repo(repo):
         # DEV-674: a self-target read must come from the tree the sandbox
         # overlay is built from — this repository's own HEAD — never from the
