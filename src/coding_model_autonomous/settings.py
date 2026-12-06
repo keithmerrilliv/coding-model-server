@@ -20,6 +20,13 @@ logger = logging.getLogger("orchestrator.executor")
 # ── Configuration ────────────────────────────────────────────────────────────
 
 ARCHITECT_AGENT = os.getenv("AUTONOMOUS_ARCHITECT_AGENT", "dense_architect")
+# Larger-window agents the architect falls back to, in order, only when a
+# design prompt does not fit its own window (DEV-1008). Empty restores the
+# DEV-927 refusal for any prompt the architect's window cannot hold.
+ARCHITECT_WINDOW_FALLBACKS = tuple(
+    a.strip() for a in os.getenv(
+        "AUTONOMOUS_ARCHITECT_WINDOW_FALLBACKS",
+        "qwen38_architect_160k,qwen38_architect_192k").split(",") if a.strip())
 IMPLEMENTER_AGENT = os.getenv("AUTONOMOUS_IMPLEMENTER_AGENT", "implementer")
 REVIEWER_AGENT = os.getenv("AUTONOMOUS_REVIEWER_AGENT", "deep_reviewer")
 

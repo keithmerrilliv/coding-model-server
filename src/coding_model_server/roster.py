@@ -656,6 +656,21 @@ _DENSE_27B_38 = _create_model_config(
     n_ubatch=2048,
 )
 
+# The same Qwen3.8-27B at long windows, for the architect's window-only fallback
+# (DEV-1008): a design whose editable files do not fit 64K goes to 160K, then
+# 192K, instead of being refused (DEV-927). The model's native window is
+# 262144, so no rope scaling. More FFN blocks on the CPU pay for the KV.
+# Measured 2026-12-06 on v1.1.1 with a 97,455-token prompt (orchestrator_daemon.py):
+#   163840, n_cpu_ffn 56: 1,315 MiB free after load, 1,221 after the prompt (under the floor)
+#   163840, n_cpu_ffn 60: 2,017 / 1,923 free; prefill 1,099 tok/s (89 s); decode 12.3 tok/s at depth
+#   196608, n_cpu_ffn 60:   927 /   833 free (under the floor)
+#   196608, n_cpu_ffn 65: 1,859 / 1,777 free; prefill 1,068 tok/s (91 s); decode 11.2 tok/s at depth
+# A second request on the same prefix re-processed 5 tokens in ~2 s, so the
+# architect's tool rounds pay the prefill once. Flash-Next at 262144 was
+# measured too and did not fit (OOM with its 3,456 MiB expert cache).
+_DENSE_27B_38_160K = {**_DENSE_27B_38, 'n_ctx': 163840, 'n_cpu_ffn': 60}
+_DENSE_27B_38_192K = {**_DENSE_27B_38, 'n_ctx': 196608, 'n_cpu_ffn': 65}
+
 # ── Agent definitions ──
 # 'executor': True means few-shot + fallback extraction are enabled.
 AGENTS = {
@@ -731,6 +746,23 @@ AGENTS = {
         'Architect — Qwen3.8-27B UD-Q4_K_M (27B dense + MTP, 64K Q4_0 ctx, ngl=66 n_cpu_ffn=38, reasoning_effort=medium, the design-phase architect since DEV-928)',
         _ARCHITECT_SYSTEM_PROMPT,
         _DENSE_27B_38,
+        executor=True,
+        chat_template_kwargs={'reasoning_effort': 'medium'},
+    ),
+    # Window-only fallbacks for the architect (DEV-1008): the same model and
+    # prompt as qwen38_architect, reached only when a design prompt does not
+    # fit 64K. Not in any rotation; settings.ARCHITECT_WINDOW_FALLBACKS lists them.
+    'qwen38_architect_160k': _create_agent_config(
+        'Architect — Qwen3.8-27B at 160K (n_cpu_ffn=60), window fallback for qwen38_architect (DEV-1008)',
+        _ARCHITECT_SYSTEM_PROMPT,
+        _DENSE_27B_38_160K,
+        executor=True,
+        chat_template_kwargs={'reasoning_effort': 'medium'},
+    ),
+    'qwen38_architect_192k': _create_agent_config(
+        'Architect — Qwen3.8-27B at 192K (n_cpu_ffn=65), window fallback for qwen38_architect (DEV-1008)',
+        _ARCHITECT_SYSTEM_PROMPT,
+        _DENSE_27B_38_192K,
         executor=True,
         chat_template_kwargs={'reasoning_effort': 'medium'},
     ),
