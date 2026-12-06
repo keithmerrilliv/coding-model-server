@@ -28,7 +28,7 @@ logger = logging.getLogger(__name__)
 logging.getLogger("pypdf").setLevel(logging.ERROR)
 
 if _chunker is None:
-    logger.warning("tree_sitter_languages not available; language-aware chunking disabled")
+    logger.warning("tree-sitter not available; language-aware chunking disabled")
 
 # Max cosine DISTANCE for a hit to be returned (kept when distance <= this),
 # so a HIGHER value is looser. The old 0.35 default was measured too strict to

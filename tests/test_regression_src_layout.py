@@ -72,12 +72,11 @@ def test_code_chunker_importable_as_package():
 
 def test_memory_service_chunker_enabled_when_dep_present():
     import coding_model_server.memory_service as ms
-    has_tree_sitter = importlib.util.find_spec("tree_sitter_languages") is not None
-    if not has_tree_sitter:
-        pytest.skip("tree_sitter_languages not installed; chunker legitimately disabled")
+    assert importlib.util.find_spec("tree_sitter") is not None, (
+        "tree-sitter is a declared dependency (DEV-977); reinstall with pip install -e .")
     assert ms._chunker is not None, (
         "code_chunker import is broken again — _chunker is None despite "
-        "tree_sitter_languages being installed (src/ layout import regression)"
+        "tree-sitter being installed (src/ layout import regression)"
     )
 
 

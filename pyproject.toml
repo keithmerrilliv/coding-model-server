@@ -24,10 +24,16 @@ dependencies = [
     "chromadb==1.4.1",
     "sentence-transformers==5.2.2",
     "pypdf>=5.1.0",
-    # Soft + unmaintained: no wheel exists for Python 3.13+, so the marker keeps
-    # `pip install -e .` working on newer interpreters (DEV-441). code_chunker
-    # degrades to simple chunking when it is absent.
-    "tree_sitter_languages; python_version < '3.13'",
+    # Code-aware chunking (DEV-977): the tree-sitter core plus one wheel per
+    # grammar, each bundling its parser, so nothing downloads at runtime.
+    # code_chunker falls back to simple chunking for any grammar not installed.
+    "tree-sitter>=0.25,<0.28",
+    "tree-sitter-python>=0.25", "tree-sitter-swift>=0.7", "tree-sitter-javascript>=0.25",
+    "tree-sitter-typescript>=0.23", "tree-sitter-c>=0.24", "tree-sitter-cpp>=0.23",
+    "tree-sitter-objc>=3.0", "tree-sitter-bash>=0.25", "tree-sitter-json>=0.24",
+    "tree-sitter-yaml>=0.7", "tree-sitter-toml>=0.7", "tree-sitter-html>=0.23",
+    "tree-sitter-css>=0.25", "tree-sitter-markdown>=0.5", "tree-sitter-go>=0.25",
+    "tree-sitter-rust>=0.24",
     "ddgs>=9.10.0",
     # Soft: the dashboard GPU panel reads the GPU through NVML in-process;
     # without it GpuSampler reports the GPU as unavailable.

@@ -1,32 +1,63 @@
-import os
+import importlib
 import logging
+import os
 
-# tree_sitter_languages is unmaintained and publishes no wheel for Python 3.13+
-# (DEV-441), so on a newer interpreter it cannot be installed at all. Import it
-# softly, the way memory_service.py already treats this same package: a missing
-# backend disables language-aware chunking and every caller falls back to
-# simple_chunk(), instead of making this module unimportable and taking the
-# memory service down with it.
+# One PyPI wheel per grammar (tree-sitter-python, tree-sitter-swift, ...), each
+# bundling its compiled parser, loaded through the tree-sitter core. Nothing is
+# fetched at runtime: tree-sitter-language-pack 1.x downloads grammar libraries
+# on first use, and tree_sitter_languages has no wheel past Python 3.12 (DEV-977).
+# A language whose wheel is not installed falls back to simple_chunk(), and so
+# does every language when the core itself is missing.
 try:
-    from tree_sitter_languages import get_parser
+    from tree_sitter import Language, Parser
 except ImportError:
-    get_parser = None
+    Language = Parser = None
+
+# language name -> (module, function returning the grammar's language pointer)
+_GRAMMARS = {
+    'python': ('tree_sitter_python', 'language'),
+    'swift': ('tree_sitter_swift', 'language'),
+    'javascript': ('tree_sitter_javascript', 'language'),
+    'typescript': ('tree_sitter_typescript', 'language_typescript'),
+    'tsx': ('tree_sitter_typescript', 'language_tsx'),
+    'c': ('tree_sitter_c', 'language'),
+    'cpp': ('tree_sitter_cpp', 'language'),
+    'objc': ('tree_sitter_objc', 'language'),
+    'bash': ('tree_sitter_bash', 'language'),
+    'json': ('tree_sitter_json', 'language'),
+    'yaml': ('tree_sitter_yaml', 'language'),
+    'toml': ('tree_sitter_toml', 'language'),
+    'html': ('tree_sitter_html', 'language'),
+    'css': ('tree_sitter_css', 'language'),
+    'markdown': ('tree_sitter_markdown', 'language'),
+    'go': ('tree_sitter_go', 'language'),
+    'rust': ('tree_sitter_rust', 'language'),
+}
+
+
+def get_parser(lang_name):
+    """A parser for ``lang_name`` from its grammar wheel. Raises ImportError when
+    the wheel is not installed."""
+    module_name, fn = _GRAMMARS[lang_name]
+    module = importlib.import_module(module_name)
+    return Parser(Language(getattr(module, fn)()))
+
 
 logger = logging.getLogger(__name__)
 
-if get_parser is None:
-    logger.warning("tree_sitter_languages not available; language-aware chunking disabled")
+if Parser is None:
+    logger.warning("tree-sitter not available; language-aware chunking disabled")
 
 class CodeChunker:
     def __init__(self):
         self.parsers = {}
         self._failed_langs = set()  # languages that failed to load — skip silently
         # Mapping extension to tree-sitter language name.
-        # NOTE: 'swift' is NOT in tree_sitter_languages — it falls back to
-        # simple chunking gracefully via get_parser_for_ext's try/except.
+        # A language with no entry in _GRAMMARS (no wheel installed for it)
+        # falls back to simple chunking via get_parser_for_ext's try/except.
         self.extension_map = {
             # Apple / systems
-            '.swift': 'swift',          # not in tree_sitter_languages — graceful fallback
+            '.swift': 'swift',
             '.metal': 'cpp',            # Metal ≈ C++ for basic chunking
             '.h': 'cpp',
             '.cpp': 'cpp',
@@ -133,10 +164,10 @@ class CodeChunker:
 
     def get_parser_for_ext(self, ext):
         # No backend at all — every extension falls back to simple chunking.
-        if get_parser is None:
+        if Parser is None:
             return None
         lang_name = self.get_lang_name(ext)
-        if not lang_name:
+        if not lang_name or lang_name not in _GRAMMARS:
             return None
         if lang_name in self._failed_langs:
             return None
