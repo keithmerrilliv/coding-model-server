@@ -14,6 +14,7 @@ import requests
 
 import coding_model_autonomous._http as h
 import coding_model_server.orchestrator_daemon as d
+from coding_model_autonomous import _http
 from coding_model_autonomous import executor
 from coding_model_autonomous.models import SpecStatus
 from coding_model_autonomous.outcome import FailureClass, classify_exception
@@ -62,7 +63,7 @@ def _architect_budgets(db, *, retry):
             return DESIGN
         return "<<<DESIGN_REVIEW>>>\nVERDICT: PASS\n<<<END_DESIGN_REVIEW>>>"
 
-    with mock.patch.object(d, "call_agent", agent), \
+    with mock.patch.object(_http, "call_agent", agent), \
             mock.patch.object(d, "_latest_architect_feedback",
                               return_value="testability check: 1 finding"), \
             mock.patch.object(d.test_runner, "fetch_repo_files",

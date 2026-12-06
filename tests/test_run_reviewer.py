@@ -17,6 +17,9 @@ from unittest import mock
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import reviewer_stage
+from coding_model_autonomous import _http
+from coding_model_autonomous import test_runner
 from coding_model_server.daemon import core
 from coding_model_autonomous.executor import ParseError, ReviewerResult
 from coding_model_autonomous.models import ArtifactKind, GateType, SpecStatus, TaskStatus
@@ -56,11 +59,11 @@ def _reviewer_result(verdict):
 def _patches(verdict, *, tests_pass, test_output):
     """Patch the daemon's reviewer collaborators for one run."""
     return {
-        "call_agent": mock.patch.object(d, "call_agent", return_value="raw"),
-        "parse": mock.patch.object(d, "parse_reviewer_response",
+        "call_agent": mock.patch.object(_http, "call_agent", return_value="raw"),
+        "parse": mock.patch.object(reviewer_stage, "parse_reviewer_response",
                                    return_value=_reviewer_result(verdict)),
-        "build": mock.patch.object(d, "build_reviewer_message", return_value=[]),
-        "run_tests": mock.patch.object(d, "run_tests",
+        "build": mock.patch.object(reviewer_stage, "build_reviewer_message", return_value=[]),
+        "run_tests": mock.patch.object(test_runner, "run_tests",
                                        return_value=(tests_pass, test_output)),
     }
 
@@ -69,7 +72,7 @@ def _run(db, spec, task, spec_dir, **kw):
     patches = _patches(**kw)
     with patches["call_agent"], patches["parse"], patches["build"], \
             patches["run_tests"]:
-        d._run_reviewer(db, spec, task, spec_dir)
+        reviewer_stage._run_reviewer(db, spec, task, spec_dir)
 
 
 def test_pass_with_passing_tests_creates_release_gate(db, spec_and_task):
@@ -89,7 +92,7 @@ def test_fail_verdict_over_green_tests_goes_to_adjudication_not_retry(db, spec_a
     stop a FAIL verdict from silently burning an attempt — the human on the
     release gate adjudicates instead."""
     spec, task, spec_dir = spec_and_task
-    with mock.patch.object(d, "_attempt_retry") as retry:
+    with mock.patch.object(reviewer_stage, "_attempt_retry") as retry:
         _run(db, spec, task, spec_dir,
              verdict="FAIL", tests_pass=True, test_output="1 passed in 0.01s")
     retry.assert_not_called()
@@ -105,7 +108,7 @@ def test_fail_verdict_over_red_tests_still_retries_and_no_gate(db, spec_and_task
     """The pre-DEV-560 path, unchanged: red tests + FAIL verdict is a real
     failure and burns a retry as before."""
     spec, task, spec_dir = spec_and_task
-    with mock.patch.object(d, "_attempt_retry") as retry:
+    with mock.patch.object(reviewer_stage, "_attempt_retry") as retry:
         _run(db, spec, task, spec_dir,
              verdict="FAIL", tests_pass=False, test_output="1 failed in 0.01s")
     retry.assert_called_once()
@@ -114,12 +117,12 @@ def test_fail_verdict_over_red_tests_still_retries_and_no_gate(db, spec_and_task
 
 def _run_seq(db, spec, task, spec_dir, *, verdict, run_results):
     """Like _run, but run_tests yields successive results (full run, base run)."""
-    with mock.patch.object(d, "call_agent", return_value="raw"), \
-            mock.patch.object(d, "parse_reviewer_response",
+    with mock.patch.object(_http, "call_agent", return_value="raw"), \
+            mock.patch.object(reviewer_stage, "parse_reviewer_response",
                               return_value=_reviewer_result(verdict)), \
-            mock.patch.object(d, "build_reviewer_message", return_value=[]), \
-            mock.patch.object(d, "run_tests", side_effect=run_results) as rt:
-        d._run_reviewer(db, spec, task, spec_dir)
+            mock.patch.object(reviewer_stage, "build_reviewer_message", return_value=[]), \
+            mock.patch.object(test_runner, "run_tests", side_effect=run_results) as rt:
+        reviewer_stage._run_reviewer(db, spec, task, spec_dir)
     return rt
 
 
@@ -130,7 +133,7 @@ def test_reviewer_only_failures_are_advisory_when_base_suite_passes(db, spec_and
     spec, task, spec_dir = spec_and_task
     (spec_dir / "tests").mkdir(exist_ok=True)
     (spec_dir / "tests" / "test_impl.py").write_text("def test_ok():\n    assert True\n")
-    with mock.patch.object(d, "_attempt_retry") as retry:
+    with mock.patch.object(reviewer_stage, "_attempt_retry") as retry:
         rt = _run_seq(db, spec, task, spec_dir, verdict="PASS",
                       run_results=[(False, "1 failed in 0.01s"),
                                    (True, "1 passed in 0.01s")])
@@ -150,7 +153,7 @@ def test_arbitrated_green_with_fail_verdict_reaches_adjudication(db, spec_and_ta
     spec, task, spec_dir = spec_and_task
     (spec_dir / "tests").mkdir(exist_ok=True)
     (spec_dir / "tests" / "test_impl.py").write_text("def test_ok():\n    assert True\n")
-    with mock.patch.object(d, "_attempt_retry") as retry:
+    with mock.patch.object(reviewer_stage, "_attempt_retry") as retry:
         _run_seq(db, spec, task, spec_dir, verdict="FAIL",
                  run_results=[(False, "1 failed in 0.01s"),
                               (True, "1 passed in 0.01s")])
@@ -166,7 +169,7 @@ def test_base_suite_also_failing_still_retries(db, spec_and_task):
     spec, task, spec_dir = spec_and_task
     (spec_dir / "tests").mkdir(exist_ok=True)
     (spec_dir / "tests" / "test_impl.py").write_text("def test_ok():\n    assert True\n")
-    with mock.patch.object(d, "_attempt_retry") as retry:
+    with mock.patch.object(reviewer_stage, "_attempt_retry") as retry:
         _run_seq(db, spec, task, spec_dir, verdict="FAIL",
                  run_results=[(False, "1 failed in 0.01s"),
                               (False, "1 failed in 0.01s")])
@@ -178,7 +181,7 @@ def test_reviewer_only_suite_remains_canonical(db, spec_and_task):
     """With no implementer test files on disk, the reviewer's suite IS the
     suite — no arbitration run, failures cost budget as today."""
     spec, task, spec_dir = spec_and_task
-    with mock.patch.object(d, "_attempt_retry") as retry:
+    with mock.patch.object(reviewer_stage, "_attempt_retry") as retry:
         rt = _run_seq(db, spec, task, spec_dir, verdict="FAIL",
                       run_results=[(False, "1 failed in 0.01s")])
     assert rt.call_count == 1
@@ -189,7 +192,7 @@ def test_structural_guard_blocks_hallucinated_pass(db, spec_and_task):
     # Reviewer says PASS and the runner exits "clean" but emits no summary
     # line — the guard must force a retry, not a release gate.
     spec, task, spec_dir = spec_and_task
-    with mock.patch.object(d, "_attempt_retry") as retry:
+    with mock.patch.object(reviewer_stage, "_attempt_retry") as retry:
         _run(db, spec, task, spec_dir,
              verdict="PASS", tests_pass=True, test_output="(no tests ran)")
     retry.assert_called_once()
@@ -278,10 +281,10 @@ def test_parse_error_persists_raw_and_retries(db, spec_and_task):
     # degenerate truncation is intermittent).
     spec, task, spec_dir = spec_and_task
     perr = ParseError(reason="no <<<REVIEW>>> block", raw="garbage model output")
-    with mock.patch.object(d, "call_agent", return_value="raw"), \
-            mock.patch.object(d, "build_reviewer_message", return_value=[]), \
-            mock.patch.object(d, "parse_reviewer_response", return_value=perr):
-        d._run_reviewer(db, spec, task, spec_dir)
+    with mock.patch.object(_http, "call_agent", return_value="raw"), \
+            mock.patch.object(reviewer_stage, "build_reviewer_message", return_value=[]), \
+            mock.patch.object(reviewer_stage, "parse_reviewer_response", return_value=perr):
+        reviewer_stage._run_reviewer(db, spec, task, spec_dir)
 
     dump = spec_dir / "reviewer_failed_response.txt"
     assert dump.exists()
@@ -302,10 +305,10 @@ def test_parse_error_soft_fails_to_retry_when_exhausted(db, spec_and_task):
                        title="implement")
     perr = ParseError(reason="no REVIEW block", raw="prose")
     with mock.patch.object(d.settings, "REVIEWER_PARSE_RETRIES", 0), \
-            mock.patch.object(d, "call_agent", return_value="prose"), \
-            mock.patch.object(d, "build_reviewer_message", return_value=[]), \
-            mock.patch.object(d, "parse_reviewer_response", return_value=perr):
-        d._run_reviewer(db, spec, task, spec_dir)
+            mock.patch.object(_http, "call_agent", return_value="prose"), \
+            mock.patch.object(reviewer_stage, "build_reviewer_message", return_value=[]), \
+            mock.patch.object(reviewer_stage, "parse_reviewer_response", return_value=perr):
+        reviewer_stage._run_reviewer(db, spec, task, spec_dir)
 
     # DEV-629: real output that does not parse, past the reviewer's own
     # re-runs, is charged to the implementer as a soft FAIL — never a direct
@@ -322,7 +325,7 @@ def test_pass_verdict_over_failing_tests_is_overridden_to_fail(db, spec_and_task
     PASS" directly above failing test output. Tests are canonical — the
     recorded verdict must be FAIL, with the override named."""
     spec, task, spec_dir = spec_and_task
-    with mock.patch.object(d, "_attempt_retry") as retry:
+    with mock.patch.object(reviewer_stage, "_attempt_retry") as retry:
         _run(db, spec, task, spec_dir,
              verdict="PASS", tests_pass=False,
              test_output="1 failed in 0.01s")
@@ -337,7 +340,7 @@ def test_pass_verdict_over_failing_tests_is_overridden_to_fail(db, spec_and_task
 
 def test_fail_verdict_is_not_double_annotated(db, spec_and_task):
     spec, task, spec_dir = spec_and_task
-    with mock.patch.object(d, "_attempt_retry"):
+    with mock.patch.object(reviewer_stage, "_attempt_retry"):
         _run(db, spec, task, spec_dir,
              verdict="FAIL", tests_pass=False,
              test_output="1 failed in 0.01s")
@@ -371,9 +374,9 @@ def test_a_missing_verdict_heading_rereads_the_reviewer_and_charges_nobody(
         "All acceptance criteria are satisfied.\n"
         "<<<END_REVIEW>>>\n"
     )
-    with mock.patch.object(d, "call_agent", return_value=raw), \
-            mock.patch.object(d, "build_reviewer_message", return_value=[]):
-        d._run_reviewer(db, spec, task, spec_dir)
+    with mock.patch.object(_http, "call_agent", return_value=raw), \
+            mock.patch.object(reviewer_stage, "build_reviewer_message", return_value=[]):
+        reviewer_stage._run_reviewer(db, spec, task, spec_dir)
 
     # The reviewer is asked again; the spec lives on; no gate was opened, so
     # nobody is asked to adjudicate a verdict that was never stated.
@@ -403,7 +406,7 @@ def _no_verdict_run(db, spec, task, spec_dir, test_output):
     impl = db.create_task(spec_id=spec.id, agent="implementer",
                           role="implementer", title="implement")
     before = db.get_task(impl.id).retry_count
-    with mock.patch.object(d, "_attempt_retry") as retry:
+    with mock.patch.object(reviewer_stage, "_attempt_retry") as retry:
         _run(db, spec, task, spec_dir,
              verdict="PASS", tests_pass=False, test_output=test_output)
     return impl, before, retry

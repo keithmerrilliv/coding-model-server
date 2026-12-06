@@ -17,7 +17,7 @@ from coding_model_autonomous.workspace import (
     REFUSED_GIT_CONTROL, ArtifactLedger, artifact_path, is_git_control_path,
     symlink_in_path,
 )
-from coding_model_server.orchestrator_daemon import _record_tested_manifest
+from coding_model_server.daemon.build_check import _record_tested_manifest
 
 
 def _git(cwd, *args):

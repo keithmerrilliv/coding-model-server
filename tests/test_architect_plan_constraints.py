@@ -16,6 +16,7 @@ from unittest import mock
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_autonomous import _http
 from coding_model_server.daemon import core
 from coding_model_autonomous.executor import ArchitectResult, build_architect_message
 from coding_model_autonomous.models import SpecStatus, TaskStatus
@@ -250,7 +251,7 @@ def test_run_architect_sends_the_plan_constraints_to_the_agent(db):
     ares = ArchitectResult(design_md="# design", raw="x",
                            complexity={"tier": "low",
                                        "recommended_agent": "fast_implementer"})
-    with mock.patch.object(d, "call_agent", return_value="raw") as call, \
+    with mock.patch.object(_http, "call_agent", return_value="raw") as call, \
             mock.patch.object(d, "parse_architect_response", return_value=ares), \
             mock.patch.object(d, "parse_design_review",
                               return_value=("PASS", "")):

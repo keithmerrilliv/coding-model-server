@@ -11,6 +11,7 @@ import pytest
 import yaml
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import delivery_stage
 from coding_model_server.daemon import planning
 from coding_model_autonomous import settings
 from coding_model_autonomous.models import (
@@ -138,7 +139,7 @@ def test_gateless_recovery_spends_the_crash_recovery_budget(db):
 def test_a_short_task_list_is_completed_not_marked_done(db, monkeypatch):
     """A bootstrap cut short left only the first task; when it finished,
     "every task is done" marked the spec DONE without running the plan."""
-    monkeypatch.setattr(d, "_attempt_delivery", lambda *a, **k: pytest.fail(
+    monkeypatch.setattr(delivery_stage, "_attempt_delivery", lambda *a, **k: pytest.fail(
         "a spec with two phases unrun must not be delivered"))
     spec = _spec(db)
     _task(db, spec, "architect", TaskStatus.DONE)
@@ -156,7 +157,7 @@ def test_a_short_task_list_is_completed_not_marked_done(db, monkeypatch):
 
 def test_a_complete_task_list_still_finishes(db, monkeypatch):
     delivered = []
-    monkeypatch.setattr(d, "_attempt_delivery",
+    monkeypatch.setattr(delivery_stage, "_attempt_delivery",
                         lambda db_, s: delivered.append(s.id))
     spec = _spec(db)
     for role in ("architect", "implementer", "reviewer"):
@@ -170,7 +171,7 @@ def test_a_complete_task_list_still_finishes(db, monkeypatch):
 
 def test_tasks_that_do_not_line_up_with_the_plan_are_left_alone(db, monkeypatch):
     """Not a prefix of the plan, so not something this can complete."""
-    monkeypatch.setattr(d, "_attempt_delivery", lambda *a, **k: None)
+    monkeypatch.setattr(delivery_stage, "_attempt_delivery", lambda *a, **k: None)
     spec = _spec(db)
     _task(db, spec, "reviewer", TaskStatus.DONE)
 

@@ -18,6 +18,7 @@ import logging
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import reviewer_stage
 from coding_model_server.daemon import planning
 from coding_model_autonomous import outcome as _outcome
 from coding_model_autonomous.models import (
@@ -155,11 +156,11 @@ def test_the_harness_cap_holds_across_the_retry_wipe(db, reviewing):
     harness retry does not advance retry_count, so the wipe runs again — and
     the cap must still bind."""
     spec, rev, spec_dir = reviewing
-    for _ in range(d._HARNESS_FREE_RETRIES):
-        assert d._harness_retry(db, spec, rev, spec_dir, "broken import",
+    for _ in range(reviewer_stage._HARNESS_FREE_RETRIES):
+        assert reviewer_stage._harness_retry(db, spec, rev, spec_dir, "broken import",
                                 BROKEN_HARNESS_TAP, "node_test") is True
         _clean_spec_dir_for_retry(spec_dir, 1)   # the implementer re-runs
-    assert d._harness_retry(db, spec, rev, spec_dir, "broken import",
+    assert reviewer_stage._harness_retry(db, spec, rev, spec_dir, "broken import",
                             BROKEN_HARNESS_TAP, "node_test") is False
 
 
@@ -167,7 +168,7 @@ def test_every_loop_counts_through_the_one_counter():
     """One cap path (DEV-838): no loop reads its own events by hand."""
     import inspect
     for fn in (planning._planner_no_verdict, d._crash_recoveries_used,
-               d._testability_rounds_used, d._harness_retry):
+               d._testability_rounds_used, reviewer_stage._harness_retry):
         src = inspect.getsource(fn)
         assert "count_own_records" in src, fn.__name__
         assert "list_events_by_kind" not in src, fn.__name__

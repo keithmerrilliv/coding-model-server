@@ -19,6 +19,7 @@ from unittest import mock
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import reviewer_stage
 from coding_model_server.daemon import core
 from coding_model_autonomous.models import GateStatus, SpecStatus
 
@@ -53,57 +54,57 @@ REAL_BUILD_FAILURE = (
 
 def test_a_dispatch_failure_is_not_reported_as_compiled():
     """The regression. Nothing was built, so nothing may claim it built."""
-    line = d._build_check_line(False, DISPATCH_FAILURE, "swift_test")
+    line = reviewer_stage._build_check_line(False, DISPATCH_FAILURE, "swift_test")
     assert "compiled" not in line.lower()
     assert "inconclusive" in line.lower()
     assert "unverified" in line.lower()
 
 
 def test_empty_output_is_not_reported_as_compiled():
-    assert "inconclusive" in d._build_check_line(False, "", "swift_test").lower()
+    assert "inconclusive" in reviewer_stage._build_check_line(False, "", "swift_test").lower()
 
 
 @pytest.mark.parametrize("summary", [SWIFT_TESTING_FAIL, XCTEST_FAIL])
 def test_a_real_swift_run_still_reads_as_behaviour_failures(summary):
     """The useful message must survive the fix, or reviewers lose a real signal."""
-    line = d._build_check_line(False, summary, "swift_test")
+    line = reviewer_stage._build_check_line(False, summary, "swift_test")
     assert "**compiled**" in line
     assert "behaviour" in line
 
 
 def test_a_passing_build_is_unchanged():
-    assert "compiled and the suite passed" in d._build_check_line(
+    assert "compiled and the suite passed" in reviewer_stage._build_check_line(
         True, SWIFT_TESTING_FAIL, "swift_test")
 
 
 def test_no_framework_is_unchanged():
-    assert "not run" in d._build_check_line(None, "", "")
+    assert "not run" in reviewer_stage._build_check_line(None, "", "")
 
 
 def test_pytest_summary_is_still_recognised():
-    line = d._build_check_line(False, "2 failed, 3 passed in 0.5s\n", "pytest")
+    line = reviewer_stage._build_check_line(False, "2 failed, 3 passed in 0.5s\n", "pytest")
     assert "**compiled**" in line
 
 
 def test_pytest_without_a_summary_is_inconclusive():
-    line = d._build_check_line(False, "bwrap: sandbox setup failed\n", "pytest")
+    line = reviewer_stage._build_check_line(False, "bwrap: sandbox setup failed\n", "pytest")
     assert "inconclusive" in line.lower()
 
 
 def test_observation_never_guesses_on_swift():
     """Swift patterns are unvalidated against a real green run, so absence of
     a match must mean 'no evidence', never 'assume it ran'."""
-    assert d._observed_a_test_run(SWIFT_TESTING_FAIL, "swift_test") is True
-    assert d._observed_a_test_run(XCTEST_FAIL, "swift_test") is True
-    assert d._observed_a_test_run(REAL_BUILD_FAILURE, "swift_test") is False
-    assert d._observed_a_test_run(DISPATCH_FAILURE, "swift_test") is False
+    assert reviewer_stage._observed_a_test_run(SWIFT_TESTING_FAIL, "swift_test") is True
+    assert reviewer_stage._observed_a_test_run(XCTEST_FAIL, "swift_test") is True
+    assert reviewer_stage._observed_a_test_run(REAL_BUILD_FAILURE, "swift_test") is False
+    assert reviewer_stage._observed_a_test_run(DISPATCH_FAILURE, "swift_test") is False
 
 
 def test_the_guard_itself_is_untouched():
     """_observed_a_test_run must not have tightened the anti-hallucination
     guard — that one gates control flow, and a false negative there fails a
     genuinely passing suite."""
-    ok, _ = d._validate_test_output_structure(REAL_BUILD_FAILURE, "swift_test")
+    ok, _ = reviewer_stage._validate_test_output_structure(REAL_BUILD_FAILURE, "swift_test")
     assert ok is True
 
 
@@ -131,7 +132,7 @@ def _run(db, spec, impl, spec_dir, output):
          mock.patch.object(core, "_load_plan",
                            return_value={"test_strategy": {"framework": "swift_test",
                                                            "repo": "centipede"}}), \
-         mock.patch.object(d, "_run_tests_with_guard", return_value=(False, output)):
+         mock.patch.object(reviewer_stage, "_run_tests_with_guard", return_value=(False, output)):
         d._run_implementer(db, spec, db.get_task(impl.id), spec_dir)
 
 
@@ -173,7 +174,7 @@ def test_a_passing_build_still_keeps_its_output(db, impl_spec):
          mock.patch.object(core, "_load_plan",
                            return_value={"test_strategy": {"framework": "swift_test",
                                                            "repo": "centipede"}}), \
-         mock.patch.object(d, "_run_tests_with_guard", return_value=(True, passing)):
+         mock.patch.object(reviewer_stage, "_run_tests_with_guard", return_value=(True, passing)):
         d._run_implementer(db, spec, db.get_task(impl.id), spec_dir)
     assert (spec_dir / "build_check_output.txt").is_file()
 
@@ -204,8 +205,8 @@ def test_every_recorded_run4_build_failure_is_correctly_classified():
             continue
         seen += 1
         text = f.read_text()
-        assert d._detect_build_failure(text, "swift_test", False) is not None
-        assert "**compiled**" not in d._build_check_line(False, text, "swift_test")
+        assert reviewer_stage._detect_build_failure(text, "swift_test", False) is not None
+        assert "**compiled**" not in reviewer_stage._build_check_line(False, text, "swift_test")
     assert seen >= 2, f"expected several recorded failures, saw {seen}"
 
 
@@ -222,12 +223,12 @@ Test case 'GPULayoutTests/size()' passed on 'My Mac - ElectricSheep (1713)' (1.5
 
 
 def test_xcodebuild_parallel_output_counts_as_an_observed_run():
-    assert d._observed_a_test_run(XCODEBUILD_PARALLEL_FAIL, "xcodebuild_test") is True
-    assert d._observed_a_test_run("** TEST SUCCEEDED **\n", "xcodebuild_test") is True
-    assert d._observed_a_test_run(REAL_BUILD_FAILURE, "xcodebuild_test") is False
+    assert reviewer_stage._observed_a_test_run(XCODEBUILD_PARALLEL_FAIL, "xcodebuild_test") is True
+    assert reviewer_stage._observed_a_test_run("** TEST SUCCEEDED **\n", "xcodebuild_test") is True
+    assert reviewer_stage._observed_a_test_run(REAL_BUILD_FAILURE, "xcodebuild_test") is False
 
 
 def test_xcodebuild_parallel_red_suite_is_reported_as_compiled_not_inconclusive():
-    text = d._build_check_line(False, XCODEBUILD_PARALLEL_FAIL, "xcodebuild_test")
+    text = reviewer_stage._build_check_line(False, XCODEBUILD_PARALLEL_FAIL, "xcodebuild_test")
     assert "inconclusive" not in text
     assert "compiled" in text

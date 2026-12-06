@@ -21,6 +21,7 @@ from unittest import mock
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_autonomous import _http
 from coding_model_server.daemon import planning
 from coding_model_server.daemon import core
 from coding_model_autonomous import settings
@@ -89,7 +90,7 @@ def test_other_agent_events_are_not_counted(db, spec_task):
 def _run_architect(db, spec, task, spec_dir, findings):
     """Drive the real _run_architect with the model call stubbed out."""
     result = mock.Mock(design_md="# design\n", complexity=None)
-    with mock.patch.object(d, "call_agent", return_value="raw"), \
+    with mock.patch.object(_http, "call_agent", return_value="raw"), \
          mock.patch.object(d, "parse_architect_response", return_value=result), \
          mock.patch.object(design_testability, "check_design_testability",
                            return_value=findings), \

@@ -49,6 +49,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 from unittest import mock
+from coding_model_autonomous import _http
+from coding_model_server.daemon import reviewer_stage
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "src"))
@@ -382,11 +384,11 @@ def replay(syn: Synthesis, agent: str, scratch: Path, *,
             row["tests"].append(_test_counts(output, fw, passed))
             return passed, output
 
-        real_call, real_guard = d.call_agent, d._run_tests_with_guard
+        real_call, real_guard = _http.call_agent, reviewer_stage._run_tests_with_guard
         with ExitStack() as stack:
             stack.enter_context(mock.patch.object(d, "_SYNTHESIS_AGENT", BUDGET_AGENT))
-            stack.enter_context(mock.patch.object(d, "call_agent", fake_call))
-            stack.enter_context(mock.patch.object(d, "_run_tests_with_guard",
+            stack.enter_context(mock.patch.object(_http, "call_agent", fake_call))
+            stack.enter_context(mock.patch.object(reviewer_stage, "_run_tests_with_guard",
                                                   recording_guard))
             stack.enter_context(mock.patch.object(
                 test_runner, "fetch_repo_files",

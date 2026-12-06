@@ -14,6 +14,7 @@ import time
 from unittest import mock
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_autonomous import _http
 from coding_model_server.daemon import planning
 from coding_model_server.daemon import core
 from coding_model_autonomous import settings
@@ -295,7 +296,7 @@ def test_generate_implementation_records_the_tier_and_names_new_paths(db):
                 "spec", [("src/App.swift", "let x = 1   \nlet y = 2\n")])), \
             mock.patch.object(core, "_planned_implement_outputs",
                               return_value=["src/App.swift", "tests/test_new.py"]), \
-            mock.patch.object(d, "call_agent", return_value=model_out) as ca:
+            mock.patch.object(_http, "call_agent", return_value=model_out) as ca:
         res = d._generate_implementation(db, spec, task, spec_dir, "S", "## Files\nsrc/App.swift",
                                          "implementer", [], None)
     assert isinstance(res, ImplementerResult) and not res.apply_errors

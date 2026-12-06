@@ -15,6 +15,7 @@ import textwrap
 from unittest import mock
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_autonomous import _http
 from coding_model_autonomous import settings
 from coding_model_autonomous.executor import ParseError
 from coding_model_autonomous.models import GateType, SpecStatus, TaskStatus
@@ -60,7 +61,7 @@ def test_parse_exhaustion_on_a_revision_falls_back_to_the_prior_design(db):
     spec, task, spec_dir = _spec(db, retry_count=1)
     (spec_dir / "design.md").write_text(PRIOR_DESIGN)
 
-    with mock.patch.object(d, "call_agent", return_value="prose"), \
+    with mock.patch.object(_http, "call_agent", return_value="prose"), \
             _all_parse_errors():
         d._run_architect(db, spec, task, spec_dir)
 
@@ -82,7 +83,7 @@ def test_parse_exhaustion_on_the_first_cycle_charges_a_revision(db):
     spec, task, spec_dir = _spec(db, retry_count=0)
     assert not (spec_dir / "design.md").exists()
 
-    with mock.patch.object(d, "call_agent", return_value="prose"), \
+    with mock.patch.object(_http, "call_agent", return_value="prose"), \
             _all_parse_errors():
         d._run_architect(db, spec, task, spec_dir)
 
@@ -99,7 +100,7 @@ def test_parse_exhaustion_on_a_revision_with_no_prior_design_charges_again(db):
     spec, task, spec_dir = _spec(db, retry_count=1)
     assert not (spec_dir / "design.md").exists()
 
-    with mock.patch.object(d, "call_agent", return_value="prose"), \
+    with mock.patch.object(_http, "call_agent", return_value="prose"), \
             _all_parse_errors():
         d._run_architect(db, spec, task, spec_dir)
 
@@ -109,7 +110,7 @@ def test_parse_exhaustion_on_a_revision_with_no_prior_design_charges_again(db):
 
 def test_parse_exhaustion_past_the_budget_is_terminal(db):
     spec, task, spec_dir = _spec(db, retry_count=settings.MAX_RETRIES)
-    with mock.patch.object(d, "call_agent", return_value="prose"), \
+    with mock.patch.object(_http, "call_agent", return_value="prose"), \
             _all_parse_errors():
         d._run_architect(db, spec, task, spec_dir)
     assert db.get_spec(spec.id).status is SpecStatus.FAILED

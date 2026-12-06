@@ -22,6 +22,7 @@ from unittest import mock
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_autonomous import _http
 from coding_model_server.daemon import planning
 from coding_model_autonomous import settings
 from coding_model_autonomous.context import SpecContext
@@ -148,7 +149,7 @@ def _gen(db, spec, task, response_or_responses, existing=GAME):
 
     with mock.patch.object(settings, "DIFF_BASED_EDITS", True), \
          mock.patch.object(settings, "PER_FILE_PARSE_RETRIES", 1), \
-         mock.patch.object(d, "call_agent", side_effect=fake_call_agent):
+         mock.patch.object(_http, "call_agent", side_effect=fake_call_agent):
         content = d._generate_one_file(
             db, spec, task, "SPEC", "DESIGN", ENTRIES, ENTRIES[0], [],
             "implementer", [], None,
@@ -187,7 +188,7 @@ def test_oversized_existing_file_is_refused_without_edit_mode(db, spec_task):
     spec, task = spec_task
     big = "x = 1\n" * 20_000  # > MANIFEST_WHOLE_FILE_MAX_CHARS
     with mock.patch.object(settings, "DIFF_BASED_EDITS", False), \
-         mock.patch.object(d, "call_agent") as agent:
+         mock.patch.object(_http, "call_agent") as agent:
         content = d._generate_one_file(
             db, spec, task, "SPEC", "DESIGN", ENTRIES, ENTRIES[0], [],
             "implementer", [], None,
@@ -200,7 +201,7 @@ def test_small_existing_file_still_regenerates_whole_without_edit_mode(db, spec_
     spec, task = spec_task
     whole = f"<<<FILE: game.js>>>\n{GAME}<<<END_FILE>>>"
     with mock.patch.object(settings, "DIFF_BASED_EDITS", False), \
-         mock.patch.object(d, "call_agent", return_value=whole):
+         mock.patch.object(_http, "call_agent", return_value=whole):
         content = d._generate_one_file(
             db, spec, task, "SPEC", "DESIGN", ENTRIES, ENTRIES[0], [],
             "implementer", [], None,

@@ -30,6 +30,7 @@ from coding_model_autonomous.db import Database  # noqa: E402
 from seam_fakes import FakeModelServer, FakeRunner  # noqa: E402
 from seam_harness import DAEMON_PATH, DAEMON_STUB  # noqa: E402
 from coding_model_server.daemon import planning
+from coding_model_server.daemon import build_check
 
 ROTATION = ["implementer", "deep_implementer", "moe_implementer", "fast_implementer"]
 
@@ -75,7 +76,7 @@ def seam_env(monkeypatch):
     # tier exercises the real contract; the rotation cases below opt out
     # explicitly, because truncating the walk is the whole point of it.
     monkeypatch.setattr(outcome, "INVARIANT_AGENTS", 2)
-    monkeypatch.setattr(d, "BLOCK_ON_BUILD_WARNINGS", False)
+    monkeypatch.setattr(build_check, "BLOCK_ON_BUILD_WARNINGS", False)
     monkeypatch.setattr(planning, "ALLOW_UNREAD_FILE_MODIFICATION", False)
     # Agents, so assertions can name models.
     monkeypatch.setattr(settings, "ROLE_TO_AGENT", {

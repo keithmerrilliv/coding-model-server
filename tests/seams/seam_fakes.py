@@ -27,6 +27,7 @@ from typing import Any, Callable
 import requests
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_autonomous import test_runner
 from coding_model_autonomous import _http, planner
 
 # ── role detection ───────────────────────────────────────────────────────────
@@ -281,7 +282,7 @@ class FakeRunner:
 
     def install(self, monkeypatch) -> "FakeRunner":
         monkeypatch.setattr(d.test_runner, "fetch_repo_files", self.fetch_repo_files)
-        monkeypatch.setattr(d, "run_tests", self.run_tests)
+        monkeypatch.setattr(test_runner, "run_tests", self.run_tests)
         return self
 
     def then(self, *outcomes: Any) -> "FakeRunner":

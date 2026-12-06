@@ -18,6 +18,7 @@ from unittest import mock
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_autonomous import _http
 from coding_model_server.daemon import budgeting
 from coding_model_autonomous import settings
 from coding_model_autonomous import executor
@@ -113,7 +114,7 @@ def test_a_parse_failure_is_retried_rather_than_rotated(db, spec_task):
     spec, task, spec_dir = spec_task
     bad = "I forgot the manifest markers"
     with mock.patch.object(settings, "MANIFEST_PARSE_RETRIES", 2):
-        with mock.patch.object(d, "call_agent",
+        with mock.patch.object(_http, "call_agent",
                                side_effect=[bad, GOOD, FILE_T]) as ca:
             res = d._generate_via_manifest(db, spec, task, spec_dir, "S", "D",
                                            "implementer", [], None)
@@ -128,7 +129,7 @@ def test_a_parse_failure_does_not_consume_an_implementer_attempt(db, spec_task):
     spec, task, spec_dir = spec_task
     before = task.retry_count
     with mock.patch.object(settings, "MANIFEST_PARSE_RETRIES", 2):
-        with mock.patch.object(d, "call_agent",
+        with mock.patch.object(_http, "call_agent",
                                side_effect=["bad", GOOD, FILE_T]):
             d._generate_via_manifest(db, spec, task, spec_dir, "S", "D",
                                      "implementer", [], None)
@@ -140,7 +141,7 @@ def test_the_agent_is_not_rotated_between_parse_retries(db, spec_task):
     # can do the work (DEV-431), so the retry goes back to the same agent.
     spec, task, spec_dir = spec_task
     with mock.patch.object(settings, "MANIFEST_PARSE_RETRIES", 2):
-        with mock.patch.object(d, "call_agent",
+        with mock.patch.object(_http, "call_agent",
                                side_effect=["bad", GOOD, FILE_T]) as ca:
             d._generate_via_manifest(db, spec, task, spec_dir, "S", "D",
                                      "moe_implementer", [], None)
@@ -151,7 +152,7 @@ def test_the_agent_is_not_rotated_between_parse_retries(db, spec_task):
 def test_an_exhausted_parse_budget_propagates(db, spec_task):
     spec, task, spec_dir = spec_task
     with mock.patch.object(settings, "MANIFEST_PARSE_RETRIES", 2):
-        with mock.patch.object(d, "call_agent", side_effect=["bad"] * 3) as ca:
+        with mock.patch.object(_http, "call_agent", side_effect=["bad"] * 3) as ca:
             res = d._generate_via_manifest(db, spec, task, spec_dir, "S", "D",
                                            "implementer", [], None)
     assert isinstance(res, ParseError)
@@ -161,7 +162,7 @@ def test_an_exhausted_parse_budget_propagates(db, spec_task):
 def test_a_zero_retry_budget_propagates_immediately(db, spec_task):
     spec, task, spec_dir = spec_task
     with mock.patch.object(settings, "MANIFEST_PARSE_RETRIES", 0):
-        with mock.patch.object(d, "call_agent", side_effect=["bad"]) as ca:
+        with mock.patch.object(_http, "call_agent", side_effect=["bad"]) as ca:
             res = d._generate_via_manifest(db, spec, task, spec_dir, "S", "D",
                                            "implementer", [], None)
     assert isinstance(res, ParseError)
@@ -175,7 +176,7 @@ def test_every_failed_response_is_persisted_for_diagnosis(db, spec_task):
     # can act on. I could not diagnose run 6 of DEV-102 at all.
     spec, task, spec_dir = spec_task
     with mock.patch.object(settings, "MANIFEST_PARSE_RETRIES", 2):
-        with mock.patch.object(d, "call_agent",
+        with mock.patch.object(_http, "call_agent",
                                side_effect=["first bad", "second bad", "third bad"]):
             d._generate_via_manifest(db, spec, task, spec_dir, "S", "D",
                                      "implementer", [], None)
@@ -190,7 +191,7 @@ def test_every_failed_response_is_persisted_for_diagnosis(db, spec_task):
 def test_persisted_responses_do_not_collide_across_parse_attempts(db, spec_task):
     spec, task, spec_dir = spec_task
     with mock.patch.object(settings, "MANIFEST_PARSE_RETRIES", 2):
-        with mock.patch.object(d, "call_agent", side_effect=["a", "b", "c"]):
+        with mock.patch.object(_http, "call_agent", side_effect=["a", "b", "c"]):
             d._generate_via_manifest(db, spec, task, spec_dir, "S", "D",
                                      "implementer", [], None)
     names = {p.name for p in spec_dir.glob("manifest_failed_response_attempt*.txt")}
@@ -203,7 +204,7 @@ def test_an_unwritable_spec_dir_does_not_break_the_run(db, spec_task):
     spec, task, spec_dir = spec_task
     with mock.patch.object(settings, "MANIFEST_PARSE_RETRIES", 1):
         with mock.patch("pathlib.Path.write_text", side_effect=OSError("read-only")):
-            with mock.patch.object(d, "call_agent", side_effect=["bad", "bad"]):
+            with mock.patch.object(_http, "call_agent", side_effect=["bad", "bad"]):
                 res = d._generate_via_manifest(db, spec, task, spec_dir, "S", "D",
                                                "implementer", [], None)
     assert isinstance(res, ParseError)
@@ -225,7 +226,7 @@ def test_a_moved_manifest_call_is_recorded_as_a_reroute(db, spec_task):
     record_attempt_plan(db, spec.id, task, plan, [])
     with mock.patch.object(budgeting, "_ctx_capable_agent",
                            return_value="deep_implementer"), \
-            mock.patch.object(d, "call_agent", side_effect=[GOOD, FILE_T]):
+            mock.patch.object(_http, "call_agent", side_effect=[GOOD, FILE_T]):
         d._generate_via_manifest(db, spec, task, spec_dir, "S", "D",
                                  "fast_implementer", [], None)
     latest = previous_plans(db, spec.id, task.id)[0]

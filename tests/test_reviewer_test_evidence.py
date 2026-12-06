@@ -15,7 +15,7 @@ The invariant is preserved: a workspace with no test file anywhere still
 cannot report PASS (DEV-502 — a suite compiled by nothing goes vacuously
 green).
 """
-from coding_model_server.orchestrator_daemon import _workspace_has_test_files
+from coding_model_server.daemon.reviewer_stage import _workspace_has_test_files
 
 
 def test_reviewer_supplied_tests_count():

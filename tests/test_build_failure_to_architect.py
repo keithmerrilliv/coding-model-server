@@ -14,6 +14,7 @@ from unittest import mock
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import reviewer_stage
 from coding_model_server.daemon import core
 from coding_model_autonomous import settings
 from coding_model_autonomous.models import (
@@ -179,7 +180,7 @@ def test_run_implementer_routes_upstream_instead_of_rotating(db, spec_with_roles
          mock.patch.object(core, "_load_plan",
                            return_value={"test_strategy": {"framework": "swift_test",
                                                            "repo": "centipede"}}), \
-         mock.patch.object(d, "_run_tests_with_guard",
+         mock.patch.object(reviewer_stage, "_run_tests_with_guard",
                            return_value=(False, build_out)):
         d._run_implementer(db, spec, db.get_task(impl.id), spec_dir)
 

@@ -15,11 +15,7 @@ import json
 
 import pytest
 
-from coding_model_server.orchestrator_daemon import (
-    _test_delta_line,
-    required_new_test_count,
-    attempt_test_delta,
-)
+from coding_model_server.daemon.reviewer_stage import _test_delta_line, required_new_test_count, attempt_test_delta
 
 BEFORE_SWIFT = """import XCTest
 final class GameTests: XCTestCase {

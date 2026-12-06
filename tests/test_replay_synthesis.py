@@ -18,6 +18,8 @@ from unittest import mock
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_autonomous import _http
+from coding_model_autonomous import test_runner
 from coding_model_autonomous.db import Database
 from coding_model_autonomous.models import EventKind, GateType
 
@@ -153,8 +155,8 @@ def _score(root, tmp_path, response):
         ok = (Path(spec_dir) / "impl.py").read_text() == SYNTHESIZED
         return ok, PASS if ok else FAIL
 
-    with mock.patch.object(d, "call_agent", return_value=response), \
-            mock.patch.object(d, "run_tests", side_effect=fake_tests):
+    with mock.patch.object(_http, "call_agent", return_value=response), \
+            mock.patch.object(test_runner, "run_tests", side_effect=fake_tests):
         return _replay(root, tmp_path)
 
 

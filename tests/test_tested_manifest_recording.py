@@ -14,9 +14,11 @@ from unittest import mock
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import build_check
+from coding_model_server.daemon import reviewer_stage
 from coding_model_server.daemon import core
 from coding_model_autonomous.models import EventKind, SpecStatus
-from coding_model_server.orchestrator_daemon import _record_tested_manifest
+from coding_model_server.daemon.build_check import _record_tested_manifest
 
 
 class TestRecordTestedManifest:
@@ -227,9 +229,9 @@ class TestPreGateBuildCheckManifest:
     def _check(self, db, spec, task, spec_dir, *, passed, output):
         with mock.patch.object(core, "_load_plan",
                                return_value={"test_strategy": STRATEGY}), \
-             mock.patch.object(d, "_run_tests_with_guard",
+             mock.patch.object(reviewer_stage, "_run_tests_with_guard",
                                return_value=(passed, output)) as run:
-            check = d._pre_gate_build_check(db, spec, task, spec_dir, FILES, None)
+            check = build_check._pre_gate_build_check(db, spec, task, spec_dir, FILES, None)
         assert run.called, "the check must actually have been dispatched"
         return check
 
@@ -248,10 +250,10 @@ class TestPreGateBuildCheckManifest:
         spec, task, spec_dir = spec_task
         with mock.patch.object(core, "_load_plan",
                                return_value={"test_strategy": STRATEGY}), \
-             mock.patch.object(d, "_local_precheck",
+             mock.patch.object(build_check, "_local_precheck",
                                return_value=("precheck failed", "report")), \
-             mock.patch.object(d, "_run_tests_with_guard") as run:
-            check = d._pre_gate_build_check(db, spec, task, spec_dir, FILES, None)
+             mock.patch.object(reviewer_stage, "_run_tests_with_guard") as run:
+            check = build_check._pre_gate_build_check(db, spec, task, spec_dir, FILES, None)
 
         assert check.passed is False and not run.called
         assert _manifest(spec_dir) == PRIOR
@@ -274,7 +276,7 @@ class TestPreGateBuildCheckManifest:
         # rejection withhold or remove tested_manifest.json? The next
         # attempt's retry cleanup deletes it (it is not preserved on retry),
         # but until then it describes files the pipeline refused.
-        monkeypatch.setattr(d, "BLOCK_ON_BUILD_WARNINGS", True)
+        monkeypatch.setattr(build_check, "BLOCK_ON_BUILD_WARNINGS", True)
         spec, task, spec_dir = spec_task
         check = self._check(db, spec, task, spec_dir,
                             passed=True, output=BLOCKING_WARNING_BUILD)

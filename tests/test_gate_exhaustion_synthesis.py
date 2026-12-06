@@ -16,6 +16,8 @@ from unittest import mock
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_autonomous import _http
+from coding_model_autonomous import test_runner
 from coding_model_autonomous import settings
 from coding_model_autonomous.executor import build_synthesis_message
 from coding_model_autonomous.models import (
@@ -51,10 +53,10 @@ def _reject_at_gate(db, spec, impl_task, *, tests_pass, notes="not good enough")
 
     synth_result = SimpleNamespace(files=[("impl.py", "def f():\n    return 2\n")])
     with mock.patch.object(settings, "MAX_RETRIES", 0), \
-            mock.patch.object(d, "call_agent", return_value="raw"), \
+            mock.patch.object(_http, "call_agent", return_value="raw"), \
             mock.patch.object(d, "parse_implementer_response",
                               return_value=synth_result), \
-            mock.patch.object(d, "run_tests",
+            mock.patch.object(test_runner, "run_tests",
                               return_value=(tests_pass,
                                             "1 passed in 0.01s" if tests_pass
                                             else "1 failed in 0.01s")):
