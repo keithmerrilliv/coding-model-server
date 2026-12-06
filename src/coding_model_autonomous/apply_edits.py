@@ -84,6 +84,10 @@ class ParsedEdits:
     # Parallel to ``malformed``: the file each broken block was headed for, or
     # None when it had no `### path` header.
     malformed_paths: list["str | None"] = field(default_factory=list)
+    # Blocks read through a misplaced-marker repair (parse_edit_blocks):
+    # one note per repaired block, so a test or an archive replay can see
+    # which blocks needed one. A repaired block is an ordinary block from here on.
+    repaired: list[str] = field(default_factory=list)
 
     def is_empty(self) -> bool:
         return not self.files and not self.malformed
@@ -321,6 +325,28 @@ def _looks_like_a_label(path: str) -> bool:
     return bool(re.search(r"\s", path.strip()))
 
 
+def _second_half(lines: list[str], start: int) -> "tuple[list[str], int] | None":
+    """The body of a dividerless SEARCH block opening after blank lines at
+    ``start``, and the index just past its REPLACE marker; None unless that
+    block exists, ends in a REPLACE marker, and holds no divider or nested
+    SEARCH."""
+    j = start
+    while j < len(lines) and not lines[j].strip():
+        j += 1
+    if j >= len(lines) or not _SEARCH_RE.match(lines[j]):
+        return None
+    body: list[str] = []
+    j += 1
+    while j < len(lines):
+        if _REPLACE_RE.match(lines[j]):
+            return body, j + 1
+        if _DIVIDER_RE.match(lines[j]) or _SEARCH_RE.match(lines[j]):
+            return None
+        body.append(lines[j])
+        j += 1
+    return None
+
+
 def parse_edit_blocks(text: str,
                       known_paths: "set[str] | None" = None) -> ParsedEdits:
     """Extract per-file SEARCH/REPLACE blocks from model output.
@@ -336,6 +362,15 @@ def parse_edit_blocks(text: str,
 
     ``known_paths`` are the files that exist. A header naming one of them
     plus a trailing parenthetical label is read as that file (DEV-842).
+
+    Two misplaced-marker shapes are read as the edit they plainly are, and
+    noted in ``repaired`` (DEV-989, Ornith-1.5-35B wrote both):
+
+    * a REPLACE marker directly in front of the divider;
+    * the old text and the new text in two consecutive blocks, neither with
+      a divider.
+
+    Anything else without a divider stays malformed.
     """
     lines = text.splitlines()
     parsed = ParsedEdits()
@@ -363,6 +398,37 @@ def parse_edit_blocks(text: str,
                     break  # nested/again marker → malformed, stop the body here
                 search_lines.append(lines[i])
                 i += 1
+            if (i + 1 < n and _REPLACE_RE.match(lines[i])
+                    and _DIVIDER_RE.match(lines[i + 1])):
+                # `SEARCH old >>>>>>> REPLACE ======= new >>>>>>> REPLACE`: a
+                # REPLACE marker standing in front of the divider. The divider
+                # still separates old from new, so read it as the divider.
+                parsed.repaired.append(
+                    f"{current_path or '(no file header)'}: REPLACE marker "
+                    "before the divider")
+                i += 1
+            elif i < n and _REPLACE_RE.match(lines[i]):
+                paired = _second_half(lines, i + 1)
+                if paired is not None:
+                    # `SEARCH old >>>>>>> REPLACE` then `SEARCH new >>>>>>>
+                    # REPLACE`, neither with a divider: one edit split in two
+                    # blocks, the old text in the first and the new in the
+                    # second. Only a dividerless second block is taken, so a
+                    # well-formed block after a broken one is never consumed.
+                    replace_body, i = paired
+                    parsed.repaired.append(
+                        f"{current_path or '(no file header)'}: old and new "
+                        "text in two blocks with no divider")
+                    if current_path is None:
+                        parsed.malformed.append(
+                            "SEARCH/REPLACE block found with no `### path` "
+                            "header before it — cannot tell which file to edit")
+                        parsed.malformed_paths.append(None)
+                        continue
+                    file_for(current_path).blocks.append(
+                        EditBlock(search="\n".join(search_lines),
+                                  replace="\n".join(replace_body)))
+                    continue
             if i >= n or not _DIVIDER_RE.match(lines[i]):
                 parsed.malformed.append(
                     f"SEARCH block for {current_path or '(no file header)'} "
