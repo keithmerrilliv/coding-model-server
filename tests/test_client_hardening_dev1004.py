@@ -221,3 +221,80 @@ def test_read_file_gate_unchanged(secret_tree, monkeypatch):
     out = th.read_file_content(str(secret_tree / "proj" / "credentials"))
     assert prompts and "Allow read of PROTECTED path?" in prompts[0]
     assert out.startswith("Denied:")
+
+
+# ── SEC-6: REMOTE_EXEC auto-approve gate ─────────────────────────────────────
+
+@pytest.mark.parametrize("command", [
+    # Global options that turn a read-only subcommand into execution or aim it
+    # at another repo. The attached forms are the ones that used to pass.
+    "git '-ccore.fsmonitor=touch /tmp/pwned' status",
+    "git -ccore.pager=sh log",
+    "git -c core.fsmonitor=x status",
+    "git --config-env=core.fsmonitor=EVIL status",
+    "git --exec-path=/tmp/evil status",
+    "git -C/tmp/evil status",
+    "git -C /tmp/evil status",
+    "git --git-dir=/tmp/evil/.git log",
+    "git --work-tree=/tmp/evil status",
+    "git --namespace=x log",
+    # Writing / executing flags of allow-listed subcommands.
+    "git diff --output=/tmp/x",
+    "git log --output /tmp/x",
+    "git show --out=/tmp/x HEAD",
+    "git grep -Ovim foo",
+    "git grep --open-files-in-pager=vim foo",
+    # Ref deletion / overwrite.
+    "git branch -D feature",
+    "git branch -d feature",
+    "git branch --delete feature",
+    "git branch -df feature",
+    "git branch -f main HEAD~3",
+    "git tag -d v1.0",
+    "git tag --delete v1.0",
+    # Other allow-listed binaries with a write or exec flag.
+    "rg --pre=/tmp/evil pattern",
+    "rg --pre /tmp/evil pattern",
+    "rg --pre-glob '*.pdf' pattern",
+    "sort -o /tmp/x in.txt",
+    "sort -ro/tmp/x in.txt",
+    "sort --output=/tmp/x in.txt",
+    "sort --out=/tmp/x in.txt",
+    "sort --compress-program=/tmp/evil in.txt",
+    "tree -o /tmp/x",
+    "uniq in.txt out.txt",
+    # Attached short-flag values pointing into a protected path.
+    "grep -f/home/u/.ssh/id_rsa x",
+    "grep -f~/.aws/credentials x",
+    "cat -A/etc/shadow",
+])
+def test_unsafe_forms_do_not_auto_approve(command):
+    from coding_model_server.tool_handlers.safety import _is_auto_approvable_command
+    ok, reason = _is_auto_approvable_command(command)
+    assert not ok, f"must not auto-approve: {command!r}"
+    assert reason
+
+
+@pytest.mark.parametrize("command", [
+    "git status",
+    "git --no-pager log --oneline -5",
+    "git log -S foo",
+    "git diff --stat HEAD",
+    "git branch -a",
+    "git branch -vv",
+    "git branch --list",
+    "git tag -l",
+    "git grep -n foo",
+    "git config --get user.name",
+    "rg -n pattern src",
+    "sort -k2 -t, data.csv",
+    "sort -rn data.txt",
+    "tree -L 2",
+    "uniq -c in.txt",
+    "uniq -f 2 in.txt",
+    "grep -rn TODO src",
+])
+def test_ordinary_forms_still_auto_approve(command):
+    from coding_model_server.tool_handlers.safety import _is_auto_approvable_command
+    ok, reason = _is_auto_approvable_command(command)
+    assert ok, f"should auto-approve: {command!r} ({reason})"
