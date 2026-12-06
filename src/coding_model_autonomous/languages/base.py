@@ -79,6 +79,10 @@ class LanguagePack:
         repository symbol."""
         return frozenset(), ()
 
+    # Whether count_tests is implemented. A pack that cannot count reports
+    # nothing, rather than a zero it did not measure (DEV-1021, DEV-630).
+    counts_tests = False
+
     def count_tests(self, source: str) -> int:
         """Test declarations in *source*."""
         return 0

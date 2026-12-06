@@ -61,5 +61,7 @@ class PythonPack(LanguagePack):
         "poetry.lock", "uv.lock", "Pipfile.lock", "pdm.lock",
     })
 
+    counts_tests = True
+
     def count_tests(self, source: str) -> int:
         return _count_pytest_tests(source)

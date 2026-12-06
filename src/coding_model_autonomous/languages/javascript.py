@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from typing import Optional
 
 from .base import LanguagePack
@@ -54,9 +55,29 @@ def _pin_package_json(content: str) -> tuple[str, int]:
     return json.dumps(data, indent=2) + "\n", changed
 
 
+# A jest/vitest/node:test case: `it("…", …)` or `test("…", …)`, including the
+# `.only` / `.skip` / `.todo` / `.concurrent` / `.each(table)` variants, at the
+# start of a line. The first argument must be a string literal, so a helper
+# named `it` called with anything else does not count (DEV-1021).
+_JS_TEST_RE = re.compile(
+    r"""^[ \t]*(?:it|test)(?:\.(?:only|skip|todo|concurrent|failing))*"""
+    r"""(?:\.each\s*(?:\([^\n]*?\)|`[^`]*`))?\s*\(\s*["'`]""",
+    re.MULTILINE)
+
+
+def count_js_tests(source: str) -> int:
+    """Test cases declared in a JavaScript/TypeScript test file."""
+    return len(_JS_TEST_RE.findall(source))
+
+
 class JavaScriptPack(LanguagePack):
     name = "javascript"
     frameworks = frozenset({"jest", "vitest", "node_test"})
+    counts_tests = True
+
+    def count_tests(self, source: str) -> int:
+        return count_js_tests(source)
+
     # A package-lock.json is routinely the largest file in a repository: one
     # of 252,037 characters, served as protected context, was by itself more
     # than every implementer window but the largest could hold. package.json
