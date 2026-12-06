@@ -149,3 +149,32 @@ def test_summary_counts_only_scored_rows_and_reports_controls():
     assert s["__empty__"]["passed"] == 0
     text = eval_report.markdown(s)
     assert "0/1 passed ✓" in text and "1/2 done-spec runs" in text
+
+
+# ── the faithful repository read ─────────────────────────────────────────────
+
+def test_a_path_the_archive_lacks_is_read_at_the_pinned_commit(tmp_path):
+    import subprocess
+    ref = subprocess.run(["git", "-C", str(REPO), "rev-parse", "HEAD"],
+                         capture_output=True, text=True).stdout.strip()
+    ctx = tmp_path / "context.json"
+    ctx.write_text(json.dumps({"editable": {"a.py": "archived"}, "protected": {},
+                               "omitted": [{"path": "gone.py", "reason": "unreadable then"}]}))
+    fetch = replay_implementer.faithful_fetch(
+        ctx, framework="pytest", repo=REPO.name, ref=ref,
+        real_fetch=lambda *a, **k: (_ for _ in ()).throw(AssertionError("no runner")))
+    files, problems = fetch(REPO.name, ["a.py", "pyproject.toml", "gone.py", "nope.py"])
+    got = dict(files)
+    assert got["a.py"] == "archived"                       # the archive wins
+    assert "[project]" in got["pyproject.toml"]            # read at the pinned commit
+    assert "gone.py: unreadable then" in problems          # the recorded reason stands
+    assert any(p.startswith("nope.py: not in") for p in problems)
+
+
+def test_without_a_pinned_commit_the_archive_answer_stands(tmp_path):
+    ctx = tmp_path / "context.json"
+    ctx.write_text(json.dumps({"editable": {}, "protected": {}, "omitted": []}))
+    fetch = replay_implementer.faithful_fetch(ctx, framework="pytest", repo="other", ref=None,
+                                              real_fetch=None)
+    files, problems = fetch("other", ["x.py"])
+    assert files == [] and problems == ["x.py: not found in the archive"]
