@@ -529,3 +529,76 @@ def test_a_clean_unknown_path_still_gets_emit_whole():
     res = resolve_edits(whole_files=[], edit_text=edit_text, existing=_README)
     assert [f.reason for f in res.failures] == ["no_base"]
     assert "EMIT WHOLE" in res.errors[0]
+
+
+# ── misplaced-marker repairs (DEV-989) ───────────────────────────────────────
+# Both responses are Ornith-1.5-35B's, verbatim in shape, from spec_dc6049cd.
+
+_ES_BEFORE = (
+    "        case .entropyCascade:\n"
+    "                // Shift toward gray (entropy state)\n"
+    "                let decay = 0.1 * entropyLevel * dt\n"
+    "                particle.color = old(decay)\n"
+    "        }\n"
+)
+_ES_OLD = ("                // Shift toward gray (entropy state)\n"
+        "                let decay = 0.1 * entropyLevel * dt\n"
+        "                particle.color = old(decay)")
+_ES_NEW = ("                // Shift toward gray (entropy state): toward the mean\n"
+        "                let decay = 0.1 * entropyLevel * dt\n"
+        "                particle.color = gray(decay)")
+_ES_PATH = "ElectricSheep/HallucinationSimulator.swift"
+
+
+def _resolve(text):
+    return resolve_edits(whole_files=[], edit_text=text,
+                        existing={_ES_PATH: _ES_BEFORE})
+
+
+def test_a_replace_marker_before_the_divider_is_read_as_the_divider():
+    text = (f"### {_ES_PATH}\n<<<<<<< SEARCH\n{_ES_OLD}\n>>>>>>> REPLACE\n"
+            f"=======\n{_ES_NEW}\n>>>>>>> REPLACE\n```\n")
+    parsed = parse_edit_blocks(text)
+    assert parsed.malformed == []
+    assert parsed.files[0].blocks == [EditBlock(search=_ES_OLD, replace=_ES_NEW)]
+    assert len(parsed.repaired) == 1
+    out = _resolve(text)
+    assert out.errors == []
+    assert out.files == [(_ES_PATH, _ES_BEFORE.replace(_ES_OLD, _ES_NEW))]
+
+
+def test_old_and_new_text_in_two_dividerless_blocks_make_one_edit():
+    text = (f"### {_ES_PATH}\n\n<<<<< SEARCH\n{_ES_OLD}\n>>>>>>> REPLACE\n\n"
+            f"<<<<< SEARCH\n{_ES_NEW}\n>>>>>>> REPLACE")
+    parsed = parse_edit_blocks(text)
+    assert parsed.malformed == []
+    assert parsed.files[0].blocks == [EditBlock(search=_ES_OLD, replace=_ES_NEW)]
+    assert len(parsed.repaired) == 1
+    out = _resolve(text)
+    assert out.errors == []
+    assert out.files == [(_ES_PATH, _ES_BEFORE.replace(_ES_OLD, _ES_NEW))]
+
+
+def test_a_well_formed_block_after_a_broken_one_is_not_taken_as_its_half():
+    text = (f"### {_ES_PATH}\n<<<<<<< SEARCH\n{_ES_OLD}\n>>>>>>> REPLACE\n"
+            f"<<<<<<< SEARCH\n{_ES_OLD}\n=======\n{_ES_NEW}\n>>>>>>> REPLACE\n")
+    parsed = parse_edit_blocks(text)
+    assert len(parsed.malformed) == 1
+    assert parsed.files[0].blocks == [EditBlock(search=_ES_OLD, replace=_ES_NEW)]
+    assert parsed.repaired == []
+
+
+def test_a_lone_dividerless_block_stays_malformed():
+    text = f"### {_ES_PATH}\n<<<<<<< SEARCH\n{_ES_OLD}\n>>>>>>> REPLACE\n"
+    parsed = parse_edit_blocks(text)
+    assert len(parsed.malformed) == 1
+    assert parsed.files == []
+    assert parsed.repaired == []
+
+
+def test_a_repaired_pair_with_no_header_still_names_no_file():
+    text = (f"<<<<<<< SEARCH\n{_ES_OLD}\n>>>>>>> REPLACE\n"
+            f"<<<<<<< SEARCH\n{_ES_NEW}\n>>>>>>> REPLACE\n")
+    parsed = parse_edit_blocks(text)
+    assert parsed.files == []
+    assert parsed.malformed_paths == [None]
