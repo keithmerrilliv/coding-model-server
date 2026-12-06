@@ -46,6 +46,7 @@ import hashlib
 import json
 import logging
 import os
+import stat as _stat
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from enum import Enum
@@ -115,6 +116,132 @@ def read_bytes_nofollow(path: Path) -> bytes:
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
     with os.fdopen(fd, "rb") as fh:
         return fh.read()
+
+
+# ── copies out of a directory sandboxed code could write (DEV-1003) ─────────
+# spec_dir is bound read-write into the test sandbox, so after any test run it
+# may hold symlinks that model-written code planted, pointing anywhere on the
+# host. Host-side code that snapshots, cleans or overlays spec_dir must not
+# follow them: a followed link turns "copy this attempt into retry_history"
+# into "write ~/.bashrc" and "clear the overlay" into "delete the live repo".
+# These copy links as nothing (skipped and reported), never through.
+
+_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+
+
+def ensure_real_dir(path: Path) -> Path:
+    """Make *path* a real directory: a symlink in its place is removed (the
+    link, not its target) before the directory is created. Returns *path*."""
+    if path.is_symlink():
+        logger.warning("removed symlink %s -> %s planted where a directory "
+                       "belongs (DEV-1003)", path, os.readlink(path))
+        path.unlink()
+    path.mkdir(parents=True, exist_ok=True)
+    if path.is_symlink() or not path.is_dir():
+        raise OSError(f"{path} is not a real directory")
+    return path
+
+
+def copy_file_nofollow(src: Path, dst: Path) -> None:
+    """Copy one regular file, refusing a symlink at either end (OSError).
+
+    A symlink already at *dst* is removed first: writing through it would
+    land wherever it points. Both opens carry O_NOFOLLOW so a link swapped in
+    between the check and the open is refused, not followed."""
+    if dst.is_symlink():
+        dst.unlink()
+    fd_in = os.open(src, os.O_RDONLY | _NOFOLLOW)
+    try:
+        st = os.fstat(fd_in)
+        if not _stat.S_ISREG(st.st_mode):
+            raise OSError(f"{src} is not a regular file")
+        fd_out = os.open(dst, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | _NOFOLLOW,
+                         st.st_mode & 0o777)
+        try:
+            while chunk := os.read(fd_in, 1 << 20):
+                os.write(fd_out, chunk)
+        finally:
+            os.close(fd_out)
+        os.utime(dst, ns=(st.st_atime_ns, st.st_mtime_ns), follow_symlinks=False)
+    finally:
+        os.close(fd_in)
+
+
+def copy_tree_nofollow(src: Path, dst: Path,
+                       skip: "Iterable[str]" = ()) -> list[str]:
+    """Copy *src* into *dst* (merged into anything already there), copying
+    regular files and real directories only. Symlinks and special files are
+    skipped and returned, relative to *src*, so the caller can report them.
+    Top-level names in *skip* are left out."""
+    skipped: list[str] = []
+    skip = set(skip)
+    ensure_real_dir(dst)
+
+    def walk(s: Path, d: Path, rel: str) -> None:
+        with os.scandir(s) as it:
+            entries = sorted(it, key=lambda e: e.name)
+        for e in entries:
+            if not rel and e.name in skip:
+                continue
+            r = f"{rel}{e.name}"
+            if e.is_symlink():
+                skipped.append(r)
+            elif e.is_dir(follow_symlinks=False):
+                target = d / e.name
+                ensure_real_dir(target)
+                walk(Path(e.path), target, r + "/")
+            elif e.is_file(follow_symlinks=False):
+                copy_file_nofollow(Path(e.path), d / e.name)
+            else:
+                skipped.append(r)
+
+    if src.is_symlink():
+        return ["."]
+    walk(src, dst, "")
+    return skipped
+
+
+def scrub_escaping_symlinks(root: Path) -> list[str]:
+    """Remove every symlink under *root* whose target resolves outside it, and
+    return them (relative to *root*). Runs when a sandboxed process exits
+    (DEV-1003), so host code that later writes or copies into *root* cannot be
+    steered outside it. A link that stays inside *root*, such as npm's
+    node_modules/.bin, can only reach files the sandbox could already write,
+    and is kept. Directories are walked without following links."""
+    removed: list[str] = []
+    try:
+        base = root.resolve(strict=True)
+    except OSError:
+        return removed
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        for name in [*dirnames, *filenames]:
+            p = Path(dirpath) / name
+            if not p.is_symlink():
+                continue
+            target = Path(os.path.realpath(p))
+            if target == base or base in target.parents:
+                continue
+            try:
+                p.unlink()
+            except OSError as exc:
+                logger.warning("could not remove escaping symlink %s: %s", p, exc)
+                continue
+            removed.append(p.relative_to(root).as_posix())
+    if removed:
+        logger.warning("removed %d symlink(s) pointing outside %s after a "
+                       "sandboxed run (DEV-1003): %s", len(removed), root,
+                       ", ".join(removed[:8]) + (" …" if len(removed) > 8 else ""))
+    return removed
+
+
+def write_text_nofollow(path: Path, text: str) -> None:
+    """Write *text* to *path*, removing a symlink in its place first and
+    refusing (O_NOFOLLOW) one swapped in before the open (DEV-1003)."""
+    if path.is_symlink():
+        path.unlink()
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | _NOFOLLOW, 0o644)
+    with os.fdopen(fd, "w") as fh:
+        fh.write(text)
 
 
 def artifact_path(spec_dir: Path, rel_path: str) -> Path:
