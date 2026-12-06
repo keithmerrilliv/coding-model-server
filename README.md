@@ -27,6 +27,7 @@ together.
 
 | Release | Date | Theme |
 |---|---|---|
+| **v0.7.1** | 2026-12-06 | **Model refresh.** `llama-server` moves to upstream v1.1.1 with a GPU expert cache on the reviewer and deep-implementer rungs, `moe_implementer` runs Ornith-1.5-122B in place of MiniMax M2.5, and `ornith` gets its publisher's sampling and an edit parser that reads its envelopes; a spec can no longer wedge in EXECUTING, and the waits that had none have a bound. |
 | **v0.7.0** | 2026-10-30 | **Roster and serving.** The reviewer moves to Qwen3.8-Flash-Next, the design phase to Qwen3.8-27B and `llama-server` to upstream v0.7.0, each on a blind eval; `ornith` joins the implementer rotation, and the plan gate refuses acceptance criteria no run can decide. |
 | **v0.6.1** | 2026-10-03 | **Serving and stability.** `llama-server` moves to upstream v0.5.0, the server survives a bad boot, and a VM that never ran the code can no longer reach a review gate. |
 | **v0.6.0** | 2026-09-29 | **Layering.** Imports point one way, each decision has one home, and language-specific logic sits behind one interface. The roster is what telemetry says is used. |
