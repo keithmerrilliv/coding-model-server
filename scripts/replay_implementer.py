@@ -20,7 +20,9 @@ are swapped:
 
 * the agent is pinned (``retry_policy.IMPLEMENTER_PIN``), and the DEV-631
   difference injection, which would replace it, is off;
-* the repository read is served from the archived ``context.json``;
+* the repository read is served from the archived ``context.json``, and a
+  path it does not hold from the repository at the attempt's commit
+  (``faithful_fetch``);
 * the build and tests run at the commit the attempt was planned against: the
   Mac runner at the recorded ``local_sha``; the self-target overlay at main as
   it stood when the attempt began (``replay_synthesis.pinned_ref``);
@@ -63,6 +65,45 @@ ARCHIVE_SPECS = rs.ARCHIVE_SPECS
 GOLDEN = REPO / "eval" / "golden_set_v1.json"
 EMPTY_AGENT = "__empty__"
 logger = logging.getLogger("replay_implementer")
+
+
+def faithful_fetch(context_json: Path, *, framework: str, repo: str | None,
+                   ref: str | None, real_fetch):
+    """The repository read as the archived attempt saw it.
+
+    The archived context first, as ``replay_synthesis.archived_fetch`` does.
+    A path the context does not hold was read live by the original attempt
+    (context archiving came later, DEV-632), so it is read again at the commit
+    the attempt was planned against: ``git show`` for this repository, the Mac
+    runner at the recorded commit for a Mac repository. A path the archive
+    records as unreadable keeps that reason. Without a pinned commit the
+    archive's answer stands."""
+    archived = rs.archived_fetch(context_json)
+
+    def fetch(repo_name, paths, base_ref="HEAD", timeout=30, ref_state=None):
+        files, problems = archived(repo_name, paths, base_ref, timeout, ref_state)
+        missing = [p.split(":", 1)[0] for p in problems if p.endswith("not found in the archive")]
+        kept = [p for p in problems if not p.endswith("not found in the archive")]
+        if not missing or ref is None:
+            return files, problems
+        if repo == REPO.name and framework not in rs.MAC_FRAMEWORKS:
+            import subprocess
+            for path in missing:
+                out = subprocess.run(["git", "-C", str(REPO), "show", f"{ref}:{path}"],
+                                     capture_output=True, text=True)
+                if out.returncode == 0:
+                    files.append((path, out.stdout))
+                else:
+                    kept.append(f"{path}: not in {ref[:12]}")
+        elif framework in rs.MAC_FRAMEWORKS:
+            got, errs = real_fetch(repo_name, missing, base_ref=ref, timeout=timeout)
+            files.extend(got)
+            kept.extend(errs)
+        else:
+            kept.extend(f"{p}: not found in the archive" for p in missing)
+        return files, kept
+
+    return fetch
 
 
 def build_workspace(spec_id: str, retry: int, dest: Path,
@@ -158,6 +199,7 @@ def replay(case: dict, agent: str, scratch: Path, *, archive_db: Path = ARCHIVE_
                     "reason": "no recorded commit to pin the build to"}
 
         real_call, real_run_tests = _http.call_agent, test_runner.run_tests
+        real_fetch = test_runner.fetch_repo_files
         real_check = build_check._pre_gate_build_check
 
         def fake_call(role, messages, **kw):
@@ -200,7 +242,8 @@ def replay(case: dict, agent: str, scratch: Path, *, archive_db: Path = ARCHIVE_
             p(mock.patch.object(_http, "call_agent", fake_call))
             p(mock.patch.object(test_runner, "run_tests", pinned_run_tests))
             p(mock.patch.object(test_runner, "fetch_repo_files",
-                                rs.archived_fetch(spec_dir / "context.json")))
+                                faithful_fetch(spec_dir / "context.json", framework=framework,
+                                               repo=repo, ref=ref, real_fetch=real_fetch)))
             p(mock.patch.object(build_check, "_pre_gate_build_check", recording_check))
             if ref is not None and overlays_repo:
                 p(mock.patch.object(test_runner, "_extract_committed_src",
