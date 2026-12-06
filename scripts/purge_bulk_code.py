@@ -9,10 +9,14 @@ Removes all <text>.* source entries EXCEPT:
 Keeps these intact. After purging, relevant Swift/Metal files can be
 re-ingested with better chunking via reingest_code.py.
 
+Apple documentation (source under https://developer.apple.com/) also matches
+the rule above, and is today the whole corpus, so it is kept unless
+--include-apple-docs is given as well.
+
 Usage:
-  python3 purge_bulk_code.py --dry-run   # Preview
-  python3 purge_bulk_code.py             # Execute
-  python3 purge_bulk_code.py --vacuum    # Execute + reclaim disk
+  python3 purge_bulk_code.py                       # Preview (dry run)
+  python3 purge_bulk_code.py --execute             # Delete
+  python3 purge_bulk_code.py --execute --vacuum    # Delete + reclaim disk
 """
 import argparse
 import os
@@ -34,10 +38,13 @@ BATCH_SIZE = 500
 # Sources to KEEP
 KEEP_SOURCES = {'manual', '<text>.md'}
 KEEP_SUFFIXES = {'.pdf'}
+APPLE_DOCS_PREFIX = 'https://developer.apple.com/'
 
 
-def should_purge(source):
+def should_purge(source, include_apple_docs=False):
     if source in KEEP_SOURCES:
+        return False
+    if source.startswith(APPLE_DOCS_PREFIX) and not include_apple_docs:
         return False
     for suffix in KEEP_SUFFIXES:
         if source.endswith(suffix):
@@ -45,7 +52,7 @@ def should_purge(source):
     return True
 
 
-def purge(dry_run=True, vacuum=False):
+def purge(dry_run=True, vacuum=False, include_apple_docs=False):
     conn = sqlite3.connect(SQLITE_PATH)
     cur = conn.cursor()
 
@@ -65,7 +72,7 @@ def purge(dry_run=True, vacuum=False):
     print(f"{'Source':<45} {'Count':>8}  Action")
     print("-" * 70)
     for source, count in cur.fetchall():
-        if should_purge(source):
+        if should_purge(source, include_apple_docs):
             purge_sources.append(source)
             purge_count += count
             print(f"{source:<45} {count:>8,}  PURGE")
@@ -76,7 +83,7 @@ def purge(dry_run=True, vacuum=False):
     print(f"\nKeep: {keep_count:,} | Purge: {purge_count:,}")
 
     if dry_run:
-        print("\nDry run — no changes. Run without --dry-run to delete.")
+        print("\nDry run — no changes. Re-run with --execute to delete.")
         conn.close()
         return
 
@@ -129,9 +136,20 @@ def purge(dry_run=True, vacuum=False):
         print(f"Done. {before / 1024**3:.1f} GB → {after / 1024**3:.1f} GB")
 
 
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--execute", action="store_true",
+                        help="delete; without it the run is a preview")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="preview only (the default; wins over --execute)")
+    parser.add_argument("--include-apple-docs", action="store_true",
+                        help=f"also delete sources under {APPLE_DOCS_PREFIX}")
+    parser.add_argument("--vacuum", action="store_true",
+                        help="VACUUM SQLite after deleting (needs --execute)")
+    args = parser.parse_args(argv)
+    purge(dry_run=args.dry_run or not args.execute, vacuum=args.vacuum,
+          include_apple_docs=args.include_apple_docs)
+
+
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--dry-run", action="store_true")
-    parser.add_argument("--vacuum", action="store_true")
-    args = parser.parse_args()
-    purge(dry_run=args.dry_run, vacuum=args.vacuum)
+    main()

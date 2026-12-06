@@ -684,10 +684,10 @@ for col in c.list_collections():
 "
 
 # Prune junk classes (boilerplate, page headers, …) and reclaim disk space
-python3 scripts/cleanup_memory.py --vacuum
+python3 scripts/cleanup_memory.py --execute --vacuum
 ```
 
-`cleanup_memory.py --vacuum` does the VACUUM for you — no need to stop the server
+`cleanup_memory.py` alone only previews. `--vacuum` does the VACUUM for you — no need to stop the server
 and drive `sqlite3` by hand.
 
 ### 5.5 Backup

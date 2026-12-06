@@ -9,9 +9,9 @@ Targets:
   3. Near-empty documents (whitespace, short fragments)
 
 Usage:
-  python3 cleanup_memory.py --dry-run   # Preview what would be deleted
-  python3 cleanup_memory.py             # Execute cleanup
-  python3 cleanup_memory.py --vacuum    # Execute cleanup + VACUUM SQLite
+  python3 cleanup_memory.py                       # Preview (dry run)
+  python3 cleanup_memory.py --execute             # Delete
+  python3 cleanup_memory.py --execute --vacuum    # Delete + VACUUM SQLite
 """
 import re
 import argparse
@@ -101,7 +101,7 @@ def cleanup(dry_run=True, vacuum=False):
         print(f"  {reason}: {count:,}")
 
     if dry_run:
-        print("\nDry run — no changes made. Run without --dry-run to delete.")
+        print("\nDry run — no changes made. Re-run with --execute to delete.")
         conn.close()
         return
 
@@ -148,10 +148,18 @@ def cleanup(dry_run=True, vacuum=False):
         print(f"VACUUM complete. Database size: {size_mb:,.0f} MB")
 
 
-if __name__ == "__main__":
+def main(argv=None):
     parser = argparse.ArgumentParser(description="Clean up RAG memory database")
-    parser.add_argument("--dry-run", action="store_true", help="Preview without deleting")
-    parser.add_argument("--vacuum", action="store_true", help="VACUUM SQLite after cleanup")
-    args = parser.parse_args()
+    parser.add_argument("--execute", action="store_true",
+                        help="delete; without it the run is a preview")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="preview only (the default; wins over --execute)")
+    parser.add_argument("--vacuum", action="store_true",
+                        help="VACUUM SQLite after cleanup (needs --execute)")
+    args = parser.parse_args(argv)
 
-    cleanup(dry_run=args.dry_run, vacuum=args.vacuum)
+    cleanup(dry_run=args.dry_run or not args.execute, vacuum=args.vacuum)
+
+
+if __name__ == "__main__":
+    main()

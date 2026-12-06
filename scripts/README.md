@@ -59,6 +59,6 @@ Run Python scripts from the repo root with `venv/bin/python scripts/<name>`.
 | Script | What it does |
 | --- | --- |
 | `rag_utils.py` | Inspect and query the memory database. |
-| `cleanup_memory.py` | Removes low-quality entries. |
-| `purge_bulk_code.py` | Removes bulk-ingested code samples. |
+| `cleanup_memory.py [--execute]` | Removes low-quality entries. Dry run by default. |
+| `purge_bulk_code.py [--execute]` | Removes bulk-ingested code samples. Dry run by default; keeps Apple docs unless `--include-apple-docs`. |
 | `update_deep_docs_mcp.sh` | Updates the vendored Apple Deep Docs MCP and keeps the update only if it still works; behind `coding-model-mcp-update.timer`. |

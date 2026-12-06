@@ -293,8 +293,8 @@ python3 scripts/rag_utils.py test-pdf <path>  # Dry-run a PDF through the chunke
 - Empty or near-empty documents
 
 ```bash
-python3 scripts/cleanup_memory.py --dry-run   # See what would go
-python3 scripts/cleanup_memory.py --vacuum    # Delete, then reclaim disk space
+python3 scripts/cleanup_memory.py                      # See what would go (the default)
+python3 scripts/cleanup_memory.py --execute --vacuum   # Delete, then reclaim disk space
 ```
 
 `--vacuum` runs the VACUUM itself — you do not need to stop the server and drive
@@ -305,5 +305,8 @@ python3 scripts/cleanup_memory.py --vacuum    # Delete, then reclaim disk space
 `scripts/purge_bulk_code.py` is the script that removed the 757K bulk-ingested
 code entries. It takes **no pattern argument** — it is an *allow-list* purge:
 anything whose `source` is not `manual`, a `.md` file, or a `.pdf` is deleted.
-Flags are `--dry-run` and `--vacuum`. Read it before running it on a database you
-care about; on the current source mix it would delete every ingested code chunk.
+It previews by default and deletes only with `--execute` (`--vacuum` then
+reclaims disk). Apple documentation (`source` under `https://developer.apple.com/`)
+also falls outside the allow-list, so it is kept unless `--include-apple-docs` is
+given too. Read it before running it on a database you care about; on the
+current source mix it would delete every ingested code chunk.
