@@ -10,6 +10,7 @@ from unittest import mock
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_autonomous import _http
 from coding_model_autonomous.models import GateType, SpecStatus
 
 STRANDED = """\
@@ -48,7 +49,7 @@ def arch(db):
 
 def _run_architect(db, spec, task, spec_dir, design_md):
     parsed = mock.Mock(design_md=design_md, complexity=None)
-    with mock.patch.object(d, "call_agent", return_value="raw"), \
+    with mock.patch.object(_http, "call_agent", return_value="raw"), \
          mock.patch.object(d, "build_architect_message", return_value=[]), \
          mock.patch.object(d, "parse_architect_response", return_value=parsed), \
          mock.patch.object(d, "_run_design_review", return_value=("PASS", "")):

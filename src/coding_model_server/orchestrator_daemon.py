@@ -82,7 +82,6 @@ from coding_model_autonomous import (
     apply_edits, architect_tools, citations, delivery, design_testability,
     gate_output, languages, settings, test_runner,
 )
-from coding_model_autonomous.test_runner import run_tests
 from coding_model_autonomous.retry_policy import (
     _PRESERVE_ON_RETRY,
     _clean_spec_dir_for_retry,
@@ -131,7 +130,6 @@ from coding_model_autonomous.normalize import (
 from coding_model_autonomous._http import (
     accumulate_agent_fields,
     agent_event_fields,
-    call_agent,
 )
 
 from coding_model_server.daemon import common
@@ -146,6 +144,7 @@ from coding_model_autonomous.workspace import (
 from coding_model_autonomous import outcome as _outcome
 from coding_model_autonomous import diagnostics as _diagnostics
 from coding_model_autonomous import context as _context
+from coding_model_autonomous import _http
 from coding_model_autonomous.context import RunnerOutage
 from coding_model_autonomous.outcome import (
     Failure, FailureClass, classify_exception, classify_model_output,
@@ -1039,7 +1038,7 @@ def _run_architect(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa: C
     language = core._spec_language(spec)
     for attempt in range(1, max_attempts + 1):
         meta: dict = {}
-        raw = call_agent("architect", messages, meta=meta, agent=architect_agent,
+        raw = _http.call_agent("architect", messages, meta=meta, agent=architect_agent,
                          max_tokens=arch_max_tokens,
                          memory_query=memory_query, language=language)
         common._note_truncation(db, spec, task, "architect", meta, arch_max_tokens)
@@ -1063,7 +1062,7 @@ def _run_architect(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa: C
             convo = [*convo, {"role": "assistant", "content": raw},
                      {"role": "user", "content": answer}]
             meta = {}
-            raw = call_agent("architect", convo, meta=meta, agent=architect_agent,
+            raw = _http.call_agent("architect", convo, meta=meta, agent=architect_agent,
                              max_tokens=arch_max_tokens,
                              memory_query=memory_query, language=language)
             common._note_truncation(db, spec, task, "architect", meta, arch_max_tokens)
@@ -1411,7 +1410,7 @@ def _run_design_review(db: Database, spec: Spec, task, spec_dir,
     agent (Coder-30B by default) for turnaround."""
     meta: dict = {}
     try:
-        raw = call_agent(
+        raw = _http.call_agent(
             "reviewer",
             build_design_review_message(spec_md, design_md),
             agent=settings.DESIGN_REVIEW_AGENT,
@@ -1573,7 +1572,7 @@ def _generate_implementation(
     # DEV-497: the single-call path retrieved on its last user message — the
     # DEV-546 conditions block plus the spec preamble — the DEV-489 defect
     # back again. The title is the query, as the architect already does.
-    raw = call_agent("implementer", messages, agent=chosen_agent,
+    raw = _http.call_agent("implementer", messages, agent=chosen_agent,
                      max_tokens=impl_max_tokens, meta=meta,
                      memory_query=spec_memory_query(spec_md),
                      language=core._spec_language(spec))
@@ -1951,7 +1950,7 @@ def _generate_via_manifest(
     manifest: ManifestResult | ParseError | None = None
     for parse_attempt in range(settings.MANIFEST_PARSE_RETRIES + 1):
         meta = {}
-        manifest_raw = call_agent(
+        manifest_raw = _http.call_agent(
             "implementer", manifest_messages,
             agent=chosen_agent, max_tokens=settings.MANIFEST_MAX_TOKENS,
             meta=meta,
@@ -2264,7 +2263,7 @@ def _generate_one_file(
     edit_errors = None
     for attempt in range(settings.PER_FILE_PARSE_RETRIES + 1):
         meta: dict = {}
-        raw = call_agent(
+        raw = _http.call_agent(
             "implementer",
             _per_file_prompt(reference_files, omitted_reference, edit_errors),
             agent=chosen_agent, max_tokens=settings.PER_FILE_MAX_TOKENS, meta=meta,
@@ -4054,7 +4053,7 @@ def _run_tests_with_guard(spec_id, spec_dir, framework, test_strategy, *,
         k: v for k, v in test_strategy.items()
         if k not in ("framework", "required")
     }
-    passed, output = run_tests(spec_dir, framework=framework, **framework_opts)
+    passed, output = test_runner.run_tests(spec_dir, framework=framework, **framework_opts)
     if passed:
         ok, reason = _validate_test_output_structure(output, framework)
         if not ok:
@@ -4299,7 +4298,7 @@ def _run_reviewer(db: Database, spec: Spec, task, spec_dir) -> None:
                                    settings.PRIOR_ARTIFACTS_MAX_CHARS)])
     messages = _reviewer_prompt(alloc.files("code"), alloc.dropped("code"))
     meta: dict = {}
-    raw = call_agent("reviewer", messages, meta=meta,
+    raw = _http.call_agent("reviewer", messages, meta=meta,
                      memory_query=spec_memory_query(spec_md),  # DEV-497
                      language=core._spec_language(spec))
     common._note_truncation(db, spec, task, "reviewer", meta, settings.REVIEWER_MAX_TOKENS)
@@ -4825,7 +4824,7 @@ def _run_synthesis(db: Database, spec: Spec, impl_task, spec_dir: Path,  # noqa:
         messages = _synthesis_prompt(kept, protected_files, omitted_protected)
         meta = {}
         try:
-            raw = call_agent("implementer", messages, agent=_SYNTHESIS_AGENT,
+            raw = _http.call_agent("implementer", messages, agent=_SYNTHESIS_AGENT,
                              max_tokens=synth_max_tokens, meta=meta,
                              memory_query=spec_memory_query(spec_md),  # DEV-497
                              language=core._spec_language(spec))
@@ -4994,7 +4993,7 @@ def _run_synthesis(db: Database, spec: Spec, impl_task, spec_dir: Path,  # noqa:
     )
     repair_meta: dict = {}
     try:
-        repair_raw = call_agent("implementer", repair_messages,
+        repair_raw = _http.call_agent("implementer", repair_messages,
                                 agent=_SYNTHESIS_AGENT,
                                 max_tokens=synth_max_tokens, meta=repair_meta,
                                 memory_query=spec_memory_query(spec_md),  # DEV-497

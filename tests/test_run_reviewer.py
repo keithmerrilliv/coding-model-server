@@ -17,6 +17,8 @@ from unittest import mock
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_autonomous import _http
+from coding_model_autonomous import test_runner
 from coding_model_server.daemon import core
 from coding_model_autonomous.executor import ParseError, ReviewerResult
 from coding_model_autonomous.models import ArtifactKind, GateType, SpecStatus, TaskStatus
@@ -56,11 +58,11 @@ def _reviewer_result(verdict):
 def _patches(verdict, *, tests_pass, test_output):
     """Patch the daemon's reviewer collaborators for one run."""
     return {
-        "call_agent": mock.patch.object(d, "call_agent", return_value="raw"),
+        "call_agent": mock.patch.object(_http, "call_agent", return_value="raw"),
         "parse": mock.patch.object(d, "parse_reviewer_response",
                                    return_value=_reviewer_result(verdict)),
         "build": mock.patch.object(d, "build_reviewer_message", return_value=[]),
-        "run_tests": mock.patch.object(d, "run_tests",
+        "run_tests": mock.patch.object(test_runner, "run_tests",
                                        return_value=(tests_pass, test_output)),
     }
 
@@ -114,11 +116,11 @@ def test_fail_verdict_over_red_tests_still_retries_and_no_gate(db, spec_and_task
 
 def _run_seq(db, spec, task, spec_dir, *, verdict, run_results):
     """Like _run, but run_tests yields successive results (full run, base run)."""
-    with mock.patch.object(d, "call_agent", return_value="raw"), \
+    with mock.patch.object(_http, "call_agent", return_value="raw"), \
             mock.patch.object(d, "parse_reviewer_response",
                               return_value=_reviewer_result(verdict)), \
             mock.patch.object(d, "build_reviewer_message", return_value=[]), \
-            mock.patch.object(d, "run_tests", side_effect=run_results) as rt:
+            mock.patch.object(test_runner, "run_tests", side_effect=run_results) as rt:
         d._run_reviewer(db, spec, task, spec_dir)
     return rt
 
@@ -278,7 +280,7 @@ def test_parse_error_persists_raw_and_retries(db, spec_and_task):
     # degenerate truncation is intermittent).
     spec, task, spec_dir = spec_and_task
     perr = ParseError(reason="no <<<REVIEW>>> block", raw="garbage model output")
-    with mock.patch.object(d, "call_agent", return_value="raw"), \
+    with mock.patch.object(_http, "call_agent", return_value="raw"), \
             mock.patch.object(d, "build_reviewer_message", return_value=[]), \
             mock.patch.object(d, "parse_reviewer_response", return_value=perr):
         d._run_reviewer(db, spec, task, spec_dir)
@@ -302,7 +304,7 @@ def test_parse_error_soft_fails_to_retry_when_exhausted(db, spec_and_task):
                        title="implement")
     perr = ParseError(reason="no REVIEW block", raw="prose")
     with mock.patch.object(d.settings, "REVIEWER_PARSE_RETRIES", 0), \
-            mock.patch.object(d, "call_agent", return_value="prose"), \
+            mock.patch.object(_http, "call_agent", return_value="prose"), \
             mock.patch.object(d, "build_reviewer_message", return_value=[]), \
             mock.patch.object(d, "parse_reviewer_response", return_value=perr):
         d._run_reviewer(db, spec, task, spec_dir)
@@ -371,7 +373,7 @@ def test_a_missing_verdict_heading_rereads_the_reviewer_and_charges_nobody(
         "All acceptance criteria are satisfied.\n"
         "<<<END_REVIEW>>>\n"
     )
-    with mock.patch.object(d, "call_agent", return_value=raw), \
+    with mock.patch.object(_http, "call_agent", return_value=raw), \
             mock.patch.object(d, "build_reviewer_message", return_value=[]):
         d._run_reviewer(db, spec, task, spec_dir)
 

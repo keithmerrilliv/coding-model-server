@@ -11,6 +11,7 @@ from unittest import mock
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_autonomous import _http
 from coding_model_server.daemon import budgeting
 from coding_model_autonomous.models import EventKind, SpecStatus
 
@@ -89,7 +90,7 @@ class _Agent:
 def _run(db, spec, task, spec_dir, agent, tools=True):
     with mock.patch.object(d, "ARCHITECT_TOOLS", tools), \
             mock.patch.object(d.test_runner, "fetch_repo_files", _fetch), \
-            mock.patch.object(d, "call_agent", agent):
+            mock.patch.object(_http, "call_agent", agent):
         d._run_architect(db, spec, task, spec_dir)
 
 
@@ -232,7 +233,7 @@ def test_a_runner_outage_mid_loop_does_not_fail_the_design(db, spec_task):
 
     with mock.patch.object(d, "ARCHITECT_TOOLS", True), \
             mock.patch.object(d.test_runner, "fetch_repo_files", flaky), \
-            mock.patch.object(d, "call_agent", agent):
+            mock.patch.object(_http, "call_agent", agent):
         d._run_architect(db, spec, task, spec_dir)
 
     assert "COULD NOT READ" in agent.prompts[1][-1]["content"]

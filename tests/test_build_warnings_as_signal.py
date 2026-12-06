@@ -17,6 +17,8 @@ from unittest import mock
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_autonomous import _http
+from coding_model_autonomous import test_runner
 from coding_model_server.daemon import core
 from coding_model_autonomous import executor
 from coding_model_autonomous.executor import ImplementerResult
@@ -339,10 +341,10 @@ def _synth(db, spec, impl, spec_dir, first_output, *, opts=None):
         return "raw"
 
     repair_builder = mock.MagicMock(return_value=[])
-    with mock.patch.object(d, "call_agent", side_effect=_agent), \
+    with mock.patch.object(_http, "call_agent", side_effect=_agent), \
          mock.patch.object(d, "build_synthesis_message", return_value=[]), \
          mock.patch.object(d, "parse_implementer_response", return_value=synth), \
-         mock.patch.object(d, "run_tests",
+         mock.patch.object(test_runner, "run_tests",
                            side_effect=[(False, first_output),
                                         (False, first_output)]), \
          mock.patch.object(d, "build_synthesis_repair_message",

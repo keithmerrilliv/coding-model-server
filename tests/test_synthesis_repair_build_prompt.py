@@ -19,6 +19,8 @@ from unittest import mock
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_autonomous import _http
+from coding_model_autonomous import test_runner
 from coding_model_autonomous import executor
 from coding_model_autonomous.models import SpecStatus
 
@@ -140,11 +142,11 @@ def _drive(db, spec, impl, spec_dir, first_output, repair_files):
         return []
 
     parsed = iter([synth, repair])
-    with mock.patch.object(d, "call_agent", return_value="raw"), \
+    with mock.patch.object(_http, "call_agent", return_value="raw"), \
          mock.patch.object(d, "build_synthesis_message", return_value=[]), \
          mock.patch.object(d, "parse_implementer_response",
                            side_effect=lambda _raw: next(parsed)), \
-         mock.patch.object(d, "run_tests",
+         mock.patch.object(test_runner, "run_tests",
                            side_effect=[(False, first_output),
                                         (False, first_output)]), \
          mock.patch.object(d, "build_synthesis_repair_message",

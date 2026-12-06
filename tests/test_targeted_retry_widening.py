@@ -12,6 +12,7 @@ revisited. Seven generations, seven Mac dispatches, same error every time.
 """
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_autonomous import _http
 from coding_model_server.daemon import build_feedback
 
 
@@ -147,7 +148,7 @@ def _manifest_decision(db, spec, notes, *, entries=("a.swift", "b.swift", "c.swi
     with mock.patch.object(d, "_load_prior_manifest_run",
                            return_value=(manifest, prior_files)), \
          mock.patch.object(d, "_build_from_manifest", side_effect=_fake_build), \
-         mock.patch.object(d, "call_agent", side_effect=_Stop), \
+         mock.patch.object(_http, "call_agent", side_effect=_Stop), \
          mock.patch.object(d, "_persist_manifest"):
         try:
             d._generate_via_manifest(

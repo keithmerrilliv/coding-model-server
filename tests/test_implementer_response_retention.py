@@ -16,6 +16,7 @@ import json
 from unittest import mock
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_autonomous import _http
 from coding_model_server.daemon import planning
 from coding_model_autonomous import settings
 from coding_model_autonomous.context import SpecContext
@@ -117,7 +118,7 @@ def test_generate_implementation_surfaces_structured_failures(db):
     with mock.patch.object(settings, "DIFF_BASED_EDITS", True), \
             mock.patch.object(planning, "_spec_context", return_value=SpecContext.from_files(
                 spec.id, [("src/app.py", CURRENT)])), \
-            mock.patch.object(d, "call_agent", return_value=EDIT_WITH_LONG_ANCHOR):
+            mock.patch.object(_http, "call_agent", return_value=EDIT_WITH_LONG_ANCHOR):
         res = d._generate_implementation(db, spec, task, spec_dir, "S",
                                          "## Files\nsrc/app.py", "implementer",
                                          [], None)
