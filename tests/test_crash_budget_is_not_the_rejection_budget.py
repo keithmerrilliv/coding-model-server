@@ -26,7 +26,7 @@ from unittest import mock
 
 import pytest
 
-import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import execution
 from coding_model_autonomous.executor import MAX_RETRIES
 from coding_model_autonomous.models import (
     EventKind, SpecStatus, TaskStatus,
@@ -53,7 +53,7 @@ def _crash(db, spec, task, times=1):
     """Drive real crash recovery, leaving the task RUNNING for the next round."""
     for _ in range(times):
         db.update_task_status(task.id, TaskStatus.RUNNING)
-        d._process_executing(db, db.get_spec(spec.id))
+        execution._process_executing(db, db.get_spec(spec.id))
         if db.get_spec(spec.id).status is SpecStatus.FAILED:
             return
 
@@ -62,7 +62,7 @@ def _crash(db, spec, task, times=1):
 
 def test_a_fresh_task_has_used_no_recoveries(db, spec_task):
     spec, task = spec_task
-    assert d._crash_recoveries_used(db, spec.id, task.id) == 0
+    assert execution._crash_recoveries_used(db, spec.id, task.id) == 0
 
 
 def test_rejections_do_not_count_as_recoveries(db, spec_task):
@@ -70,13 +70,13 @@ def test_rejections_do_not_count_as_recoveries(db, spec_task):
     spec, task = spec_task
     _reject(db, task.id, times=5)
     assert db.get_task(task.id).retry_count == 5
-    assert d._crash_recoveries_used(db, spec.id, task.id) == 0
+    assert execution._crash_recoveries_used(db, spec.id, task.id) == 0
 
 
 def test_each_recovery_counts_once(db, spec_task):
     spec, task = spec_task
     _crash(db, spec, task, times=3)
-    assert d._crash_recoveries_used(db, spec.id, task.id) == 3
+    assert execution._crash_recoveries_used(db, spec.id, task.id) == 3
 
 
 def test_another_tasks_recoveries_are_not_charged_to_this_one(db, spec_task):
@@ -87,8 +87,8 @@ def test_another_tasks_recoveries_are_not_charged_to_this_one(db, spec_task):
                            role="implementer", title="build")
     db.record_event(EventKind.AGENT_RAN, spec_id=spec.id, task_id=other.id,
                     payload={"role": "crash_recovery", "model_call": False})
-    assert d._crash_recoveries_used(db, spec.id, task.id) == 0
-    assert d._crash_recoveries_used(db, spec.id, other.id) == 1
+    assert execution._crash_recoveries_used(db, spec.id, task.id) == 0
+    assert execution._crash_recoveries_used(db, spec.id, other.id) == 1
 
 
 def test_real_model_calls_are_not_counted(db, spec_task):
@@ -96,7 +96,7 @@ def test_real_model_calls_are_not_counted(db, spec_task):
     db.record_event(EventKind.AGENT_RAN, spec_id=spec.id, task_id=task.id,
                     payload={"role": "architect", "model_call": True,
                              "duration_ms": 486462})
-    assert d._crash_recoveries_used(db, spec.id, task.id) == 0
+    assert execution._crash_recoveries_used(db, spec.id, task.id) == 0
 
 
 # ── the behaviour ────────────────────────────────────────────────────────────
@@ -119,7 +119,7 @@ def test_a_heavily_reviewed_spec_survives_many_restarts(db, spec_task):
     _crash(db, spec, task, times=MAX_RETRIES - 1)
 
     assert db.get_spec(spec.id).status is SpecStatus.EXECUTING
-    assert d._crash_recoveries_used(db, spec.id, task.id) == MAX_RETRIES - 1
+    assert execution._crash_recoveries_used(db, spec.id, task.id) == MAX_RETRIES - 1
 
 
 def test_a_genuine_crash_loop_still_fails_the_spec(db, spec_task):
@@ -176,7 +176,7 @@ def test_an_unmarked_history_reads_as_zero_recoveries(db, spec_task):
     discarding work on a count we cannot substantiate."""
     spec, task = spec_task
     _reject(db, task.id, times=MAX_RETRIES + 3)
-    assert d._crash_recoveries_used(db, spec.id, task.id) == 0
+    assert execution._crash_recoveries_used(db, spec.id, task.id) == 0
     _crash(db, spec, task, times=1)
     assert db.get_spec(spec.id).status is SpecStatus.EXECUTING
 
@@ -186,4 +186,4 @@ def test_a_broken_payload_does_not_crash_the_counter(db, spec_task):
     db.record_event(EventKind.AGENT_RAN, spec_id=spec.id, task_id=task.id,
                     payload={"role": "crash_recovery", "model_call": False})
     with mock.patch.object(db, "list_events_by_kind", side_effect=RuntimeError):
-        assert d._crash_recoveries_used(db, spec.id, task.id) == 0
+        assert execution._crash_recoveries_used(db, spec.id, task.id) == 0

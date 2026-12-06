@@ -67,7 +67,7 @@ class TestFetchRaisesOnOutage:
     def test_transport_failure_with_candidates_raises(self, monkeypatch):
         self._plan(monkeypatch)
         monkeypatch.setattr(
-            d.test_runner, "fetch_repo_files",
+            test_runner, "fetch_repo_files",
             lambda repo, paths, base_ref="HEAD", timeout=30:
             ([], [TRANSPORT_PROBLEM]))
         with pytest.raises(implementer_stage.RunnerOutageAtImplement):
@@ -76,7 +76,7 @@ class TestFetchRaisesOnOutage:
     def test_per_path_problems_degrade_soft(self, monkeypatch):
         self._plan(monkeypatch)
         monkeypatch.setattr(
-            d.test_runner, "fetch_repo_files",
+            test_runner, "fetch_repo_files",
             lambda repo, paths, base_ref="HEAD", timeout=30:
             ([], ["src/big.py: not found at HEAD"]))
         assert _ctx_files(self._spec(), TABLE) == []
@@ -85,13 +85,13 @@ class TestFetchRaisesOnOutage:
         self._plan(monkeypatch)
         def boom(*a, **k):
             raise AssertionError("fetch should not run without candidates")
-        monkeypatch.setattr(d.test_runner, "fetch_repo_files", boom)
+        monkeypatch.setattr(test_runner, "fetch_repo_files", boom)
         assert _ctx_files(self._spec(), "no table") == []
 
     def test_healthy_fetch_unchanged(self, monkeypatch):
         self._plan(monkeypatch)
         monkeypatch.setattr(
-            d.test_runner, "fetch_repo_files",
+            test_runner, "fetch_repo_files",
             lambda repo, paths, base_ref="HEAD", timeout=30:
             ([("src/big.py", "content")], []))
         assert _ctx_files(self._spec(), TABLE) == [

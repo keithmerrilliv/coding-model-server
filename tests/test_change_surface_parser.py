@@ -8,9 +8,10 @@ never hard-stops.
 """
 from types import SimpleNamespace
 
-import coding_model_server.orchestrator_daemon as d
 from coding_model_server.daemon import planning
 from coding_model_server.daemon import core
+from coding_model_autonomous import test_runner
+from coding_model_autonomous import context
 
 # Run 19's table, verbatim shape (descriptive second column).
 RUN19_TABLE = """
@@ -39,7 +40,7 @@ No table here.
 
 class TestPathRowTier:
     def test_run19_descriptive_table_yields_path_rows(self):
-        assert d._change_surface_path_rows(RUN19_TABLE) == [
+        assert context.change_surface_path_rows(RUN19_TABLE) == [
             "src/coding_model_autonomous/executor.py",
             "src/coding_model_server/orchestrator_daemon.py",
             "src/coding_model_autonomous/delivery.py",
@@ -54,19 +55,19 @@ class TestPathRowTier:
             "src/a.py", "src/b.py"]
 
     def test_keyword_rows_also_appear_as_path_rows(self):
-        assert set(d._change_surface_path_rows(KEYWORD_TABLE)) == {
+        assert set(context.change_surface_path_rows(KEYWORD_TABLE)) == {
             "src/a.py", "src/b.py", "src/c.py"}
 
     def test_prose_without_backticked_table_yields_nothing(self):
-        assert d._change_surface_path_rows(PROSE_ONLY) == []
+        assert context.change_surface_path_rows(PROSE_ONLY) == []
         assert planning._declared_file_modifications(PROSE_ONLY) == []
 
     def test_header_and_non_path_cells_excluded(self):
         md = "| `Path` | x |\n|---|---|\n| `notes` | y |\n| `src/f.py` | z |\n"
-        assert d._change_surface_path_rows(md) == ["src/f.py"]
+        assert context.change_surface_path_rows(md) == ["src/f.py"]
 
     def test_empty_spec(self):
-        assert d._change_surface_path_rows("") == []
+        assert context.change_surface_path_rows("") == []
 
 
 def _ctx_files(spec, spec_md, extra_paths=(), *, role="implementer"):
@@ -88,7 +89,7 @@ class TestFetchCandidates:
 
         monkeypatch.setattr(core, "_load_plan",
                             lambda spec: {"test_strategy": {"repo": "r"}})
-        monkeypatch.setattr(d.test_runner, "fetch_repo_files", fake_fetch)
+        monkeypatch.setattr(test_runner, "fetch_repo_files", fake_fetch)
         files = _ctx_files(self._spec(), RUN19_TABLE)
         assert "src/coding_model_server/orchestrator_daemon.py" in requested
         assert len(files) == 3
@@ -102,7 +103,7 @@ class TestFetchCandidates:
 
         monkeypatch.setattr(core, "_load_plan",
                             lambda spec: {"test_strategy": {"repo": "r"}})
-        monkeypatch.setattr(d.test_runner, "fetch_repo_files", fake_fetch)
+        monkeypatch.setattr(test_runner, "fetch_repo_files", fake_fetch)
         _ctx_files(
             self._spec(), RUN19_TABLE,
             extra_paths=["src/coding_model_autonomous/delivery.py", "new.py"])

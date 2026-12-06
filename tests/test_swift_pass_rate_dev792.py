@@ -1,7 +1,7 @@
 """DEV-792: Swift runner summaries yield a pass rate, so a near-miss synthesis gets its repair round."""
 import pytest
-import coding_model_server.orchestrator_daemon as d
 from coding_model_server.daemon import reviewer_stage
+from coding_model_autonomous import diagnostics
 
 SWIFT_TESTING = """\
 \x1b[32m✔\x1b[0m Test run with 7 tests in 2 suites passed after 0.065 seconds.
@@ -23,20 +23,20 @@ XCTEST = "Test Suite 'All tests' failed at 2026-09-21.\n\t Executed 12 tests, wi
 
 
 def test_swift_testing_run_52_is_thirty_of_thirty_one():
-    assert d._test_pass_rate(SWIFT_TESTING) == pytest.approx(30 / 31)
+    assert diagnostics.pass_rate(SWIFT_TESTING) == pytest.approx(30 / 31)
 
 
 def test_xcodebuild_per_case_lines_count():
-    assert d._test_pass_rate(XCODEBUILD) == pytest.approx(2 / 4)
+    assert diagnostics.pass_rate(XCODEBUILD) == pytest.approx(2 / 4)
 
 
 def test_xctest_executed_summary():
-    assert d._test_pass_rate(XCTEST) == pytest.approx(10 / 12)
+    assert diagnostics.pass_rate(XCTEST) == pytest.approx(10 / 12)
 
 
 def test_non_swift_shapes_unchanged():
-    assert d._test_pass_rate("15 passed, 2 failed in 3.2s") == pytest.approx(15 / 17)
-    assert d._test_pass_rate("no summary here") is None
+    assert diagnostics.pass_rate("15 passed, 2 failed in 3.2s") == pytest.approx(15 / 17)
+    assert diagnostics.pass_rate("no summary here") is None
 
 
 def test_actionable_swift_output_leads_with_the_failure():

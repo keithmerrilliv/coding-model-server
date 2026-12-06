@@ -13,6 +13,7 @@ import time
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import execution
 from coding_model_server.daemon import planning
 from coding_model_autonomous.models import SpecStatus
 
@@ -60,7 +61,7 @@ def test_slow_spec_does_not_block_other_specs(db, scheduler, monkeypatch):
 
     gate = _Gate()
     reviewed = []
-    monkeypatch.setattr(d, "_process_executing", gate)
+    monkeypatch.setattr(execution, "_process_executing", gate)
     monkeypatch.setattr(planning, "_process_plan_review",
                         lambda db, spec: reviewed.append(spec.id))
 
@@ -82,7 +83,7 @@ def test_in_flight_spec_is_not_double_processed(db, scheduler, monkeypatch):
     passes stay serial even though specs run concurrently."""
     spec = _spec(db, SpecStatus.EXECUTING)
     gate = _Gate()
-    monkeypatch.setattr(d, "_process_executing", gate)
+    monkeypatch.setattr(execution, "_process_executing", gate)
 
     d.tick(db, scheduler)
     assert gate.entered.wait(timeout=5)
@@ -101,7 +102,7 @@ def test_finished_spec_is_processed_again_next_tick(db, scheduler,
     """Once a pass completes, the next tick picks the spec up again."""
     spec = _spec(db, SpecStatus.EXECUTING)
     calls = []
-    monkeypatch.setattr(d, "_process_executing",
+    monkeypatch.setattr(execution, "_process_executing",
                         lambda db, spec: calls.append(spec.id))
 
     d.tick(db, scheduler)
@@ -152,7 +153,7 @@ def test_inline_tick_without_scheduler_is_synchronous(db, monkeypatch):
     order = []
     monkeypatch.setattr(planning, "_process_plan_review",
                         lambda db, spec: order.append(("review", spec.id)))
-    monkeypatch.setattr(d, "_process_executing",
+    monkeypatch.setattr(execution, "_process_executing",
                         lambda db, spec: order.append(("execute", spec.id)))
 
     d.tick(db)

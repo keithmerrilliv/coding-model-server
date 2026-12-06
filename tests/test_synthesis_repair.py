@@ -12,12 +12,12 @@ from unittest import mock
 
 import pytest
 
-import coding_model_server.orchestrator_daemon as d
 from coding_model_server.daemon import synthesis_stage
 from coding_model_server.daemon import reviewer_stage
 from coding_model_autonomous import _http
 from coding_model_autonomous.db import Database
 from coding_model_autonomous.models import SpecStatus
+from coding_model_autonomous import diagnostics
 
 NEAR_MISS_TAP = "# tests 17\n# pass 15\n# fail 2\n"
 DISASTER_TAP = "# tests 17\n# pass 3\n# fail 14\n"
@@ -27,16 +27,16 @@ ALL_PASS = "# tests 17\n# pass 17\n# fail 0\n"
 # ── the rate parser ──────────────────────────────────────────────────────
 
 def test_pass_rate_from_tap():
-    assert d._test_pass_rate(NEAR_MISS_TAP) == pytest.approx(15 / 17)
+    assert diagnostics.pass_rate(NEAR_MISS_TAP) == pytest.approx(15 / 17)
 
 
 def test_pass_rate_from_pytest():
-    assert d._test_pass_rate("15 passed, 2 failed in 3.2s") == pytest.approx(15 / 17)
+    assert diagnostics.pass_rate("15 passed, 2 failed in 3.2s") == pytest.approx(15 / 17)
 
 
 def test_pass_rate_unparseable_is_none():
     """None, not 0.0 — an unreadable summary must not qualify for repair."""
-    assert d._test_pass_rate("no summary here") is None
+    assert diagnostics.pass_rate("no summary here") is None
 
 
 # ── the repair round ─────────────────────────────────────────────────────

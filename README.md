@@ -675,7 +675,8 @@ coding-model-server/
 │   │   ├── llama_server.py     #   llama-server subprocess manager (VRAM coord)
 │   │   ├── runtime.py          #   Shared singletons, auth, in-flight limits
 │   │   ├── schemas.py          #   Pydantic request/response models
-│   │   ├── orchestrator_daemon.py  # Autonomous mode coordinator (systemd entry)
+│   │   ├── orchestrator_daemon.py  # Autonomous mode: entry point and main loop (systemd)
+│   │   ├── daemon/             #   The pipeline stages, layered (DEV-1007; see __init__.py)
 │   │   ├── tool_handlers/      #   Tool dispatch, permissions, file ops, shell,
 │   │   │                       #   safety gates — imported and RUN BY THE CLIENT
 │   │   ├── tool_state.py       #   Permission mode, write counts, checkpoints

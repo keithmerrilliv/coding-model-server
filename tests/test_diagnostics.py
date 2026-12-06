@@ -115,7 +115,6 @@ def test_no_evidence_is_inconclusive():
 
 def test_old_names_are_aliases_of_the_moved_code():
     from coding_model_autonomous import gate_output, outcome
-    from coding_model_server import orchestrator_daemon as d
 
     assert outcome.attributed_diagnostics is dg.attributed_diagnostics
     assert outcome.repo_relative is dg.repo_relative
@@ -124,8 +123,6 @@ def test_old_names_are_aliases_of_the_moved_code():
     assert gate_output.summarize_test_output is dg.summarize_test_output
     assert reviewer_stage._detect_build_failure is dg.detect_build_failure
     assert reviewer_stage._observed_a_test_run is dg.observed_a_test_run
-    assert d._parse_build_warnings is dg.parse_build_warnings
-    assert d._test_pass_rate is dg.pass_rate
     assert build_feedback.BuildWarning is dg.BuildWarning
 
 

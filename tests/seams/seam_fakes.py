@@ -26,7 +26,6 @@ from typing import Any, Callable
 
 import requests
 
-import coding_model_server.orchestrator_daemon as d
 from coding_model_autonomous import test_runner
 from coding_model_autonomous import _http, planner
 
@@ -281,7 +280,7 @@ class FakeRunner:
         self.test_calls: list[tuple[str, dict, TestOutcome]] = []
 
     def install(self, monkeypatch) -> "FakeRunner":
-        monkeypatch.setattr(d.test_runner, "fetch_repo_files", self.fetch_repo_files)
+        monkeypatch.setattr(test_runner, "fetch_repo_files", self.fetch_repo_files)
         monkeypatch.setattr(test_runner, "run_tests", self.run_tests)
         return self
 

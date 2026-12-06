@@ -9,11 +9,12 @@ fact they could not express.
 """
 import logging
 
-import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import execution
 from coding_model_server.daemon import architect_stage
 from coding_model_server.daemon import planning
 from coding_model_autonomous import test_strategy as ts
 from coding_model_autonomous.context import change_surface
+from coding_model_autonomous import context
 
 PROSE = "# Spec\n\nJust prose. No table.\n"
 KEYWORD = "| Path | Action |\n|---|---|\n| `src/a.py` | modify — add x |\n| `tests/t.py` | new |\n"
@@ -58,7 +59,7 @@ class TestKind:
         for md in (PROSE, KEYWORD, RUN19, UNREAD):
             cs = change_surface(md)
             assert cs.any == bool(planning._declared_file_modifications(md)
-                                  or d._change_surface_path_rows(md))
+                                  or context.change_surface_path_rows(md))
 
 
 class TestGuardsArmByName:
@@ -96,7 +97,7 @@ class TestCapsNeverResetSilently:
 
     def test_crash_recovery_cap_warns_by_name(self, caplog):
         with caplog.at_level(logging.WARNING, logger="orchestrator"):
-            assert d._crash_recoveries_used(self._BrokenDB(), "spec_x", "task_x") == 0
+            assert execution._crash_recoveries_used(self._BrokenDB(), "spec_x", "task_x") == 0
         assert any("recovery cap is NOT enforced" in r.message for r in caplog.records)
 
     def test_testability_round_cap_warns_by_name(self, caplog):

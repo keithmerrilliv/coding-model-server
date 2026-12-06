@@ -14,7 +14,7 @@ fail the spec; that is what this file pins.
 """
 from unittest import mock
 
-import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import execution
 from coding_model_autonomous import settings
 from coding_model_autonomous.models import SpecStatus, TaskStatus
 
@@ -31,7 +31,7 @@ def _running_spec_task(db):
 def test_crash_recovery_burns_a_retry(db):
     spec, task = _running_spec_task(db)
 
-    d._process_executing(db, spec)
+    execution._process_executing(db, spec)
 
     fresh = db.get_task(task.id)
     assert fresh.status is TaskStatus.PENDING, "task is re-runnable next tick"
@@ -44,10 +44,10 @@ def test_crash_recovery_past_budget_fails_the_spec(db):
     # Burn the whole budget with GENUINE recoveries — inflating retry_count
     # no longer counts, that is DEV-558's point.
     for _ in range(settings.MAX_RETRIES):
-        d._process_executing(db, db.get_spec(spec.id))
+        execution._process_executing(db, db.get_spec(spec.id))
         db.update_task_status(task.id, TaskStatus.RUNNING)
 
-    d._process_executing(db, db.get_spec(spec.id))
+    execution._process_executing(db, db.get_spec(spec.id))
 
     assert db.get_task(task.id).status is TaskStatus.FAILED
     assert db.get_spec(spec.id).status is SpecStatus.FAILED, (
@@ -59,6 +59,6 @@ def test_recovered_task_is_not_restarted_in_the_same_tick(db):
     # The reset tick must only reset; the task starts on the NEXT tick with
     # its incremented retry_count (rotation picks a different model).
     spec, _task = _running_spec_task(db)
-    with mock.patch.object(d, "_start_task") as start:
-        d._process_executing(db, spec)
+    with mock.patch.object(execution, "_start_task") as start:
+        execution._process_executing(db, spec)
     start.assert_not_called()

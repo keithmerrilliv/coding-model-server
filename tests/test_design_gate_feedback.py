@@ -10,7 +10,7 @@ gate: an unbounded reject→regenerate cycle where the README-promised
 """
 import pytest
 
-import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import execution
 from coding_model_server.daemon import architect_stage
 from coding_model_autonomous.models import GateType, SpecStatus, TaskStatus
 
@@ -37,7 +37,7 @@ def test_rejection_notes_land_in_the_architect_feedback_channel(db, spec_arch):
     spec, task = spec_arch
     _reject_design(db, spec, task, "add error handling to the API layer")
 
-    d._check_execution_gate(db, spec, db.get_task(task.id))
+    execution._check_execution_gate(db, spec, db.get_task(task.id))
 
     fresh = db.get_task(task.id)
     assert fresh.status is TaskStatus.PENDING
@@ -55,7 +55,7 @@ def test_feedback_flows_through_latest_architect_feedback(db, spec_arch):
     spec, task = spec_arch
     _reject_design(db, spec, task, "the cache invariant is wrong")
 
-    d._check_execution_gate(db, spec, db.get_task(task.id))
+    execution._check_execution_gate(db, spec, db.get_task(task.id))
 
     spec_dir = db.spec_dir(spec.id)
     feedback = architect_stage._latest_architect_feedback(db, spec, spec_dir)
@@ -73,5 +73,5 @@ def test_each_rejection_cycle_increments_the_retry_count(db, spec_arch):
     for round_no, notes in enumerate(["first pass", "second pass"], start=1):
         db.update_task_status(task.id, TaskStatus.BLOCKED_ON_REVIEW)
         _reject_design(db, spec, task, notes)
-        d._check_execution_gate(db, spec, db.get_task(task.id))
+        execution._check_execution_gate(db, spec, db.get_task(task.id))
         assert db.get_task(task.id).retry_count == round_no

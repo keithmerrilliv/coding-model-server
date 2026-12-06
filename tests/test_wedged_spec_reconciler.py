@@ -10,7 +10,7 @@ tests pin that as well.
 import pytest
 import yaml
 
-import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import execution
 from coding_model_server.daemon import delivery_stage
 from coding_model_server.daemon import planning
 from coding_model_autonomous import settings
@@ -56,7 +56,7 @@ def test_a_failed_current_task_ends_the_spec(db, caplog):
     failed = _task(db, spec, "implementer", TaskStatus.FAILED)
     later = _task(db, spec, "reviewer")
 
-    d._process_executing(db, spec)
+    execution._process_executing(db, spec)
 
     assert db.get_spec(spec.id).status is SpecStatus.FAILED
     assert db.get_task(failed.id).status is TaskStatus.FAILED
@@ -72,7 +72,7 @@ def test_a_task_parked_with_no_gate_runs_again(db):
     spec = _spec(db)
     task = _task(db, spec, "architect", TaskStatus.BLOCKED_ON_REVIEW)
 
-    d._process_executing(db, spec)
+    execution._process_executing(db, spec)
 
     fresh = db.get_task(task.id)
     assert fresh.status is TaskStatus.PENDING
@@ -89,7 +89,7 @@ def test_a_task_parked_on_only_a_cancelled_gate_runs_again(db):
                           gate_type=GateType.CODE_REVIEW, prompt_md="review")
     db.cancel_gate(gate.id)
 
-    d._process_executing(db, spec)
+    execution._process_executing(db, spec)
 
     assert db.get_task(task.id).status is TaskStatus.PENDING
     [record] = _anomalies(db, spec, "crash_recovery")
@@ -102,7 +102,7 @@ def test_a_pending_gate_is_still_waited_on(db):
     db.create_gate(spec_id=spec.id, task_id=task.id,
                    gate_type=GateType.DESIGN_APPROVAL, prompt_md="review")
 
-    d._process_executing(db, spec)
+    execution._process_executing(db, spec)
 
     assert db.get_task(task.id).status is TaskStatus.BLOCKED_ON_REVIEW
     assert _anomalies(db, spec, "crash_recovery") == []
@@ -116,7 +116,7 @@ def test_a_pending_clarification_counts_as_a_gate(db):
     db.create_gate(spec_id=spec.id, task_id=task.id,
                    gate_type=GateType.CLARIFICATION, prompt_md="infra back?")
 
-    d._process_executing(db, spec)
+    execution._process_executing(db, spec)
 
     assert db.get_task(task.id).status is TaskStatus.BLOCKED_ON_REVIEW
 
@@ -126,10 +126,10 @@ def test_gateless_recovery_spends_the_crash_recovery_budget(db):
     spec = _spec(db)
     task = _task(db, spec, "architect", TaskStatus.BLOCKED_ON_REVIEW)
     for _ in range(settings.MAX_RETRIES):
-        d._process_executing(db, db.get_spec(spec.id))
+        execution._process_executing(db, db.get_spec(spec.id))
         db.update_task_status(task.id, TaskStatus.BLOCKED_ON_REVIEW)
 
-    d._process_executing(db, db.get_spec(spec.id))
+    execution._process_executing(db, db.get_spec(spec.id))
 
     assert db.get_spec(spec.id).status is SpecStatus.FAILED
 
@@ -144,7 +144,7 @@ def test_a_short_task_list_is_completed_not_marked_done(db, monkeypatch):
     spec = _spec(db)
     _task(db, spec, "architect", TaskStatus.DONE)
 
-    d._process_executing(db, spec)
+    execution._process_executing(db, spec)
 
     tasks = db.list_tasks_for_spec(spec.id)
     assert [t.role for t in tasks] == ["architect", "implementer", "reviewer"]
@@ -163,7 +163,7 @@ def test_a_complete_task_list_still_finishes(db, monkeypatch):
     for role in ("architect", "implementer", "reviewer"):
         _task(db, spec, role, TaskStatus.DONE)
 
-    d._process_executing(db, spec)
+    execution._process_executing(db, spec)
 
     assert db.get_spec(spec.id).status is SpecStatus.DONE
     assert delivered == [spec.id]
@@ -175,7 +175,7 @@ def test_tasks_that_do_not_line_up_with_the_plan_are_left_alone(db, monkeypatch)
     spec = _spec(db)
     _task(db, spec, "reviewer", TaskStatus.DONE)
 
-    d._process_executing(db, spec)
+    execution._process_executing(db, spec)
 
     assert len(db.list_tasks_for_spec(spec.id)) == 1
     assert db.get_spec(spec.id).status is SpecStatus.DONE
@@ -189,7 +189,7 @@ def test_a_role_no_agent_runs_fails_the_spec_at_bootstrap(db):
     spec = _spec(db, {"phases": [{"name": "design", "role": "architect"},
                                  {"name": "qa", "role": "tester"}]})
 
-    d._process_executing(db, spec)
+    execution._process_executing(db, spec)
 
     assert db.get_spec(spec.id).status is SpecStatus.FAILED
     assert db.list_tasks_for_spec(spec.id) == []
@@ -207,7 +207,7 @@ def test_bootstrap_creates_every_task_or_none(db, monkeypatch):
     monkeypatch.setattr(db, "create_task", second_one_fails)
 
     with pytest.raises(RuntimeError):
-        d._process_executing(db, spec)
+        execution._process_executing(db, spec)
 
     assert db.list_tasks_for_spec(spec.id) == []
 

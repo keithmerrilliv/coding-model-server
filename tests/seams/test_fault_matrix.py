@@ -23,6 +23,7 @@ from coding_model_autonomous import (
     EventKind, GateType, SpecStatus, TaskStatus,
 )
 from coding_model_autonomous import outcome as _outcome
+from coding_model_autonomous import test_runner
 
 from seam_fakes import (
     CollectionError, Down, Empty, Hang, Inconclusive, MissingChoices,
@@ -513,7 +514,7 @@ class TestRunnerFaults:
         produced and never consumed. It heads the build output now, so it is
         on the code-review gate a human reads and on the TEST_RAN row."""
         from seam_fakes import TestOutcome
-        marker = d.test_runner.RECONSTRUCTION_MARKER
+        marker = test_runner.RECONSTRUCTION_MARKER
         spec = _impl_ready(db, model, runner)
         model.script("implementer", Reply(implementer_reply()))
         runner.then(TestOutcome(False, (
@@ -836,7 +837,6 @@ class TestCrashRecovery:
         impl = db.list_tasks_for_spec_by_role(spec.id, "implementer")[0]
         for n in range(1, 7):
             db.update_task_status(impl.id, TaskStatus.RUNNING)
-            import coding_model_server.orchestrator_daemon as d
             d.tick(db)
             fresh = db.get_task(impl.id)
             if n <= 5:
@@ -1406,7 +1406,7 @@ class TestExistingTestRegression:
 
     def _outcome(self, existing_failed: bool):
         from seam_fakes import TestOutcome
-        header = (f"{d.test_runner.EXISTING_TESTS_MARKER} mode=imports selected=1 "
+        header = (f"{test_runner.EXISTING_TESTS_MARKER} mode=imports selected=1 "
                   "for edited pkg.mod: tests/test_existing.py")
         lines = [header, "collected 3 items", "",
                  f"{TEST_PATH}::test_a PASSED", f"{TEST_PATH}::test_b PASSED",

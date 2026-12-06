@@ -17,7 +17,7 @@ import logging
 
 import pytest
 
-import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import execution
 from coding_model_server.daemon import architect_stage
 from coding_model_server.daemon import reviewer_stage
 from coding_model_server.daemon import planning
@@ -124,7 +124,7 @@ def test_crash_recoveries_survive_a_long_run_of_later_events(db, architect):
     for i in range(40):
         db.record_event(EventKind.AGENT_RAN, spec_id=spec.id, task_id=task.id,
                         payload={"role": "architect", "agent": "x", "n": i})
-    assert d._crash_recoveries_used(db, spec.id, task.id) == 3
+    assert execution._crash_recoveries_used(db, spec.id, task.id) == 3
 
 
 # ── free harness retries (DEV-404) ───────────────────────────────────────────
@@ -168,7 +168,7 @@ def test_the_harness_cap_holds_across_the_retry_wipe(db, reviewing):
 def test_every_loop_counts_through_the_one_counter():
     """One cap path (DEV-838): no loop reads its own events by hand."""
     import inspect
-    for fn in (planning._planner_no_verdict, d._crash_recoveries_used,
+    for fn in (planning._planner_no_verdict, execution._crash_recoveries_used,
                architect_stage._testability_rounds_used, reviewer_stage._harness_retry):
         src = inspect.getsource(fn)
         assert "count_own_records" in src, fn.__name__

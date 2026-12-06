@@ -13,12 +13,12 @@ from unittest import mock
 
 import pytest
 
-import coding_model_server.orchestrator_daemon as d
 from coding_model_server.daemon import build_check
 from coding_model_server.daemon import reviewer_stage
 from coding_model_server.daemon import core
 from coding_model_autonomous.models import EventKind, SpecStatus
 from coding_model_server.daemon.build_check import _record_tested_manifest
+from coding_model_autonomous import delivery
 
 
 class TestRecordTestedManifest:
@@ -215,12 +215,12 @@ def spec_task(db):
     (spec_dir / "design.md").write_text("# design\n")
     (spec_dir / "Sources").mkdir()
     (spec_dir / "Sources" / "A.swift").write_text("struct A {}\n")
-    (spec_dir / d.delivery.TESTED_MANIFEST).write_text(json.dumps(PRIOR))
+    (spec_dir / delivery.TESTED_MANIFEST).write_text(json.dumps(PRIOR))
     return db.get_spec(spec.id), db.get_task(task.id), spec_dir
 
 
 def _manifest(spec_dir: Path) -> dict:
-    return json.loads((spec_dir / d.delivery.TESTED_MANIFEST).read_text())
+    return json.loads((spec_dir / delivery.TESTED_MANIFEST).read_text())
 
 
 class TestPreGateBuildCheckManifest:

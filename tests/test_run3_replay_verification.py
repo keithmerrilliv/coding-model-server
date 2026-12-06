@@ -14,13 +14,13 @@ import pathlib
 
 import pytest
 
-import coding_model_server.orchestrator_daemon as d
 from coding_model_server.daemon import implementer_stage
 from coding_model_server.daemon import synthesis_stage
 from coding_model_server.daemon import reviewer_stage
 from coding_model_server.daemon import build_feedback
 from coding_model_autonomous import outcome as _outcome
 from coding_model_autonomous.models import SpecStatus, TaskStatus
+from coding_model_autonomous import diagnostics
 
 RUN3 = pathlib.Path("var/tasks_db/specs/spec_cc7dd609")
 RETRIES = RUN3 / "retry_history"
@@ -148,7 +148,7 @@ def test_run3_synthesis_output_is_recognised_as_a_build_failure():
     text = out.read_text()
     reason = reviewer_stage._detect_build_failure(text, "swift_test", False)
     assert reason is not None, "the real synthesis failure must be repair-eligible"
-    assert d._test_pass_rate(text) is None, "no runner summary — the old gate"
+    assert diagnostics.pass_rate(text) is None, "no runner summary — the old gate"
     # the two type errors that ended run 3
     assert "Int64" in text
 

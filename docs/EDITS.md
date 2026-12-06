@@ -8,9 +8,9 @@ place, and what happens when it cannot.
 
 The code is in two places. `coding_model_autonomous/apply_edits.py` is pure:
 it parses and applies, reads no files and logs nothing. The daemon decides
-which files are editable and routes failures (`_resolve_edit_mode_response`,
-`_generate_one_file` and `_route_unappliable_edits` in
-`orchestrator_daemon.py`). The prompt text the model sees is
+which files are editable and routes failures (`_resolve_edit_mode_response`
+and `_generate_one_file` in `coding_model_server/daemon/code_generation.py`,
+`_route_unappliable_edits` in `daemon/implementer_stage.py`). The prompt text the model sees is
 `IMPLEMENTER_EDIT_MODE_INSTRUCTIONS` and `PER_FILE_EDIT_MODE_INSTRUCTIONS` in
 `prompts.py`.
 
