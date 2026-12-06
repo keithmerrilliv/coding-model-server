@@ -283,6 +283,12 @@ _GIT_SAFE_GLOBAL_OPTIONS = frozenset({
 # diff/log/show write a file; --open-files-in-pager makes grep run a program.
 _GIT_REFUSED_LONG_OPTIONS = ('output', 'open-files-in-pager')
 
+_GIT_REMOTE_READ_WORDS = frozenset({'show', 'get-url'})
+# Flags that make `git branch`/`git tag` list (a positional is then a pattern).
+_GIT_REF_LIST_FLAGS = frozenset({'-l', '-a', '-r', '-v', '-vv', '--contains',
+                                 '--no-contains', '--merged', '--no-merged',
+                                 '--points-at', '--show-current'})
+
 # Per-subcommand flags that delete or overwrite refs: (long names, short letters).
 _GIT_DESTRUCTIVE_FLAGS = {
     'branch': (('delete', 'force'), 'dDfMC'),
@@ -326,6 +332,19 @@ def _git_refusal(argv):
         positionals = [a for a in rest if not a.startswith('-')]
         if any(f not in _GIT_CONFIG_READ_FLAGS for f in flags) or len(positionals) > 1:
             return "'git config' auto-approves only read forms (--get*/--list/one key)"
+    if subcommand == 'remote':
+        # Reads are bare `remote`, `remote -v`, `remote show`, `remote get-url`;
+        # add/set-url/rename/remove/prune change where fetches and pushes go.
+        words = [a for a in rest if not a.startswith('-')]
+        if words and words[0] not in _GIT_REMOTE_READ_WORDS:
+            return f"'git remote {words[0]}' changes the repository's remotes"
+    if subcommand in ('branch', 'tag'):
+        # A bare name creates a ref; only the listing forms are reads.
+        names = [a for a in rest if not a.startswith('-')]
+        listing = any(a in _GIT_REF_LIST_FLAGS or _long_option_is(a, ('list',))
+                      for a in rest)
+        if names and not listing:
+            return f"'git {subcommand} {names[0]}' creates a ref"
     longs, shorts = _GIT_DESTRUCTIVE_FLAGS.get(subcommand, ((), ''))
     for tok in rest:
         if tok == '--':

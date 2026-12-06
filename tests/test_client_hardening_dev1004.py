@@ -353,3 +353,31 @@ def test_agentic_context_keeps_identifiers():
     assert '"CONFIDENTIAL"' in cleaned
     assert "<<<CONFIDENCE>>>" not in cleaned
     assert ctx.confidence.update_from_response("<<<CONFIDENCE>>>70") is True
+
+
+# ── git remote / branch / tag writes (review follow-up) ─────────────────────
+
+@pytest.mark.parametrize("cmd", [
+    "git remote add evil https://example.invalid/x.git",
+    "git remote set-url origin https://example.invalid/x.git",
+    "git remote rename origin old",
+    "git remote remove origin",
+    "git remote prune origin",
+    "git branch newbranch",
+    "git tag v9.9.9",
+])
+def test_git_ref_and_remote_writes_do_not_auto_approve(cmd):
+    from coding_model_server.tool_handlers.safety import _is_auto_approvable_command
+    ok, _reason = _is_auto_approvable_command(cmd)
+    assert not ok
+
+
+@pytest.mark.parametrize("cmd", [
+    "git remote", "git remote -v", "git remote show origin", "git remote get-url origin",
+    "git branch", "git branch -a", "git branch --list 'DEV-*'", "git branch -l 'DEV-*'",
+    "git branch --contains HEAD", "git tag", "git tag -l 'v0.*'", "git tag --list",
+])
+def test_git_ref_and_remote_reads_still_auto_approve(cmd):
+    from coding_model_server.tool_handlers.safety import _is_auto_approvable_command
+    ok, reason = _is_auto_approvable_command(cmd)
+    assert ok, reason
