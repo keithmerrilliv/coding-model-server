@@ -155,6 +155,27 @@ class TestDisposeNoVerdict:
         assert "transport ×6" in gates[0].prompt_md and "no retry was charged" in gates[0].prompt_md
         assert db.get_spec(spec.id).status == SpecStatus.EXECUTING
 
+    def test_approved_park_resets_the_count(self, db, spec_tasks):
+        """DEV-1004 (BUG-6): approving the infrastructure gate leaves the
+        retry count where it was, so the count must restart at the park —
+        one transient failure after the approval is not a new park."""
+        spec, impl, _ = spec_tasks
+        f = classify_exception(requests.ConnectionError("down"), role="implementer")
+        for _ in range(6):
+            d = dispose(db, spec, db.get_task(impl.id), f, hooks())
+        assert d.action == "park"
+        (gate,) = db.list_gates_for_spec(spec.id, GateType.CLARIFICATION)
+        db.respond_to_gate(gate.id, "approved", notes="runner is back",
+                           responded_by=("human", "operator"))
+        db.update_task_status(impl.id, TaskStatus.PENDING)
+        d = dispose(db, spec, db.get_task(impl.id), f, hooks())
+        assert d.action == "requeue" and d.consecutive == 1
+        assert len(db.list_gates_for_spec(spec.id, GateType.CLARIFICATION)) == 1
+        # ...and the cap still binds after the approval.
+        for _ in range(4):
+            assert dispose(db, spec, db.get_task(impl.id), f, hooks()).action == "requeue"
+        assert dispose(db, spec, db.get_task(impl.id), f, hooks()).action == "park"
+
     def test_count_resets_when_retry_count_advances(self, db, spec_tasks):
         spec, impl, _ = spec_tasks
         f = classify_exception(requests.ConnectionError("down"), role="implementer")
