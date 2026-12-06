@@ -49,9 +49,6 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 from unittest import mock
-from coding_model_autonomous import _http
-from coding_model_server.daemon import reviewer_stage
-from coding_model_server.daemon import synthesis_stage
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "src"))
@@ -313,9 +310,12 @@ def replay(syn: Synthesis, agent: str, scratch: Path, *,
            prompt_only: bool = False, archive_db: Path = ARCHIVE_DB,
            archive_specs: Path = ARCHIVE_SPECS) -> dict:
     """Replay *syn* through *agent*; return the JSONL row."""
-    from coding_model_server.daemon import core
-    from coding_model_autonomous import test_runner
+    # Imported here, not at module level: settings read the environment at
+    # import time, so these must come after load_env() (DEV-978 found the
+    # module-level form sending unauthenticated requests).
+    from coding_model_autonomous import _http, test_runner
     from coding_model_autonomous.db import Database
+    from coding_model_server.daemon import core, reviewer_stage, synthesis_stage
 
     row: dict = {"spec": syn.spec_id, "agent": agent,
                  "archived": {"agent": syn.agent, "verdict": syn.archived_verdict,
