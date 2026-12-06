@@ -13,6 +13,7 @@ Now each watchdog thread is bound to a generation token: shutdown bumps it
 to invalidate the incumbent, and _start_watchdog ALWAYS binds a fresh
 thread to a fresh generation instead of trusting a possibly-dying survivor.
 """
+import threading
 import time
 from unittest import mock
 
@@ -118,3 +119,72 @@ def test_in_flight_reservation_defers_the_kill(monkeypatch):
     assert mgr.last_request_time > time.time() - 5, (
         "in-flight work must refresh the idle clock"
     )
+
+
+class _InterleavingLock:
+    """A real lock whose watchdog-side acquire first runs ``before``.
+
+    The watchdog reaches its idle verdict under self.lock, drops it, then
+    takes _swap_lock non-blocking; ``before`` stands in for a request that
+    lands in exactly that gap.
+    """
+
+    def __init__(self, before):
+        self._lock = threading.Lock()
+        self._before = before
+
+    def acquire(self, blocking=True):
+        if not blocking and self._before is not None:
+            hook, self._before = self._before, None
+            hook()
+        return self._lock.acquire(blocking)
+
+    def release(self):
+        self._lock.release()
+
+    def __enter__(self):
+        self._lock.acquire()
+        return self
+
+    def __exit__(self, *a):
+        self._lock.release()
+
+
+def test_a_reservation_between_verdict_and_kill_saves_the_child(monkeypatch):
+    calls = {"n": 0}
+
+    def _sleep(_s):
+        calls["n"] += 1
+        if calls["n"] > 1:
+            raise TimeoutError("stop loop")
+
+    monkeypatch.setattr(llama_server.time, "sleep", _sleep)
+    mgr = _running_manager()
+    mc = {"path": "/models/m.gguf", "n_ctx": 1024}
+    mgr.current_runtime_signature = mgr._runtime_signature(mc)
+    mgr._watchdog_generation = 1
+    mgr._shutdown_unlocked = mock.Mock()
+    # The real fast path of ensure_running: same model, live child, so it
+    # reserves a slot for its request and returns.
+    mgr._swap_lock = _InterleavingLock(
+        lambda: mgr.ensure_running(mc, agent_id="a", reserve_slot=True))
+
+    try:
+        mgr._idle_watchdog(gen=1)
+    except TimeoutError:
+        pass
+
+    assert mgr._active_requests == 1, "the fast path must have reserved"
+    mgr._shutdown_unlocked.assert_not_called()
+
+
+def test_an_untouched_idle_child_is_still_unloaded_after_the_recheck(monkeypatch):
+    monkeypatch.setattr(llama_server.time, "sleep", lambda s: None)
+    mgr = _running_manager()
+    mgr._watchdog_generation = 1
+    mgr._shutdown_unlocked = mock.Mock()
+    mgr._swap_lock = _InterleavingLock(lambda: None)
+
+    mgr._idle_watchdog(gen=1)
+
+    mgr._shutdown_unlocked.assert_called_once()

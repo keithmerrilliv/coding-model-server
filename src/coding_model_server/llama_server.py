@@ -1443,16 +1443,34 @@ class LlamaServerManager:
                     continue
                 idle = time.time() - self.last_request_time
                 should_kill = idle >= self.IDLE_TIMEOUT
+                seen_proc = self.process
+                seen_last = self.last_request_time
             if should_kill:
-                logger.info(
-                    "llama-server idle for %.0fs, shutting down to free resources",
-                    idle,
-                )
+                still_idle = False
                 if self._swap_lock.acquire(blocking=False):
                     try:
-                        self._shutdown_unlocked()
+                        # The idle verdict was reached without _swap_lock, so a
+                        # fast-path ensure_running may have reserved a slot on
+                        # this child since. It cannot now (it needs _swap_lock),
+                        # so one re-check under the lock makes the kill safe.
+                        with self.lock:
+                            still_idle = (
+                                gen == self._watchdog_generation
+                                and self._state == _STATE_RUNNING
+                                and self.process is seen_proc
+                                and self._active_requests == 0
+                                and self.last_request_time == seen_last
+                            )
+                        if still_idle:
+                            logger.info(
+                                "llama-server idle for %.0fs, shutting down to "
+                                "free resources", idle,
+                            )
+                            self._shutdown_unlocked()
                     finally:
                         self._swap_lock.release()
+                    if not still_idle:
+                        continue  # used again meanwhile; keep watching
                 else:
                     logger.info(
                         "Swap in progress — watchdog deferring to ensure_running"
