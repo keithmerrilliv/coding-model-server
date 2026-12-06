@@ -277,3 +277,45 @@ def test_only_xcodebuild_can_run_on_a_device():
     local.assert_not_called()
     assert passed is False
     assert tr.is_device_unavailable(output)
+
+
+# ── the device runs only what the code-review gate approved (DEV-1004) ──────
+
+def test_device_leg_leaves_out_the_reviewers_files(db, with_device):
+    """The reviewer writes its tests after the code-review gate. They run on
+    the sandboxed macOS leg; the unsandboxed device leg must not run them."""
+    spec, task, spec_dir = with_device
+    rt, _ = _run(db, spec, task, spec_dir,
+                 [(True, MAC_PASS), (True, "** TEST SUCCEEDED ** on device")])
+    first, second = rt.call_args_list
+    assert not first.kwargs.get("unapproved_paths")
+    unapproved = second.kwargs["unapproved_paths"]
+    assert "ElectricSheepTests/ThingTests.swift" in unapproved
+    assert "Sources/Thing.swift" not in unapproved
+
+
+def test_dispatch_does_not_send_unapproved_paths():
+    sent = {}
+
+    class _Resp:
+        status_code = 200
+
+        @staticmethod
+        def json():
+            return {"passed": True, "output": "ok", "on_device": True}
+
+    def _post(url, json=None, headers=None, timeout=None):
+        sent["paths"] = [f["path"] for f in json["patch_files"]]
+        return _Resp()
+
+    files = [{"path": "Sources/Thing.swift", "content": "x"},
+             {"path": "ElectricSheepTests/ThingTests.swift", "content": "t"}]
+    with mock.patch.object(tr, "MAC_RUNNER_API_KEY", "k"), \
+            mock.patch.object(tr, "MAC_RUNNER_URL", "http://runner"), \
+            mock.patch.object(tr, "_log_runner_version"), \
+            mock.patch.object(tr, "_collect_patch_files", return_value=(files, None)), \
+            mock.patch.object(tr._SESSION, "post", side_effect=_post):
+        tr.run_tests(mock.MagicMock(name="spec_dir"), framework="xcodebuild_test",
+                     repo="es", scheme="ES", on_device=True, destination=DEVICE,
+                     unapproved_paths=["ElectricSheepTests/ThingTests.swift"])
+    assert sent["paths"] == ["Sources/Thing.swift"]

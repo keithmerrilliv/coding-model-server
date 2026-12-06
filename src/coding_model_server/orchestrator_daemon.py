@@ -5736,9 +5736,10 @@ def _run_device_leg(db: Database, spec: Spec, task, spec_dir, framework,
                     macos_output: str) -> "tuple[bool, str]":
     """Re-run the passing suite on the attached device (DEV-850).
 
-    Only the reviewer reaches this, and the reviewer runs only after a human
-    approved the code at the code-review gate. That ordering is what makes it
-    acceptable for the runner to execute the code on the device unsandboxed.
+    The runner executes this unsandboxed, which is acceptable only for code a
+    human approved at the code-review gate. The reviewer's own files are
+    written after that gate, so they are not sent: the device runs what was
+    approved, and the reviewer's tests run only on the sandboxed macOS leg.
     Metal API validation is on for the run, so misuse the macOS leg tolerates
     (the simulator and the Mac's driver are lenient) fails here.
 
@@ -5749,7 +5750,12 @@ def _run_device_leg(db: Database, spec: Spec, task, spec_dir, framework,
     """
     device_strategy = {k: v for k, v in test_strategy.items()
                        if k != "device_destination"}
-    device_strategy.update(destination=destination, on_device=True)
+    ledger = ArtifactLedger.open(db, spec, spec_dir)
+    unapproved = sorted(
+        p for p in ledger.landed_paths(roles=("reviewer",))
+        if (e := ledger.producer(p)) is not None and e.role == "reviewer")
+    device_strategy.update(destination=destination, on_device=True,
+                           unapproved_paths=unapproved)
     passed, output = _run_tests_with_guard(
         spec.id, spec_dir, framework, device_strategy,
         output_label="Device leg test runner output:",

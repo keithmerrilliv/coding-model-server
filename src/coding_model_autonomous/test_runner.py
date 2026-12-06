@@ -1491,8 +1491,14 @@ def _run_mac_runner_tests(
     skip_filter: Optional[str] = None,
     protected_paths: Optional[list] = None,
     on_device: bool = False,
+    unapproved_paths: Optional[list] = None,
 ) -> tuple[bool, str]:
-    """Dispatch swift_test / xcodebuild_test to the Mac runner over HTTP."""
+    """Dispatch swift_test / xcodebuild_test to the Mac runner over HTTP.
+
+    *unapproved_paths* are workspace files written after the code-review
+    gate; they are not sent, so the worktree keeps base_ref's version (or
+    nothing) at each.
+    """
     if not MAC_RUNNER_API_KEY:
         return False, (
             "MAC_RUNNER_API_KEY is not set on the orchestrator. Configure "
@@ -1508,6 +1514,9 @@ def _run_mac_runner_tests(
     patch_files, err = _collect_patch_files(spec_dir)
     if err:
         return False, err
+    if unapproved_paths:
+        unapproved = set(unapproved_paths)
+        patch_files = [f for f in patch_files if f["path"] not in unapproved]
 
     # DEV-427: files the spec declares off-limits are never sent, so the
     # worktree keeps the base_ref version of each.
@@ -1895,6 +1904,7 @@ def run_tests(
             skip_filter=framework_opts.get("skip_filter"),
             protected_paths=framework_opts.get("protected_paths"),
             on_device=bool(framework_opts.get("on_device")),
+            unapproved_paths=framework_opts.get("unapproved_paths"),
         )
     else:
         passed, output = _run_local_tests(spec_dir, framework, effective_timeout,
