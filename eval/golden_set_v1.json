@@ -1,0 +1,523 @@
+{
+ "version": 1,
+ "frozen_on": "2026-12-06",
+ "ticket": "DEV-978",
+ "definition": "near_miss: the attempt after a 'does not compile' rejection whose build output shows 1-2 compiler errors (deduplicated by file, line, message) in one file; done_first: retry 0 of a DONE spec, from its approved design. Pass = the pipeline's pre-gate build check passes.",
+ "archive": "var/tasks_db/tasks.sqlite",
+ "cases": [
+  {
+   "kind": "near_miss",
+   "spec_id": "spec_87747f8c",
+   "retry": 1,
+   "framework": "pytest",
+   "repo": "coding-model-server",
+   "archived_agent": "implementer",
+   "archived_outcome": "rejected:compile",
+   "cutoff": "2026-09-08T08:48:39.125582+00:00",
+   "snapshot": "var/tasks_db/specs/spec_87747f8c/retry_history/retry_0",
+   "errors": [
+    [
+     "",
+     0,
+     "ModuleNotFoundError: No module named 'src.coding_model_autonomous.executor'"
+    ]
+   ],
+   "gate_id": "gate_9a070502"
+  },
+  {
+   "kind": "near_miss",
+   "spec_id": "spec_87747f8c",
+   "retry": 2,
+   "framework": "pytest",
+   "repo": "coding-model-server",
+   "archived_agent": "deep_implementer",
+   "archived_outcome": "rejected:compile",
+   "cutoff": "2026-09-08T08:51:14.162281+00:00",
+   "snapshot": "var/tasks_db/specs/spec_87747f8c/retry_history/retry_1",
+   "errors": [
+    [
+     "",
+     0,
+     "ModuleNotFoundError: No module named 'src.coding_model_autonomous.executor'"
+    ]
+   ],
+   "gate_id": "gate_f47557b5"
+  },
+  {
+   "kind": "near_miss",
+   "spec_id": "spec_87747f8c",
+   "retry": 3,
+   "framework": "pytest",
+   "repo": "coding-model-server",
+   "archived_agent": "moe_implementer",
+   "archived_outcome": "rejected:other",
+   "cutoff": "2026-09-08T08:55:09.225300+00:00",
+   "snapshot": "var/tasks_db/specs/spec_87747f8c/retry_history/retry_2",
+   "errors": [
+    [
+     "",
+     0,
+     "ModuleNotFoundError: No module named 'src.coding_model_autonomous.models'"
+    ]
+   ],
+   "gate_id": "gate_7ce08e1f"
+  },
+  {
+   "kind": "near_miss",
+   "spec_id": "spec_59545b83",
+   "retry": 1,
+   "framework": "pytest",
+   "repo": "coding-model-server",
+   "archived_agent": "deep_implementer",
+   "archived_outcome": "rejected:compile",
+   "cutoff": "2026-09-11T06:03:42.360615+00:00",
+   "snapshot": "var/tasks_db/specs/spec_59545b83/retry_history/retry_0",
+   "errors": [
+    [
+     "",
+     0,
+     "NameError: name 'pytest' is not defined"
+    ]
+   ],
+   "gate_id": "gate_fb6701a9"
+  },
+  {
+   "kind": "near_miss",
+   "spec_id": "spec_59545b83",
+   "retry": 2,
+   "framework": "pytest",
+   "repo": "coding-model-server",
+   "archived_agent": "moe_implementer",
+   "archived_outcome": "rejected:other",
+   "cutoff": "2026-09-11T06:05:27.384019+00:00",
+   "snapshot": "var/tasks_db/specs/spec_59545b83/retry_history/retry_1",
+   "errors": [
+    [
+     "",
+     0,
+     "ImportError: cannot import name 'REFUSED_PLACEHOLDER' from 'coding_model_autonomous.workspace' (/home/keith-merrill/Dev/coding-model-server/var/tasks_db/specs/spec_59545b83/.repo_overlay/src/coding_model_autonomous/workspace.py)"
+    ]
+   ],
+   "gate_id": "gate_94093c36"
+  },
+  {
+   "kind": "near_miss",
+   "spec_id": "spec_59545b83",
+   "retry": 5,
+   "framework": "pytest",
+   "repo": "coding-model-server",
+   "archived_agent": "deep_implementer",
+   "archived_outcome": "no_gate",
+   "cutoff": "2026-09-11T06:13:57.525431+00:00",
+   "snapshot": "var/tasks_db/specs/spec_59545b83/retry_history/retry_4",
+   "errors": [
+    [
+     "",
+     0,
+     "NameError: name 'REFUSED_PLACEHOLDER' is not defined"
+    ]
+   ],
+   "gate_id": "gate_6928af3a"
+  },
+  {
+   "kind": "near_miss",
+   "spec_id": "spec_f7df9ce0",
+   "retry": 2,
+   "framework": "pytest",
+   "repo": "coding-model-server",
+   "archived_agent": "deep_implementer",
+   "archived_outcome": "rejected:edits",
+   "cutoff": "2026-09-12T08:27:11.782650+00:00",
+   "snapshot": "var/tasks_db/specs/spec_f7df9ce0/retry_history/retry_1",
+   "errors": [
+    [
+     "",
+     0,
+     "SyntaxError: '(' was never closed"
+    ]
+   ],
+   "gate_id": "gate_33a3f8cd"
+  },
+  {
+   "kind": "near_miss",
+   "spec_id": "spec_e6dcee50",
+   "retry": 2,
+   "framework": "pytest",
+   "repo": "coding-model-server",
+   "archived_agent": "deep_implementer",
+   "archived_outcome": "rejected:other",
+   "cutoff": "2026-09-13T13:58:44.445735+00:00",
+   "snapshot": "var/tasks_db/specs/spec_e6dcee50/retry_history/retry_1",
+   "errors": [
+    [
+     "",
+     0,
+     "ImportError: cannot import name 'import_root_hint' from 'coding_model_autonomous.outcome' (/home/keith-merrill/Dev/coding-model-server/var/tasks_db/specs/spec_e6dcee50/.repo_overlay/src/coding_model_autonomous/outcome.py)"
+    ]
+   ],
+   "gate_id": "gate_141aa1ee"
+  },
+  {
+   "kind": "near_miss",
+   "spec_id": "spec_6dfd3223",
+   "retry": 3,
+   "framework": "pytest",
+   "repo": "coding-model-server",
+   "archived_agent": "moe_implementer",
+   "archived_outcome": "rejected:other",
+   "cutoff": "2026-09-15T04:36:31.710932+00:00",
+   "snapshot": "var/tasks_db/specs/spec_6dfd3223/retry_history/retry_2",
+   "errors": [
+    [
+     "",
+     0,
+     "ImportError: cannot import name 'TERMINAL_SPEC_STATUSES' from 'coding_model_autonomous.db' (/home/keith-merrill/Dev/coding-model-server/var/tasks_db/specs/spec_6dfd3223/.repo_overlay/src/coding_model_autonomous/db.py)"
+    ]
+   ],
+   "gate_id": "gate_23cef1fa"
+  },
+  {
+   "kind": "near_miss",
+   "spec_id": "spec_6dfd3223",
+   "retry": 5,
+   "framework": "pytest",
+   "repo": "coding-model-server",
+   "archived_agent": "moe_implementer",
+   "archived_outcome": "rejected:other",
+   "cutoff": "2026-09-15T04:52:02.122815+00:00",
+   "snapshot": "var/tasks_db/specs/spec_6dfd3223/retry_history/retry_4",
+   "errors": [
+    [
+     "",
+     0,
+     "ImportError: cannot import name 'TERMINAL_SPEC_STATUSES' from 'coding_model_autonomous.db' (/home/keith-merrill/Dev/coding-model-server/var/tasks_db/specs/spec_6dfd3223/.repo_overlay/src/coding_model_autonomous/db.py)"
+    ]
+   ],
+   "gate_id": "gate_49cf13db"
+  },
+  {
+   "kind": "near_miss",
+   "spec_id": "spec_d1dbb976",
+   "retry": 1,
+   "framework": "pytest",
+   "repo": "coding-model-server",
+   "archived_agent": "deep_implementer",
+   "archived_outcome": "rejected:other",
+   "cutoff": "2026-09-15T06:05:32.300184+00:00",
+   "snapshot": "var/tasks_db/specs/spec_d1dbb976/retry_history/retry_0",
+   "errors": [
+    [
+     "",
+     0,
+     "ImportError: cannot import name 'seccomp_filter' from 'src.coding_model_autonomous' (unknown location)"
+    ],
+    [
+     "",
+     0,
+     "SyntaxError: invalid syntax"
+    ]
+   ],
+   "gate_id": "gate_2809c628"
+  },
+  {
+   "kind": "near_miss",
+   "spec_id": "spec_d5b74cd6",
+   "retry": 1,
+   "framework": "xcodebuild_test",
+   "repo": "electric-sheep",
+   "archived_agent": "deep_implementer",
+   "archived_outcome": "no_gate",
+   "cutoff": "2026-09-19T01:25:31.241442+00:00",
+   "snapshot": "var/tasks_db/specs/spec_d5b74cd6/retry_history/retry_0",
+   "errors": [
+    [
+     "AudioscapeStateTests.swift",
+     11,
+     "cannot convert value of type 'Bool' to expected argument type 'AVAudioChannelCount' (aka 'UInt32')"
+    ],
+    [
+     "AudioscapeStateTests.swift",
+     11,
+     "incorrect argument label in call (have 'standardFormatWithSampleRate:interleaved:', expected 'standardFormatWithSampleRate:channels:')"
+    ]
+   ],
+   "gate_id": "gate_141c173a"
+  },
+  {
+   "kind": "near_miss",
+   "spec_id": "spec_86fec6ac",
+   "retry": 2,
+   "framework": "xcodebuild_test",
+   "repo": "electric-sheep",
+   "archived_agent": "glimmer_implementer",
+   "archived_outcome": "rejected:compile",
+   "cutoff": "2026-09-19T10:38:56.096401+00:00",
+   "snapshot": "var/tasks_db/specs/spec_86fec6ac/retry_history/retry_1",
+   "errors": [
+    [
+     "AudioLifecycle.swift",
+     176,
+     "reference to member 'stopEngine' cannot be resolved without a contextual type"
+    ]
+   ],
+   "gate_id": "gate_34118ac2"
+  },
+  {
+   "kind": "near_miss",
+   "spec_id": "spec_ffe89fdd",
+   "retry": 2,
+   "framework": "xcodebuild_test",
+   "repo": "electric-sheep",
+   "archived_agent": "glimmer_implementer",
+   "archived_outcome": "no_gate",
+   "cutoff": "2026-09-20T01:37:09.759176+00:00",
+   "snapshot": "var/tasks_db/specs/spec_ffe89fdd/retry_history/retry_1",
+   "errors": [
+    [
+     "HalluRenderer.swift",
+     191,
+     "static member 'maxFramesInFlight' cannot be used on instance of type 'HalluRenderer'"
+    ]
+   ],
+   "gate_id": "gate_a0247f02"
+  },
+  {
+   "kind": "near_miss",
+   "spec_id": "spec_3521ed7e",
+   "retry": 2,
+   "framework": "xcodebuild_test",
+   "repo": "electric-sheep",
+   "archived_agent": "glimmer_implementer",
+   "archived_outcome": "approved",
+   "cutoff": "2026-09-21T09:18:18.628954+00:00",
+   "snapshot": "var/tasks_db/specs/spec_3521ed7e/retry_history/retry_1",
+   "errors": [
+    [
+     "AudioManager.swift",
+     102,
+     "call can throw, but it is not marked with 'try' and the error is not handled"
+    ]
+   ],
+   "gate_id": "gate_87ed518c"
+  },
+  {
+   "kind": "near_miss",
+   "spec_id": "spec_b32c6ecc",
+   "retry": 1,
+   "framework": "xcodebuild_test",
+   "repo": "electric-sheep",
+   "archived_agent": "deep_implementer",
+   "archived_outcome": "rejected:compile",
+   "cutoff": "2026-09-22T01:18:32.785680+00:00",
+   "snapshot": "var/tasks_db/specs/spec_b32c6ecc/retry_history/retry_0",
+   "errors": [
+    [
+     "StreamRelayTests.swift",
+     7,
+     "'rethrows' function must take a throwing function argument"
+    ]
+   ],
+   "gate_id": "gate_ee9b9b2f"
+  },
+  {
+   "kind": "near_miss",
+   "spec_id": "spec_b32c6ecc",
+   "retry": 2,
+   "framework": "xcodebuild_test",
+   "repo": "electric-sheep",
+   "archived_agent": "glimmer_implementer",
+   "archived_outcome": "no_gate",
+   "cutoff": "2026-09-22T01:21:32.820362+00:00",
+   "snapshot": "var/tasks_db/specs/spec_b32c6ecc/retry_history/retry_1",
+   "errors": [
+    [
+     "StreamRelayTests.swift",
+     49,
+     "pattern of type 'RelayTestError' cannot match 'RelayTestError?'"
+    ]
+   ],
+   "gate_id": "gate_cb4317e1"
+  },
+  {
+   "kind": "near_miss",
+   "spec_id": "spec_9decc8db",
+   "retry": 1,
+   "framework": "swift_test",
+   "repo": "llab",
+   "archived_agent": "glimmer_implementer",
+   "archived_outcome": "no_gate",
+   "cutoff": "2026-09-27T07:58:19.835152+00:00",
+   "snapshot": "var/tasks_db/specs/spec_9decc8db/retry_history/retry_0",
+   "errors": [
+    [
+     "Tests/LLabStoreTests/USDParserValidationTests.swift",
+     47,
+     "call can throw but is not marked with 'try' (write `try #require(...)`)"
+    ],
+    [
+     "Tests/LLabStoreTests/USDParserValidationTests.swift",
+     53,
+     "call can throw but is not marked with 'try' (write `try #require(...)`)"
+    ]
+   ],
+   "gate_id": "gate_1973a8a6"
+  },
+  {
+   "kind": "near_miss",
+   "spec_id": "spec_e9ee716b",
+   "retry": 5,
+   "framework": "pytest",
+   "repo": "coding-model-server",
+   "archived_agent": "deep_implementer",
+   "archived_outcome": "approved",
+   "cutoff": "2026-09-28T20:14:15.326154+00:00",
+   "snapshot": "var/tasks_db/specs/spec_e9ee716b/retry_history/retry_4",
+   "errors": [
+    [
+     "",
+     0,
+     "SyntaxError: from __future__ imports must occur at the beginning of the file"
+    ]
+   ],
+   "gate_id": "gate_87a55ba4"
+  },
+  {
+   "kind": "done_first",
+   "spec_id": "spec_e3c3979a",
+   "retry": 0,
+   "framework": "swift_test",
+   "repo": "centipede",
+   "archived_agent": "fast_implementer",
+   "archived_outcome": "approved",
+   "cutoff": "2026-12-06T08:51:36.333147+00:00",
+   "snapshot": "var/tasks_db/specs/spec_e3c3979a/retry_history/retry_0",
+   "errors": [],
+   "gate_id": null
+  },
+  {
+   "kind": "done_first",
+   "spec_id": "spec_71e85691",
+   "retry": 0,
+   "framework": "swift_test",
+   "repo": "centipede",
+   "archived_agent": "implementer",
+   "archived_outcome": "approved",
+   "cutoff": "2026-12-06T08:31:25.956266+00:00",
+   "snapshot": "var/tasks_db/specs/spec_71e85691/retry_history/retry_0",
+   "errors": [],
+   "gate_id": null
+  },
+  {
+   "kind": "done_first",
+   "spec_id": "spec_fd559d50",
+   "retry": 0,
+   "framework": "swift_test",
+   "repo": "centipede",
+   "archived_agent": "fast_implementer",
+   "archived_outcome": "approved",
+   "cutoff": "2026-11-04T09:04:34.162994+00:00",
+   "snapshot": "var/tasks_db/specs/spec_fd559d50/retry_history/retry_0",
+   "errors": [],
+   "gate_id": null
+  },
+  {
+   "kind": "done_first",
+   "spec_id": "spec_16e73fec",
+   "retry": 0,
+   "framework": "swift_test",
+   "repo": "centipede",
+   "archived_agent": "implementer",
+   "archived_outcome": "approved",
+   "cutoff": "2026-10-20T08:40:05.513112+00:00",
+   "snapshot": "var/tasks_db/specs/spec_16e73fec/retry_history/retry_0",
+   "errors": [],
+   "gate_id": null
+  },
+  {
+   "kind": "done_first",
+   "spec_id": "spec_a485a8c5",
+   "retry": 0,
+   "framework": "xcodebuild_test",
+   "repo": "electric-sheep",
+   "archived_agent": "ornith",
+   "archived_outcome": "rejected:compile",
+   "cutoff": "2026-12-06T05:00:03.733918+00:00",
+   "snapshot": "var/tasks_db/specs/spec_a485a8c5/retry_history/retry_0",
+   "errors": [],
+   "gate_id": null
+  },
+  {
+   "kind": "done_first",
+   "spec_id": "spec_6a9563d2",
+   "retry": 0,
+   "framework": "xcodebuild_test",
+   "repo": "electric-sheep",
+   "archived_agent": "implementer",
+   "archived_outcome": "rejected:compile",
+   "cutoff": "2026-12-05T22:40:07.114835+00:00",
+   "snapshot": "var/tasks_db/specs/spec_6a9563d2/retry_history/retry_0",
+   "errors": [],
+   "gate_id": null
+  },
+  {
+   "kind": "done_first",
+   "spec_id": "spec_e3ebcc7d",
+   "retry": 0,
+   "framework": "xcodebuild_test",
+   "repo": "electric-sheep",
+   "archived_agent": "fast_implementer",
+   "archived_outcome": "no_gate",
+   "cutoff": "2026-10-22T10:24:54.562962+00:00",
+   "snapshot": "var/tasks_db/specs/spec_e3ebcc7d/retry_history/retry_0",
+   "errors": [],
+   "gate_id": null
+  },
+  {
+   "kind": "done_first",
+   "spec_id": "spec_3ec48e60",
+   "retry": 0,
+   "framework": "swift_test",
+   "repo": "llab",
+   "archived_agent": "implementer",
+   "archived_outcome": "rejected:compile",
+   "cutoff": "2026-11-02T22:23:07.526602+00:00",
+   "snapshot": "var/tasks_db/specs/spec_3ec48e60/retry_history/retry_0",
+   "errors": [],
+   "gate_id": null
+  },
+  {
+   "kind": "done_first",
+   "spec_id": "spec_acd7c282",
+   "retry": 0,
+   "framework": "pytest",
+   "repo": "coding-model-server",
+   "archived_agent": "fast_implementer",
+   "archived_outcome": "approved",
+   "cutoff": "2026-10-29T05:29:15.914431+00:00",
+   "snapshot": "var/tasks_db/specs/spec_acd7c282/retry_history/retry_0",
+   "errors": [],
+   "gate_id": null
+  },
+  {
+   "kind": "done_first",
+   "spec_id": "spec_7ebe6287",
+   "retry": 0,
+   "framework": "pytest",
+   "repo": "coding-model-server",
+   "archived_agent": "fast_implementer",
+   "archived_outcome": "no_gate",
+   "cutoff": "2026-10-28T22:28:15.793686+00:00",
+   "snapshot": "var/tasks_db/specs/spec_7ebe6287/retry_history/retry_0",
+   "errors": [],
+   "gate_id": null
+  }
+ ],
+ "role_tasks": {
+  "file": "scripts/eval_tasks.json",
+  "sha256": "3bfa9d9e9b15c41dddff22cd3b6f5b2bbc2bdb87ee34b9c2ef6bb50df3d228a4",
+  "roles": [
+   "reviewer",
+   "architect"
+  ]
+ }
+}

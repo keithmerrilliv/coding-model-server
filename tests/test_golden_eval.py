@@ -1,0 +1,151 @@
+"""DEV-978: the golden-set instrument's pure parts: case selection's error
+count, the start-from-state workspace, the batch plan and the report."""
+import json
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO / "scripts"))
+
+# replay_implementer loads the live .env at import, as the scripts must; keep
+# it out of every other test in this process (tests/seams/conftest.py does
+# the same for the daemon).
+_env_before = dict(os.environ)
+import eval_report  # noqa: E402
+import eval_repeat  # noqa: E402
+import golden_select  # noqa: E402
+import replay_implementer  # noqa: E402
+for _k in set(os.environ) - set(_env_before):
+    del os.environ[_k]
+
+
+# ── selection ────────────────────────────────────────────────────────────────
+
+def test_swift_errors_dedupe_by_file_line_and_message(tmp_path):
+    (tmp_path / "build_failure.txt").write_text(
+        "/Users/x/worktrees/s-1/App/Thing.swift:12:5: error: missing try\n"
+        "/Users/x/worktrees/s-2/App/Thing.swift:12:5: error: missing try\n"
+        "App/Thing.swift:40:1: error: static member used on instance\n"
+        "App/Thing.swift:41:1: warning: unused value\n")
+    errors = golden_select.build_errors(tmp_path, "xcodebuild_test")
+    assert [(e[1], e[2]) for e in errors] == [(12, "missing try"),
+                                              (40, "static member used on instance")]
+    assert len({e[0] for e in errors}) == 1
+
+
+def test_python_errors_are_the_E_lines(tmp_path):
+    (tmp_path / "build_check_output.txt").write_text(
+        "E   NameError: name 'pytest' is not defined\nE   assert 1 == 2\n")
+    assert golden_select.build_errors(tmp_path, "pytest") == [
+        ("", 0, "NameError: name 'pytest' is not defined")]
+
+
+def test_the_frozen_golden_set_is_well_formed():
+    golden = json.loads((REPO / "eval" / "golden_set_v1.json").read_text())
+    assert golden["version"] == 1
+    kinds = {c["kind"] for c in golden["cases"]}
+    assert kinds == {"near_miss", "done_first"}
+    for c in golden["cases"]:
+        assert c["cutoff"] and c["retry"] >= 0
+        if c["kind"] == "near_miss":
+            assert 1 <= len(c["errors"]) <= 2
+            assert len({e[0] for e in c["errors"]}) == 1
+
+
+# ── start-from-state workspace ──────────────────────────────────────────────
+
+def _archive(tmp_path):
+    spec = tmp_path / "specs" / "spec_x"
+    for i, design in enumerate(["design v0", "design v1"]):
+        snap = spec / "retry_history" / f"retry_{i}"
+        snap.mkdir(parents=True)
+        (snap / "design.md").write_text(design)
+        (snap / "spec.md").write_text("spec")
+        (snap / "ledger.json").write_text(f"ledger after {i}")
+        (snap / "App.swift").write_text(f"attempt {i} code")
+    (spec / "design.md").write_text("design final")
+    return tmp_path / "specs"
+
+
+def test_a_retry_starts_from_the_previous_attempts_inputs(tmp_path):
+    archive = _archive(tmp_path)
+    ws = replay_implementer.build_workspace("spec_x", 2, tmp_path / "ws", archive=archive)
+    assert (ws / "design.md").read_text() == "design v1"
+    assert (ws / "ledger.json").read_text() == "ledger after 1"
+    assert not (ws / "App.swift").exists()                       # cleaned, as the daemon does
+    assert (ws / "retry_history" / "retry_0" / "App.swift").read_text() == "attempt 0 code"
+    assert (ws / "retry_history" / "retry_1").is_dir()
+
+
+def test_a_first_attempt_gets_its_design_but_not_its_own_ledger(tmp_path):
+    archive = _archive(tmp_path)
+    ws = replay_implementer.build_workspace("spec_x", 0, tmp_path / "ws", archive=archive)
+    assert (ws / "design.md").read_text() == "design v0"
+    assert not (ws / "ledger.json").exists()
+    assert not (ws / "retry_history").exists()
+
+
+def test_a_missing_snapshot_is_unreproducible(tmp_path):
+    archive = _archive(tmp_path)
+    with pytest.raises(replay_implementer.rs.Unreproducible):
+        replay_implementer.build_workspace("spec_x", 3, tmp_path / "ws", archive=archive)
+
+
+# ── the batch ────────────────────────────────────────────────────────────────
+
+CASES = [{"spec_id": "spec_a", "retry": 1}, {"spec_id": "spec_b", "retry": 0}]
+
+
+def test_the_plan_runs_agent_by_agent_and_skips_what_is_done():
+    done = {("x", "spec_a:r1", 0)}
+    todo = eval_repeat.plan(["x", "y"], CASES, 2, done)
+    assert [(a, f"{c['spec_id']}:r{c['retry']}", r) for a, c, r in todo][:3] == [
+        ("x", "spec_b:r0", 0), ("x", "spec_a:r1", 1), ("x", "spec_b:r0", 1)]
+    assert [a for a, _, _ in todo] == ["x"] * 3 + ["y"] * 4
+
+
+def test_done_keys_reads_the_output(tmp_path):
+    out = tmp_path / "runs.jsonl"
+    out.write_text(json.dumps({"agent": "x", "case": "spec_a:r1", "run": 0}) + "\nnot json\n")
+    assert eval_repeat.done_keys(out) == {("x", "spec_a:r1", 0)}
+
+
+def test_the_batch_waits_while_a_spec_is_in_flight(monkeypatch):
+    states = [["spec_client"], ["spec_client"], []]
+    monkeypatch.setattr(eval_repeat, "in_flight", lambda: states.pop(0))
+    monkeypatch.setattr(eval_repeat.time, "sleep", lambda s: None)
+    logged = []
+    eval_repeat.wait_until_idle(1, log=logged.append)
+    assert states == [] and len(logged) == 1 and "spec_client" in logged[0]
+
+
+# ── the report ───────────────────────────────────────────────────────────────
+
+def test_wilson_interval():
+    lo, hi = eval_report.wilson(15, 20)
+    assert 0.52 < lo < 0.54 and 0.88 < hi < 0.90
+    assert eval_report.wilson(0, 0) == (0.0, 0.0)
+    assert eval_report.wilson(0, 10)[0] == 0.0
+
+
+def _row(agent, case, result, kind="near_miss", outcome="approved", status="scored", **kw):
+    return {"agent": agent, "case": case, "kind": kind, "status": status, "result": result,
+            "archived": {"outcome": outcome}, "model_s": 60, "wall_s": 70, "tokens": 1000,
+            "failure": None if result == "pass" else "build_or_tests", **kw}
+
+
+def test_summary_counts_only_scored_rows_and_reports_controls():
+    rows = [_row("x", "a:r1", "pass"), _row("x", "b:r1", "fail"),
+            _row("x", "c:r1", None, status="unreproducible"),
+            _row("x", "d:r0", "pass", kind="done_first", outcome="approved"),
+            _row("x", "e:r0", "pass", kind="done_first", outcome="rejected:compile"),
+            _row("__empty__", "a:r1", "fail")]
+    s = eval_report.summarise(rows)
+    assert s["x"]["scored"] == 4 and s["x"]["passed"] == 3 and s["x"]["unreproducible"] == 1
+    assert s["x"]["positive_control"] == {"done_cases": 2, "agree_with_archive": 1}
+    assert s["__empty__"]["passed"] == 0
+    text = eval_report.markdown(s)
+    assert "0/1 passed ✓" in text and "1/2 done-spec runs" in text
