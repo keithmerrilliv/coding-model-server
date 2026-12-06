@@ -1705,9 +1705,15 @@ def _run_owed_delivery(db: Database, spec_id: str) -> None:
                          "artifacts remain in the workspace)", spec_id)
 
 
+# TEST_RAN phases that record what a passing run verified: an attempt's
+# pre-gate build check, and a passing synthesis, which replaces the
+# workspace every earlier check saw.
+_TESTED_MANIFEST_PHASES = ("pre_gate_build_check", "synthesis")
+
+
 def _recorded_artifact_hashes(db: Database, spec_id: str) -> "dict | None":
-    """What the spec's most recent passing build check verified (path →
-    sha256), read from that check's event; None when no check recorded one.
+    """What the spec's most recent passing build check or synthesis verified
+    (path → sha256), read from that run's event; None when none recorded one.
 
     The same map is written to tested_manifest.json in the workspace, but the
     workspace is writable by the code the check runs and the events table is
@@ -1722,7 +1728,7 @@ def _recorded_artifact_hashes(db: Database, spec_id: str) -> "dict | None":
         except (TypeError, ValueError):
             continue
         if (isinstance(payload, dict)
-                and payload.get("phase") == "pre_gate_build_check"
+                and payload.get("phase") in _TESTED_MANIFEST_PHASES
                 and isinstance(payload.get("artifact_hashes"), dict)):
             return payload["artifact_hashes"]
     return None
@@ -6903,6 +6909,15 @@ def _synthesize_or_fail(db: Database, spec: Spec, impl_task, reviewer_task,
         # only because the repository's own file filled the gap.
         ledger = ArtifactLedger.open(db, spec)
         synth_paths = ledger.landed_paths(roles=ATTEMPT_ROLES)
+        # Synthesis wiped the workspace an earlier build check recorded, so
+        # without a record of its own, delivery compares the merged files
+        # against that older attempt's hashes and refuses the release.
+        tested_payload = {"phase": "synthesis", "passed": True,
+                          "retry": impl_task.retry_count}
+        _record_tested_manifest(db.spec_dir(spec.id),
+                                [(p, "") for p in synth_paths], tested_payload)
+        db.record_event(EventKind.TEST_RAN, spec_id=spec.id,
+                        task_id=impl_task.id, payload=tested_payload)
         size_block = ledger.size_block(
             synth_paths, "Synthesized files vs the repository version")
         refused = ledger.recent(roles=("synthesizer", "synthesis_repair"),
