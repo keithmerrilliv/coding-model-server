@@ -406,3 +406,58 @@ def test_conditional_compilation_and_non_swift_are_exempt():
     src = "#if os(macOS)\nstruct S { static let n = 1; func f() -> Int { n } }\n#endif\n"
     assert _static([("S.swift", src)]) == []
     assert _static([("S.py", "static let n = 1")]) == []
+
+
+def test_a_static_shadowed_by_an_instance_member_does_not_fire():
+    """DEV-997: Electric Sheep's HallucinationSimulator at main. A bare
+    `maxParticles` resolves to the instance property, which swiftc accepts."""
+    src = """\
+final class HallucinationSimulator {
+    nonisolated static let maxParticles = 3000
+    var maxParticles: Int { Self.maxParticles }
+    private(set) var particles: [Int] = []
+
+    func spawn() {
+        guard particles.count < maxParticles else { return }
+    }
+}
+"""
+    assert _static([("HallucinationSimulator.swift", src)]) == []
+
+
+def test_a_static_var_beside_a_modified_instance_let_does_not_fire():
+    src = """\
+struct S {
+    static var limit = 3
+    private let limit: Int
+    init() { limit = 4 }
+    func f() -> Int { limit }
+}
+"""
+    assert _static([("S.swift", src)]) == []
+
+
+def test_a_class_var_is_not_an_instance_member():
+    """`class var` is a type member, so it does not stand in for an instance
+    one: the static is still unreachable bare from an instance method."""
+    src = """\
+class R {
+    static let n = 3
+    class var n2: Int { 1 }
+    func f() -> Int { n }
+}
+"""
+    assert [x.line for x in _static([("R.swift", src)])] == [4]
+
+
+def test_an_instance_member_in_another_type_does_not_shadow():
+    src = """\
+class A {
+    static let size = 3
+    func f() -> Int { size }
+}
+struct B {
+    var size: Int
+}
+"""
+    assert [x.line for x in _static([("A.swift", src)])] == [3]

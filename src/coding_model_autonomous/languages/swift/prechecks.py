@@ -320,6 +320,13 @@ _BINDING_KEYWORDS = {"let", "var", "for", "case", "catch", "func", "class",
                      "struct", "enum", "actor", "protocol", "typealias",
                      "associatedtype", "import"}
 _FUNC_KEYWORDS = {"func", "init"}
+# Words that may stand between a member's start and its `let` / `var`, other
+# than `static` / `class`. Walking back over these from `let` / `var` reaches
+# `static` or `class` only on a type member.
+_DECL_MODIFIERS = {"private", "fileprivate", "internal", "public", "open",
+                   "package", "set", "nonisolated", "lazy", "weak",
+                   "unowned", "final", "override", "dynamic", "mutating",
+                   "nonmutating", "required", "convenience", "isolated"}
 
 
 def unqualified_static_member_references(  # noqa: C901
@@ -343,6 +350,7 @@ def unqualified_static_member_references(  # noqa: C901
         kind_of: dict[int, str] = {}     # scope id (token index of '{') -> kind
         parent_of: dict[int, int | None] = {}
         statics: dict[int, set] = {}     # type scope id -> static names
+        instances: dict[int, set] = {}   # type scope id -> instance let/var names
         stack: list[int] = []
         pending: str | None = None
         for i, w in enumerate(words):
@@ -367,7 +375,21 @@ def unqualified_static_member_references(  # noqa: C901
                 name = words[i + 2]
                 if name not in ("{", "}"):
                     statics.setdefault(stack[-1], set()).add(name)
-        if not statics:
+            elif (w in _STATIC_MEMBER_DECL and i + 1 < len(words)
+                  and stack and kind_of.get(stack[-1]) == "type"):
+                j = i - 1
+                while j >= 0 and words[j] in _DECL_MODIFIERS:
+                    j -= 1
+                if j < 0 or words[j] not in ("static", "class"):
+                    name = words[i + 1]
+                    if name not in ("{", "}"):
+                        instances.setdefault(stack[-1], set()).add(name)
+        # A bare name that the same type body also declares as an instance
+        # member resolves to that member, which swiftc accepts (DEV-997:
+        # `static let maxParticles` beside `var maxParticles { Self.maxParticles }`).
+        for sid, names in statics.items():
+            names -= instances.get(sid, set())
+        if not any(statics.values()):
             continue
 
         # Pass 2: walk again, tracking the enclosing type scope and the
