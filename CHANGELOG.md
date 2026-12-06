@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.7.1 — unreleased
+## v0.7.1 — 2026-12-06
 
 The model-refresh release ([DEV-999](https://keith-merrill4.atlassian.net/browse/DEV-999)): `llama-server` moves to upstream v1.1.1, the two CPU-expert reviewer and deep-implementer rungs keep a GPU expert cache, and `moe_implementer` runs Ornith-1.5-122B in place of MiniMax M2.5, which retires with Muse-Glimmer and the eval-only arms. `ornith` gets its publisher's sampling and an edit parser that reads the envelopes it writes, and a pin makes one agent every implementer attempt for measuring it. Around them, a spec can no longer wedge in EXECUTING, the waits that had no bound have one, a VM that never answers says why, and two guards stop rejecting correct code.
 
