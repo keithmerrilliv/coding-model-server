@@ -14,6 +14,7 @@ import json
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import planning
 from coding_model_server.daemon import core
 
 PLAN = {
@@ -214,7 +215,7 @@ def test_the_feedback_no_longer_claims_the_workspace_is_reset(db, spec, retry_ta
 
     def no_fetch(*a, **k):
         raise RuntimeError("no fetch")
-    monkeypatch.setattr(d, "_spec_context", no_fetch)
+    monkeypatch.setattr(planning, "_spec_context", no_fetch)
     d._route_missing_planned_outputs(db, spec, retry_task, "# spec", ["tests/test_mod.py"])
     fb = captured["f"].feedback
     assert "workspace is reset" not in fb

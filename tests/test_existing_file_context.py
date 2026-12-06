@@ -10,6 +10,7 @@ only asks when there is something to ask for.
 import requests
 
 from coding_model_autonomous import test_runner
+from coding_model_server.daemon import planning
 from coding_model_autonomous.executor import (
     EXISTING_FILES_MAX_CHARS,
     build_implementer_message,
@@ -139,8 +140,7 @@ MODIFY_SPEC = """
 
 def _ctx_files(spec, spec_md, extra_paths=(), *, role="implementer"):
     """DEV-632: the fetch is the context stage's; a role selects from it."""
-    from coding_model_server import orchestrator_daemon as od
-    return od._spec_context(None, spec, spec_md, role=role,
+    return planning._spec_context(None, spec, spec_md, role=role,
                             extra_candidates=extra_paths).editable_files
 
 
@@ -193,11 +193,10 @@ def test_plan_gate_allows_a_modify_spec_once_the_files_are_readable(monkeypatch)
     """The DEV-492 guard was a hard stop because the pipeline could not read
     files. Now that it can, the guard must not block the very specs the read
     path exists to enable."""
-    from coding_model_server import orchestrator_daemon as od
     monkeypatch.setattr(
         test_runner, "fetch_repo_files",
         lambda repo, paths, base_ref: ([(p, "content") for p in paths], []))
-    assert od._unreadable_declared_modifications(
+    assert planning._unreadable_declared_modifications(
         _spec(""), "test_strategy:\n  repo: electric-sheep\n", MODIFY_SPEC) == []
 
 
@@ -207,12 +206,11 @@ def test_plan_gate_still_blocks_when_a_file_cannot_be_read(monkeypatch):
     The runner ANSWERED and said the path is not there — a per-path error in
     the shape the real runner returns. (A transport-shaped error is the other
     case: DEV-762 parks on it, see the next test.)"""
-    from coding_model_server import orchestrator_daemon as od
     monkeypatch.setattr(test_runner, "fetch_repo_files",
                         lambda repo, paths, base_ref: (
                             [], [f"{p}: fatal: path '{p}' does not exist in 'main'"
                                  for p in paths]))
-    assert od._unreadable_declared_modifications(
+    assert planning._unreadable_declared_modifications(
         _spec(""), "test_strategy:\n  repo: electric-sheep\n", MODIFY_SPEC
     ) == ["ElectricSheep/ForcingStrategy.swift"]
 
@@ -225,21 +223,19 @@ def test_plan_gate_parks_when_the_runner_is_unreachable_dev762(monkeypatch):
     monkeypatch.setattr(od.time, "sleep", lambda s: None)
     monkeypatch.setattr(test_runner, "fetch_repo_files",
                         lambda repo, paths, base_ref: ([], ["gone"]))
-    with pytest.raises(od.PlanProbeOutage):
-        od._unreadable_declared_modifications(
+    with pytest.raises(planning.PlanProbeOutage):
+        planning._unreadable_declared_modifications(
             _spec(""), "test_strategy:\n  repo: electric-sheep\n", MODIFY_SPEC)
 
 
 def test_plan_gate_still_blocks_without_a_registered_repo():
-    from coding_model_server import orchestrator_daemon as od
-    assert od._unreadable_declared_modifications(
+    assert planning._unreadable_declared_modifications(
         _spec(""), "test_strategy:\n  framework: pytest\n", MODIFY_SPEC
     ) == ["ElectricSheep/ForcingStrategy.swift"]
 
 
 def test_plan_gate_ignores_greenfield_specs():
-    from coding_model_server import orchestrator_daemon as od
-    assert od._unreadable_declared_modifications(
+    assert planning._unreadable_declared_modifications(
         _spec(""), "test_strategy:\n  repo: electric-sheep\n", "no table") == []
 
 

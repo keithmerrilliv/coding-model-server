@@ -61,8 +61,8 @@ def test_an_empty_quarantine_is_not_an_exclusion(raw):
 def test_the_planner_cannot_drop_an_operator_quarantine():
     """A quarantine the operator declared is enforced, not suggested (DEV-573)."""
     import yaml
-    from coding_model_server.orchestrator_daemon import (
-        _overlay_operator_test_strategy)
+    from coding_model_autonomous.test_strategy import (
+        overlay_operator_test_strategy as _overlay_operator_test_strategy)
     spec = """# Spec
 
 ## Test strategy

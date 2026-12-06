@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import budgeting
 from coding_model_autonomous import context as ctx
 from coding_model_autonomous import settings
 from coding_model_server.config import Config
@@ -24,7 +25,7 @@ def _budget(editable_chars: int):
         ctx.Section(ctx.SECTION_PROTECTED, [("p.py", "y" * 20_000)],
                     settings.PROTECTED_FILES_MAX_CHARS),
     ]
-    return d._prompt_budget("spec_t", "architect", fixed_chars=20_000,
+    return budgeting._prompt_budget("spec_t", "architect", fixed_chars=20_000,
                             completion_tokens=8_000, agent="qwen38_architect",
                             sections=sections, candidates=FALLBACKS)
 
@@ -66,7 +67,7 @@ def test_the_daemon_file_itself_now_reaches_an_architect():
     sections = [ctx.Section(ctx.SECTION_EDITABLE,
                             [("src/coding_model_server/orchestrator_daemon.py", src)],
                             settings.EXISTING_FILES_MAX_CHARS)]
-    alloc = d._prompt_budget("spec_t", "architect", fixed_chars=20_000,
+    alloc = budgeting._prompt_budget("spec_t", "architect", fixed_chars=20_000,
                              completion_tokens=8_000, agent="qwen38_architect",
                              sections=sections, candidates=FALLBACKS)
     assert alloc.agent in FALLBACKS

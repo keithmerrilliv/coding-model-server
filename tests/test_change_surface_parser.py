@@ -9,6 +9,7 @@ never hard-stops.
 from types import SimpleNamespace
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import planning
 from coding_model_server.daemon import core
 
 # Run 19's table, verbatim shape (descriptive second column).
@@ -46,10 +47,10 @@ class TestPathRowTier:
 
     def test_run19_table_still_has_no_keyword_declarations(self):
         # The hard-stop tier stays keyword-only (greenfield tables must plan).
-        assert d._declared_file_modifications(RUN19_TABLE) == []
+        assert planning._declared_file_modifications(RUN19_TABLE) == []
 
     def test_keyword_table_declares_only_modify_rows(self):
-        assert d._declared_file_modifications(KEYWORD_TABLE) == [
+        assert planning._declared_file_modifications(KEYWORD_TABLE) == [
             "src/a.py", "src/b.py"]
 
     def test_keyword_rows_also_appear_as_path_rows(self):
@@ -58,7 +59,7 @@ class TestPathRowTier:
 
     def test_prose_without_backticked_table_yields_nothing(self):
         assert d._change_surface_path_rows(PROSE_ONLY) == []
-        assert d._declared_file_modifications(PROSE_ONLY) == []
+        assert planning._declared_file_modifications(PROSE_ONLY) == []
 
     def test_header_and_non_path_cells_excluded(self):
         md = "| `Path` | x |\n|---|---|\n| `notes` | y |\n| `src/f.py` | z |\n"
@@ -70,7 +71,7 @@ class TestPathRowTier:
 
 def _ctx_files(spec, spec_md, extra_paths=(), *, role="implementer"):
     """DEV-632: the fetch is the context stage's; a role selects from it."""
-    return d._spec_context(None, spec, spec_md, role=role,
+    return planning._spec_context(None, spec, spec_md, role=role,
                            extra_candidates=extra_paths).editable_files
 
 

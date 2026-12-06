@@ -13,6 +13,8 @@ from unittest import mock
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import build_feedback
+from coding_model_server.daemon import planning
 from coding_model_autonomous import settings
 from coding_model_autonomous.context import SpecContext
 from coding_model_autonomous.apply_edits import parse_edit_blocks
@@ -150,7 +152,7 @@ def _patch_context(existing):
     """Patch the context stage (DEV-632) for a single-call run: the editable
     section is *existing*, the protected section empty."""
     return (
-        mock.patch.object(d, "_spec_context",
+        mock.patch.object(planning, "_spec_context",
                           return_value=SpecContext.from_files("spec", existing)),
         contextlib.nullcontext(),
     )
@@ -253,7 +255,7 @@ def test_unappliable_edits_route_to_implementer(db):
 
 def test_reemit_instruction_respects_flag():
     with mock.patch.object(settings, "DIFF_BASED_EDITS", False):
-        assert d._reemit_instruction("re-emit ALL files.") == "re-emit ALL files."
+        assert build_feedback._reemit_instruction("re-emit ALL files.") == "re-emit ALL files."
     with mock.patch.object(settings, "DIFF_BASED_EDITS", True):
-        out = d._reemit_instruction("re-emit ALL files.")
+        out = build_feedback._reemit_instruction("re-emit ALL files.")
         assert "SEARCH/REPLACE" in out and "ALL files" not in out

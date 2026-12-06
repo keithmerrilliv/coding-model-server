@@ -11,6 +11,7 @@ from unittest import mock
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import budgeting
 from coding_model_autonomous.models import EventKind, SpecStatus
 
 PLAN = textwrap.dedent("""\
@@ -254,14 +255,14 @@ def test_the_offer_is_withdrawn_when_the_window_has_no_room(db, spec_task):
     a design — so the offer goes away with it."""
     spec, task, spec_dir = spec_task()
     agent = _Agent(DESIGN)
-    real = d._prompt_budget
+    real = budgeting._prompt_budget
 
     def cramped(*a, **kw):
         alloc = real(*a, **kw)
         alloc.input_budget_chars = alloc.section_chars + 10
         return alloc
 
-    with mock.patch.object(d, "_prompt_budget", cramped):
+    with mock.patch.object(budgeting, "_prompt_budget", cramped):
         _run(db, spec, task, spec_dir, agent)
     assert "<<<READ_FILE>>>" not in agent.prompts[0][1]["content"]
 
@@ -278,7 +279,7 @@ def test_a_roomy_window_keeps_the_offer(db, spec_task):
 def test_reads_are_capped_by_the_headroom_not_the_constant(db, spec_task):
     spec, task, spec_dir = spec_task()
     agent = _Agent("<<<READ_FILE>>>ElectricSheep/Bridge+Waves.swift", DESIGN)
-    real = d._prompt_budget
+    real = budgeting._prompt_budget
     cap = d.architect_tools.MIN_USEFUL_CHARS + 1
 
     def tight(*a, **kw):
@@ -286,7 +287,7 @@ def test_reads_are_capped_by_the_headroom_not_the_constant(db, spec_task):
         alloc.input_budget_chars = alloc.section_chars + cap
         return alloc
 
-    with mock.patch.object(d, "_prompt_budget", tight):
+    with mock.patch.object(budgeting, "_prompt_budget", tight):
         _run(db, spec, task, spec_dir, agent)
     ran = _events(db, spec.id, EventKind.AGENT_RAN)[-1]
     assert 0 < ran.payload["tool_chars"] <= cap

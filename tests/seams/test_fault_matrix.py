@@ -16,6 +16,7 @@ from __future__ import annotations
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import budgeting
 from coding_model_autonomous import settings
 from coding_model_autonomous import (
     EventKind, GateType, SpecStatus, TaskStatus,
@@ -1069,7 +1070,7 @@ class TestPromptBudget:
         assert len(synth) == 1, out.reason      # one call, not a shed loop
         call = synth[0]
         est = len(call.messages[-1]["content"]) // 3
-        assert est + call.max_tokens <= d._agent_ctx_limit(call.model)
+        assert est + call.max_tokens <= budgeting._agent_ctx_limit(call.model)
         # Shed, not emptied: the merge still has something to merge.
         assert "y" * 200_000 in call.messages[-1]["content"]
 
@@ -1091,7 +1092,7 @@ class TestPromptBudget:
         assert out.status == SpecStatus.DONE
         call = model.calls_for("implementer")[0]
         est = len(call.messages[-1]["content"]) // 3
-        assert est + call.max_tokens <= d._agent_ctx_limit(call.model)
+        assert est + call.max_tokens <= budgeting._agent_ctx_limit(call.model)
 
 
 # ── planned implement outputs (DEV-645) ──────────────────────────────────────

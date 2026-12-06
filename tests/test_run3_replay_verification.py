@@ -15,6 +15,7 @@ import pathlib
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import build_feedback
 from coding_model_autonomous import outcome as _outcome
 from coding_model_autonomous.models import SpecStatus, TaskStatus
 
@@ -52,7 +53,7 @@ def _build_failures():
 
 def test_run3_had_no_two_consecutive_identical_signatures():
     """Pins why the first implementation was inert — this is the regression."""
-    sigs = [d._diagnostic_messages(t) for _, t in _build_failures()]
+    sigs = [build_feedback._diagnostic_messages(t) for _, t in _build_failures()]
     assert len(sigs) >= 2
     assert all(a != b for a, b in zip(sigs, sigs[1:])), (
         "if this ever becomes false, whole-signature equality would work and "
@@ -61,7 +62,7 @@ def test_run3_had_no_two_consecutive_identical_signatures():
 
 def test_design_caused_diagnostics_persist_across_run3():
     """The signal the fix actually keys on."""
-    msg_sets = [d._diagnostic_messages(t) for _, t in _build_failures()]
+    msg_sets = [build_feedback._diagnostic_messages(t) for _, t in _build_failures()]
     mutating = "'mutating' is not valid on instance methods in classes"
     seen = sum(1 for s in msg_sets if mutating in s)
     assert seen >= 4, f"expected the design's `mutating` defect throughout, saw {seen}"
@@ -75,7 +76,7 @@ def test_consecutive_pairs_share_a_persistent_diagnostic(db):
     fired = 0
     for i, (name, text) in enumerate(failures):
         if i:
-            persistent = d._persistent_diagnostics(db, spec.id, text, lookback=1)
+            persistent = build_feedback._persistent_diagnostics(db, spec.id, text, lookback=1)
             if persistent:
                 fired += 1
         _reject(db, spec.id, text)
@@ -100,7 +101,7 @@ def test_router_fires_on_run3s_second_failure(db):
     # attempt 2 arrives; pick the next one sharing a diagnostic with attempt 1
     shared = None
     for _, text in failures[1:]:
-        if d._diagnostic_messages(text) & d._diagnostic_messages(failures[0][1]):
+        if build_feedback._diagnostic_messages(text) & build_feedback._diagnostic_messages(failures[0][1]):
             shared = text
             break
     assert shared is not None, "run 3 had no adjacent overlap to replay"
@@ -161,7 +162,7 @@ def test_driver_noise_is_not_counted_as_a_diagnostic():
              "error: fatalError\n"
              "error: emit-module command failed with exit code 1 "
              "(use -v to see invocation)\n")
-    assert d._diagnostic_messages(noise) == set()
+    assert build_feedback._diagnostic_messages(noise) == set()
     assert d._attributed_diagnostics(noise) == []
 
 
@@ -189,7 +190,7 @@ def test_two_failures_sharing_only_driver_noise_do_not_route(db):
 
 def test_run3_pairs_share_a_located_diagnostic_after_filtering():
     """The real signal survives the filter — all four transitions."""
-    sets = [d._diagnostic_messages(t) for _, t in _build_failures()]
+    sets = [build_feedback._diagnostic_messages(t) for _, t in _build_failures()]
     shared = [a & b for a, b in zip(sets, sets[1:])]
     assert all(s for s in shared), "every adjacent pair must still share one"
     assert all("fatalError" not in s for s in sets)

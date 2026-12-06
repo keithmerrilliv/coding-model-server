@@ -15,6 +15,7 @@ pipeline has produced, recurring across every implementer in the rotation.
 import pytest
 
 from coding_model_autonomous import executor
+from coding_model_server.daemon import planning
 from coding_model_autonomous.executor import (
     SWIFT_VALUE_SEMANTICS,
     build_architect_message,
@@ -105,7 +106,6 @@ def _spec_with(protected):
 
 def test_protected_paths_are_dropped_from_the_manifest():
     """Run 5's actual manifest: 7 entries, one of them Package.swift."""
-    from coding_model_server import orchestrator_daemon as od
     entries = [_Entry(p) for p in [
         "Sources/CentipedeCore/Field.swift",
         "Sources/CentipedeCore/MushroomField.swift",
@@ -114,7 +114,7 @@ def test_protected_paths_are_dropped_from_the_manifest():
         "Tests/CentipedeCoreTests/SimulationTests.swift",
         "Package.swift",
     ]]
-    kept = od._drop_undeliverable_manifest_entries(
+    kept = planning._drop_undeliverable_manifest_entries(
         _spec_with(["Package.swift",
                     "Sources/CentipedeCore/GameState.swift"]), entries)
     assert [e.path for e in kept] == [
@@ -127,18 +127,16 @@ def test_protected_paths_are_dropped_from_the_manifest():
 
 
 def test_manifest_untouched_when_nothing_is_protected():
-    from coding_model_server import orchestrator_daemon as od
     entries = [_Entry("a.swift"), _Entry("b.swift")]
-    assert od._drop_undeliverable_manifest_entries(_spec_with([]), entries) == entries
+    assert planning._drop_undeliverable_manifest_entries(_spec_with([]), entries) == entries
 
 
 def test_protected_drop_is_logged_not_silent(caplog):
     """_verify_manifest_workspace treats a manifest file missing from the
     workspace as an anomaly (DEV-106); this omission is deliberate and must be
     distinguishable from that."""
-    from coding_model_server import orchestrator_daemon as od
     with caplog.at_level("INFO"):
-        od._drop_undeliverable_manifest_entries(
+        planning._drop_undeliverable_manifest_entries(
             _spec_with(["Package.swift"]),
             [_Entry("a.swift"), _Entry("Package.swift")])
     assert any("Package.swift" in r.getMessage() for r in caplog.records)

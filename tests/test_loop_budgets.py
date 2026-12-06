@@ -18,6 +18,7 @@ import logging
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import planning
 from coding_model_autonomous import outcome as _outcome
 from coding_model_autonomous.models import (
     EventKind, GateType, SpecStatus, TaskStatus,
@@ -50,7 +51,7 @@ def test_planner_no_verdicts_requeue_up_to_the_cap(db, pending_plan):
     cap = _planner_failure().cap
     assert cap is not None and cap >= 1
     for n in range(1, cap + 1):
-        d._planner_no_verdict(db, pending_plan, _planner_failure())
+        planning._planner_no_verdict(db, pending_plan, _planner_failure())
         rows = _classified(db, pending_plan.id)
         assert rows[0]["disposition"] == "requeue"
         assert rows[0]["consecutive"] == n
@@ -61,7 +62,7 @@ def test_planner_no_verdicts_requeue_up_to_the_cap(db, pending_plan):
 def test_planner_no_verdict_past_the_cap_parks_behind_a_gate(db, pending_plan):
     cap = _planner_failure().cap
     for _ in range(cap + 1):
-        d._planner_no_verdict(db, pending_plan, _planner_failure("model down"))
+        planning._planner_no_verdict(db, pending_plan, _planner_failure("model down"))
     rows = _classified(db, pending_plan.id)
     assert rows[0]["disposition"] == "park"
     assert rows[0]["consecutive"] == cap + 1
@@ -79,7 +80,7 @@ def test_an_unreadable_planner_count_is_said_out_loud(db, pending_plan,
         raise RuntimeError("disk I/O error")
     monkeypatch.setattr(db, "list_events_by_kind", boom)
     with caplog.at_level(logging.WARNING, logger="orchestrator"):
-        d._planner_no_verdict(db, pending_plan, _planner_failure())
+        planning._planner_no_verdict(db, pending_plan, _planner_failure())
     assert "NOT enforced" in caplog.text
     assert db.get_spec(pending_plan.id).status is SpecStatus.PENDING_PLAN
 
@@ -165,7 +166,7 @@ def test_the_harness_cap_holds_across_the_retry_wipe(db, reviewing):
 def test_every_loop_counts_through_the_one_counter():
     """One cap path (DEV-838): no loop reads its own events by hand."""
     import inspect
-    for fn in (d._planner_no_verdict, d._crash_recoveries_used,
+    for fn in (planning._planner_no_verdict, d._crash_recoveries_used,
                d._testability_rounds_used, d._harness_retry):
         src = inspect.getsource(fn)
         assert "count_own_records" in src, fn.__name__

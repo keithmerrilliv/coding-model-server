@@ -14,7 +14,7 @@ import pytest
 
 from coding_model_autonomous import settings
 import coding_model_autonomous.executor as ex
-import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import budgeting
 from coding_model_autonomous import context as ctx
 
 
@@ -320,8 +320,8 @@ class TestEditableOutranksProtected:
 
 class TestDaemonWiring:
     def test_windows_come_from_the_agent_config(self):
-        assert d._agent_ctx_limit("deep_implementer") == 262_144
-        assert d._agent_ctx_limit("no_such_agent") is None
+        assert budgeting._agent_ctx_limit("deep_implementer") == 262_144
+        assert budgeting._agent_ctx_limit("no_such_agent") is None
 
     def test_the_reasoning_reserve_is_read_from_the_server_args(self, monkeypatch):
         """An agent served with --reasoning-budget reserves it (DEV-616). No
@@ -332,11 +332,11 @@ class TestDaemonWiring:
             *(base.get("server_extra_args") or []), "--reasoning-budget", "4096"])
         monkeypatch.setitem(Config.AGENTS, "test_budgeted", _create_agent_config(
             "t", "p", cfg))
-        assert d._agent_reasoning_reserve("test_budgeted") == 4096
+        assert budgeting._agent_reasoning_reserve("test_budgeted") == 4096
 
     def test_an_agent_without_a_reasoning_budget_reserves_nothing(self):
-        assert d._agent_reasoning_reserve("deep_implementer") == 0
-        assert d._agent_reasoning_reserve(None) == 0
+        assert budgeting._agent_reasoning_reserve("deep_implementer") == 0
+        assert budgeting._agent_reasoning_reserve(None) == 0
 
     def test_raising_one_knob_no_longer_raises_the_other_section(self):
         """DEV-627's regression, now structural rather than a second constant:
@@ -348,10 +348,10 @@ class TestDaemonWiring:
             ctx.Section(ctx.SECTION_PROTECTED, _files(**{"p.py": 400_000}),
                         400_000),
         ]
-        alloc = d._prompt_budget("spec_t", "implementer", fixed_chars=0,
+        alloc = budgeting._prompt_budget("spec_t", "implementer", fixed_chars=0,
                                  completion_tokens=16_000, agent="implementer",
                                  sections=sections)
-        assert alloc.needed_tokens <= d._agent_ctx_limit("implementer")
+        assert alloc.needed_tokens <= budgeting._agent_ctx_limit("implementer")
         assert not alloc.dropped(ctx.SECTION_EDITABLE)
         assert alloc.dropped(ctx.SECTION_PROTECTED)
 
@@ -424,7 +424,7 @@ class TestEditableRefusalWiring:
                         settings.PROTECTED_FILES_MAX_CHARS),
         ]
         with pytest.raises(ctx.EditableFileTooLarge) as e:
-            d._prompt_budget("spec_t", "architect", fixed_chars=20_000,
+            budgeting._prompt_budget("spec_t", "architect", fixed_chars=20_000,
                              completion_tokens=8_000,
                              agent=settings.role_to_agent("architect"),
                              sections=sections)

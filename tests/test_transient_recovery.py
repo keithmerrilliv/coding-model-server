@@ -12,6 +12,7 @@ from unittest import mock
 import requests
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import planning
 from coding_model_autonomous.models import SpecStatus, TaskStatus
 
 
@@ -86,9 +87,9 @@ def _pending_plan_spec(db):
 
 def test_pending_plan_transport_error_stays_pending_plan(db):
     spec = _pending_plan_spec(db)
-    with mock.patch.object(d, "call_planner",
+    with mock.patch.object(planning, "call_planner",
                            side_effect=requests.ConnectionError("server down")):
-        d._process_pending_plan(db, spec)
+        planning._process_pending_plan(db, spec)
     # Left re-runnable, not FAILED.
     assert db.get_spec(spec.id).status is SpecStatus.PENDING_PLAN
 
@@ -98,9 +99,9 @@ def test_pending_plan_genuine_error_is_no_verdict(db):
     spec stays PENDING_PLAN (the next tick re-runs the planner) and the
     fault is classified."""
     spec = _pending_plan_spec(db)
-    with mock.patch.object(d, "call_planner",
+    with mock.patch.object(planning, "call_planner",
                            side_effect=RuntimeError("planner blew up")):
-        d._process_pending_plan(db, spec)
+        planning._process_pending_plan(db, spec)
     assert db.get_spec(spec.id).status is SpecStatus.PENDING_PLAN
     ev = db.list_events_by_kind(spec_id=spec.id, kind=d.EventKind.FAILURE_CLASSIFIED)
     assert ev[0].payload["cls"] == "unknown_exception"
@@ -109,10 +110,10 @@ def test_pending_plan_genuine_error_is_no_verdict(db):
 
 def test_pending_plan_no_verdicts_park_behind_a_gate_at_the_cap(db):
     spec = _pending_plan_spec(db)
-    with mock.patch.object(d, "call_planner",
+    with mock.patch.object(planning, "call_planner",
                            side_effect=RuntimeError("planner blew up")):
         for _ in range(6):
-            d._process_pending_plan(db, db.get_spec(spec.id))
+            planning._process_pending_plan(db, db.get_spec(spec.id))
             if db.get_spec(spec.id).status is not SpecStatus.PENDING_PLAN:
                 break
     assert db.get_spec(spec.id).status is SpecStatus.NEEDS_CLARIFICATION

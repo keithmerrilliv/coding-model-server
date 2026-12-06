@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import planning
 from coding_model_server.daemon import core
 from coding_model_autonomous import test_runner
 from coding_model_autonomous.models import TaskStatus
@@ -26,7 +27,7 @@ TRANSPORT_PROBLEM = "could not reach the runner's read path: connection refused"
 
 def _ctx_files(spec, spec_md, extra_paths=(), *, role="implementer"):
     """DEV-632: the fetch is the context stage's; a role selects from it."""
-    return d._spec_context(None, spec, spec_md, role=role,
+    return planning._spec_context(None, spec, spec_md, role=role,
                            extra_candidates=extra_paths).editable_files
 
 

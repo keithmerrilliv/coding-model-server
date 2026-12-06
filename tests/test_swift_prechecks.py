@@ -17,6 +17,7 @@ from unittest import mock
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import build_feedback
 from coding_model_server.daemon import core
 from coding_model_autonomous.languages.swift import prechecks as sp
 from coding_model_autonomous.executor import ImplementerResult
@@ -224,7 +225,7 @@ def test_report_is_recognised_by_the_orchestrators_build_failure_detector():
     # ...and the persistence detector can extract the location-stripped message,
     # so a repeated pre-check failure escalates to the architect just like a
     # repeated compiler diagnostic does.
-    assert "invalid redeclaration of 'Foo'" in d._diagnostic_messages(report)
+    assert "invalid redeclaration of 'Foo'" in build_feedback._diagnostic_messages(report)
 
 
 # ── orchestrator wiring: same channel, no Mac dispatch ───────────────────────

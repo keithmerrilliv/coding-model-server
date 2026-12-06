@@ -14,6 +14,7 @@ import time
 from unittest import mock
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import planning
 from coding_model_server.daemon import core
 from coding_model_autonomous import settings
 from coding_model_autonomous.context import SpecContext
@@ -290,7 +291,7 @@ def test_generate_implementation_records_the_tier_and_names_new_paths(db):
     model_out = ("### src/App.swift\n<<<<<<< SEARCH\nlet x = 1\nlet y = 2\n=======\n"
                  "let x = 2\nlet y = 2\n>>>>>>> REPLACE\n")
     with mock.patch.object(settings, "DIFF_BASED_EDITS", True), \
-            mock.patch.object(d, "_spec_context", return_value=SpecContext.from_files(
+            mock.patch.object(planning, "_spec_context", return_value=SpecContext.from_files(
                 "spec", [("src/App.swift", "let x = 1   \nlet y = 2\n")])), \
             mock.patch.object(core, "_planned_implement_outputs",
                               return_value=["src/App.swift", "tests/test_new.py"]), \
@@ -356,7 +357,7 @@ def test_code_review_gate_names_tolerant_applies(db):
         edit_applies=[{"path": "src/app.py", "block": 1, "tier": "fuzzy",
                        "ratio": 0.9634, "line": 17}])
     with mock.patch.object(d, "_generate_implementation", return_value=result), \
-            mock.patch.object(d, "_spec_context", return_value=SpecContext.empty("spec")), \
+            mock.patch.object(planning, "_spec_context", return_value=SpecContext.empty("spec")), \
             mock.patch.object(core, "_load_plan", return_value={}):
         d._run_implementer(db, spec, task, spec_dir)
     gates = [g for g in db.list_gates_for_spec(spec.id) if g.gate_type is GateType.CODE_REVIEW]

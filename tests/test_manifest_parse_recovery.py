@@ -18,6 +18,7 @@ from unittest import mock
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import budgeting
 from coding_model_autonomous import settings
 from coding_model_autonomous import executor
 from coding_model_autonomous.executor import (
@@ -222,7 +223,7 @@ def test_a_moved_manifest_call_is_recorded_as_a_reroute(db, spec_task):
                         prompt_inputs=("D", ""), strategy=None,
                         assignment="rotation")
     record_attempt_plan(db, spec.id, task, plan, [])
-    with mock.patch.object(d, "_ctx_capable_agent",
+    with mock.patch.object(budgeting, "_ctx_capable_agent",
                            return_value="deep_implementer"), \
             mock.patch.object(d, "call_agent", side_effect=[GOOD, FILE_T]):
         d._generate_via_manifest(db, spec, task, spec_dir, "S", "D",

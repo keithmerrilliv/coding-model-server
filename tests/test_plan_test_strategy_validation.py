@@ -7,7 +7,7 @@ the scaffold protection (DEV-427) is disabled with no error at all.
 """
 from unittest import mock
 
-import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import planning
 from coding_model_autonomous import test_strategy as ts
 from coding_model_autonomous.models import GateType, SpecStatus
 
@@ -136,7 +136,7 @@ def _accept(db, yaml_text, spec_md=SPEC_MD):
     spec_dir.mkdir(parents=True, exist_ok=True)
     (spec_dir / "spec.md").write_text(spec_md)
     result = mock.Mock(yaml_text=yaml_text)
-    d._accept_plan(db, db.get_spec(spec.id), spec_dir, result)
+    planning._accept_plan(db, db.get_spec(spec.id), spec_dir, result)
     return db.get_spec(spec.id)
 
 
@@ -187,11 +187,11 @@ def test_validation_rounds_are_capped(db):
     (spec_dir / "spec.md").write_text(SPEC_MD_WITH_CUSTOM_KEY)
     result = mock.Mock(yaml_text=PROSE_ONLY)
 
-    for _ in range(d.PLAN_VALIDATION_MAX_ROUNDS):
-        d._accept_plan(db, db.get_spec(spec.id), spec_dir, result)
+    for _ in range(planning.PLAN_VALIDATION_MAX_ROUNDS):
+        planning._accept_plan(db, db.get_spec(spec.id), spec_dir, result)
         assert db.get_spec(spec.id).status is SpecStatus.PENDING_PLAN
 
-    d._accept_plan(db, db.get_spec(spec.id), spec_dir, result)
+    planning._accept_plan(db, db.get_spec(spec.id), spec_dir, result)
     assert db.get_spec(spec.id).status is SpecStatus.FAILED
 
 
@@ -200,5 +200,5 @@ def test_a_missing_spec_file_does_not_break_acceptance(db):
     spec = db.create_spec(title="demo", source_md_path="spec.md")
     spec_dir = db.spec_dir(spec.id)
     spec_dir.mkdir(parents=True, exist_ok=True)
-    d._accept_plan(db, db.get_spec(spec.id), spec_dir, mock.Mock(yaml_text=VALID))
+    planning._accept_plan(db, db.get_spec(spec.id), spec_dir, mock.Mock(yaml_text=VALID))
     assert db.get_spec(spec.id).status is SpecStatus.PLAN_REVIEW

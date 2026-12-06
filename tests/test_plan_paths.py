@@ -4,6 +4,7 @@ The fixtures are the four runs that produced this ticket and the one that
 proved how expensive it is. Each is the real shape, not an invented one.
 """
 import pytest
+from coding_model_server.daemon import planning
 
 from coding_model_autonomous.plan_paths import (
     apply_corrections, correction_candidates, is_placeholder, is_run_artifact,
@@ -197,15 +198,14 @@ class TestDaemonWiring:
         return _S()
 
     def _run(self, monkeypatch, yaml_text, repo):
-        from coding_model_server import orchestrator_daemon as od
 
         class _Ctx:
             def existing(self, p):
                 return "contents" if p in repo else None
 
-        monkeypatch.setattr(od, "_spec_context",
+        monkeypatch.setattr(planning, "_spec_context",
                             lambda *a, **k: _Ctx())
-        return od._resolve_plan_phase_paths(None, self._spec(), "", yaml_text)
+        return planning._resolve_plan_phase_paths(None, self._spec(), "", yaml_text)
 
     RUN42_PLAN = """title: bridge
 test_strategy:
@@ -258,13 +258,12 @@ phases:
 
     def test_a_runner_outage_does_not_fail_the_plan(self, monkeypatch):
         """DEV-620 semantics: unreachable is not invalid."""
-        from coding_model_server import orchestrator_daemon as od
 
         def _boom(*a, **k):
             raise RuntimeError("runner down")
 
-        monkeypatch.setattr(od, "_spec_context", _boom)
-        text, problems = od._resolve_plan_phase_paths(
+        monkeypatch.setattr(planning, "_spec_context", _boom)
+        text, problems = planning._resolve_plan_phase_paths(
             None, self._spec(), "", self.RUN42_PLAN)
         assert problems == []
         assert text == self.RUN42_PLAN          # unchanged, not mangled
@@ -326,14 +325,13 @@ phases:
         return _S()
 
     def _run(self, monkeypatch, spec_md):
-        from coding_model_server import orchestrator_daemon as od
 
         class _Ctx:
             def existing(self, p):
                 return "contents" if p in TestDeclaredAnchorWiring.REPO else None
 
-        monkeypatch.setattr(od, "_spec_context", lambda *a, **k: _Ctx())
-        return od._resolve_plan_phase_paths(None, self._spec(), spec_md, self.PLAN)
+        monkeypatch.setattr(planning, "_spec_context", lambda *a, **k: _Ctx())
+        return planning._resolve_plan_phase_paths(None, self._spec(), spec_md, self.PLAN)
 
     def test_the_typo_is_corrected_from_the_spec(self, monkeypatch):
         import yaml
@@ -357,15 +355,14 @@ phases:
 
     def test_a_spec_whose_table_matches_the_plan_changes_nothing(self, monkeypatch):
         """Most plans. No churn and no reformat when there is nothing to fix."""
-        from coding_model_server import orchestrator_daemon as od
 
         class _Ctx:
             def existing(self, p):
                 return "contents" if p in TestDeclaredAnchorWiring.REPO else None
 
         good = self.PLAN.replace("AudoscapeStateTests", "AudioscapeStateTests")
-        monkeypatch.setattr(od, "_spec_context", lambda *a, **k: _Ctx())
-        text, problems = od._resolve_plan_phase_paths(
+        monkeypatch.setattr(planning, "_spec_context", lambda *a, **k: _Ctx())
+        text, problems = planning._resolve_plan_phase_paths(
             None, self._spec(), self.SPEC, good)
         assert problems == []
         assert text == good

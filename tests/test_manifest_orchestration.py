@@ -10,6 +10,7 @@ from unittest import mock
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import build_feedback
 from coding_model_autonomous import settings
 from coding_model_autonomous.executor import ArchitectResult, ImplementerResult, ParseError
 from coding_model_autonomous.models import GateType, TaskStatus
@@ -211,7 +212,7 @@ def test_parse_cited_paths_full_and_basename():
     known = {"App/server/resolver.ts", "App/client/probe.ts", "shared/t.ts"}
     notes = ("### Verdict Evidence\n- resolver.ts:129 - as any\n"
              "- App/client/probe.ts:7 - any\nunrelated note about anything else")
-    cited = d._parse_cited_paths(notes, known)
+    cited = build_feedback._parse_cited_paths(notes, known)
     assert cited == {"App/server/resolver.ts", "App/client/probe.ts"}
     assert "shared/t.ts" not in cited  # 'anything' must not match 't.ts'
 

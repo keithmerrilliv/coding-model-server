@@ -11,6 +11,7 @@ import pytest
 import requests
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import budgeting
 from coding_model_autonomous import settings
 from coding_model_autonomous import context as _context
 from coding_model_autonomous.models import GateType, SpecStatus, TaskStatus
@@ -22,19 +23,19 @@ from coding_model_autonomous.outcome import (
 # ── ctx limits ───────────────────────────────────────────────────────────────
 
 def test_known_agent_limits_come_from_config():
-    assert d._agent_ctx_limit("fast_implementer") == 65536
-    assert d._agent_ctx_limit("deep_implementer") == 262144
+    assert budgeting._agent_ctx_limit("fast_implementer") == 65536
+    assert budgeting._agent_ctx_limit("deep_implementer") == 262144
 
 
 def test_alias_resolves_before_lookup(monkeypatch):
     from coding_model_server.config import Config
     monkeypatch.setitem(Config.AGENT_ALIASES, "legacy_planner", "dense_architect")
-    assert d._agent_ctx_limit("legacy_planner") == d._agent_ctx_limit("dense_architect")
+    assert budgeting._agent_ctx_limit("legacy_planner") == budgeting._agent_ctx_limit("dense_architect")
 
 
 def test_unknown_agent_is_none():
-    assert d._agent_ctx_limit("no_such_agent") is None
-    assert d._agent_ctx_limit(None) is None
+    assert budgeting._agent_ctx_limit("no_such_agent") is None
+    assert budgeting._agent_ctx_limit(None) is None
 
 
 # ── the fit check ────────────────────────────────────────────────────────────
@@ -45,26 +46,26 @@ def _messages(chars: int):
 
 
 def test_fitting_prompt_keeps_the_chosen_agent():
-    got = d._ctx_capable_agent("spec_t", "fast_implementer", _messages(30_000), 8_000)
+    got = budgeting._ctx_capable_agent("spec_t", "fast_implementer", _messages(30_000), 8_000)
     assert got == "fast_implementer"
 
 
 def test_oversized_prompt_escalates_to_a_window_that_fits():
     """Run 21 v2's shape: ~300K chars (~100K tokens) + 32K completion needs
     ~132K — implementer and fast (64K) can't, moe (116K) can't, deep can."""
-    got = d._ctx_capable_agent("spec_t", "fast_implementer", _messages(300_000), 32_000)
+    got = budgeting._ctx_capable_agent("spec_t", "fast_implementer", _messages(300_000), 32_000)
     assert got == "deep_implementer"
 
 
 def test_moderate_prompt_takes_the_first_fitting_rotation_agent():
     """~180K chars (~60K tokens) + 8K completion fits implementer's 64K —
     barely — so escalation from fast stops at the first fitting candidate."""
-    got = d._ctx_capable_agent("spec_t", "fast_implementer", _messages(160_000), 8_000)
-    assert d._agent_ctx_limit(got) >= 160_000 // 3 + 8_000
+    got = budgeting._ctx_capable_agent("spec_t", "fast_implementer", _messages(160_000), 8_000)
+    assert budgeting._agent_ctx_limit(got) >= 160_000 // 3 + 8_000
 
 
 def test_unknown_agent_is_left_alone():
-    got = d._ctx_capable_agent("spec_t", "mystery_agent", _messages(900_000), 32_000)
+    got = budgeting._ctx_capable_agent("spec_t", "mystery_agent", _messages(900_000), 32_000)
     assert got == "mystery_agent"
 
 
@@ -74,7 +75,7 @@ def test_nothing_fits_is_refused_before_the_call():
     no-verdict round-trips to learn what the sum already knew. The allocator
     refuses before the call and the task parks."""
     with pytest.raises(_context.PromptTooLarge) as exc:
-        d._ctx_capable_agent("spec_t", "fast_implementer",
+        budgeting._ctx_capable_agent("spec_t", "fast_implementer",
                              _messages(2_000_000), 32_000)
     # The message has to name the numbers an operator needs to act.
     assert "262144" in str(exc.value)

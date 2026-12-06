@@ -9,6 +9,8 @@ import logging
 import types
 
 import coding_model_server.orchestrator_daemon as d
+from daemon_sources import daemon_text
+from coding_model_server.daemon import planning
 from coding_model_server.daemon import core
 
 
@@ -22,7 +24,7 @@ def test_r1_architect_role_logs_correctly(monkeypatch, caplog):
     monkeypatch.setattr(d.test_runner, "fetch_repo_files", lambda repo, paths, ref: ([("src/x.py", "content")], []))
     caplog.set_level(logging.INFO, logger="orchestrator")
 
-    view = d._spec_context(None, types.SimpleNamespace(id="spec_t"), "md", role="architect",
+    view = planning._spec_context(None, types.SimpleNamespace(id="spec_t"), "md", role="architect",
                            extra_candidates=["src/x.py"]).select("architect")
 
     assert "supplied 1 existing file(s) to the architect:" in caplog.text
@@ -36,7 +38,7 @@ def test_r2_default_implementer_role_logs_correctly(monkeypatch, caplog):
     monkeypatch.setattr(d.test_runner, "fetch_repo_files", lambda repo, paths, ref: ([("src/x.py", "content")], []))
     caplog.set_level(logging.INFO, logger="orchestrator")
 
-    view = d._spec_context(None, types.SimpleNamespace(id="spec_t"), "md", role="implementer",
+    view = planning._spec_context(None, types.SimpleNamespace(id="spec_t"), "md", role="implementer",
                            extra_candidates=["src/x.py"]).select("implementer")
 
     assert "supplied 1 existing file(s) to the implementer:" in caplog.text
@@ -53,7 +55,7 @@ def test_r3_architect_read_failure_logs_correctly(monkeypatch, caplog):
     monkeypatch.setattr(d.test_runner, "fetch_repo_files", boom)
     caplog.set_level(logging.WARNING, logger="orchestrator")
 
-    view = d._spec_context(None, types.SimpleNamespace(id="spec_t"), "md", role="architect",
+    view = planning._spec_context(None, types.SimpleNamespace(id="spec_t"), "md", role="architect",
                            extra_candidates=["src/x.py"]).select("architect")
 
     assert "the architect will not see the files it must modify" in caplog.text
@@ -63,7 +65,7 @@ def test_r3_architect_read_failure_logs_correctly(monkeypatch, caplog):
 def test_r4_the_stage_is_the_only_fetch_site():
     """R4 (DEV-632): the daemon calls the runner's read path from exactly one
     function — the context stage accessor — so no role can grow its own."""
-    src = inspect.getsource(d)
+    src = daemon_text()
     sites = [ln for ln in src.splitlines() if "fetch_repo_files" in ln]
     assert sites == ["        fetch=test_runner.fetch_repo_files)"], sites
-    assert "role: str" in inspect.getsource(d._spec_context)
+    assert "role: str" in inspect.getsource(planning._spec_context)
