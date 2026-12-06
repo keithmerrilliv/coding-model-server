@@ -132,6 +132,11 @@ class Config:
     SIGNING_KEYCHAIN_PASSWORD = os.getenv(
         "CODING_MODEL_RUNNER_SIGNING_KEYCHAIN_PASSWORD", "")
 
+    # Team whose signing certificate the runner watches for expiry (DEV-977):
+    # the certificate subject's OU, e.g. SX493JL6TF for Electric Sheep. Empty
+    # watches the latest-expiring code-signing identity of any team.
+    SIGNING_TEAM = os.getenv("CODING_MODEL_RUNNER_SIGNING_TEAM", "")
+
     @classmethod
     def repos(cls) -> dict[str, Path]:
         """Load symbolic-name → absolute-path map from repos.yml."""

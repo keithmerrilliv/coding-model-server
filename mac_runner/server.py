@@ -33,7 +33,11 @@ from .frameworks import (
     build_resolve_cmd,
     wrap_sandbox,
 )
-from .environment import resolve_environment
+from .environment import (
+    resolve_environment,
+    signing_certificate_status,
+    signing_warning,
+)
 from .integration import IntegrationError, check_patch_integrated
 from .workspace import worktree, WorkspaceError
 
@@ -368,14 +372,35 @@ async def verify_runner_key(
         raise HTTPException(401, "invalid or missing runner key")
 
 
+_SIGNING_STATUS: dict = {}
+_SIGNING_CHECKED_AT = 0.0
+_SIGNING_RECHECK_S = 3600
+
+
+def _signing_status() -> dict:
+    """The signing certificate's expiry, read at most once an hour."""
+    global _SIGNING_STATUS, _SIGNING_CHECKED_AT
+    if time.monotonic() - _SIGNING_CHECKED_AT > _SIGNING_RECHECK_S or not _SIGNING_STATUS:
+        _SIGNING_STATUS = signing_certificate_status(
+            Config.SIGNING_TEAM or None, Config.SIGNING_KEYCHAIN or None)
+        _SIGNING_CHECKED_AT = time.monotonic()
+    return _SIGNING_STATUS
+
+
 @app.get("/health")
 async def health() -> dict:
-    """Unauthenticated liveness only.
+    """Unauthenticated liveness, plus warnings an operator must act on.
 
     The repo list moved behind auth (DEV-170): it leaked the operator's
-    project codenames to anyone who could reach :5050.
+    project codenames to anyone who could reach :5050. A warning names no
+    team or certificate for the same reason. The runner is alive either way,
+    so status stays "ok".
     """
-    return {"status": "ok"}
+    out: dict = {"status": "ok"}
+    warning = signing_warning(_signing_status())
+    if warning:
+        out["warnings"] = [warning]
+    return out
 
 
 def _runner_commit() -> "tuple[str | None, bool | None]":
@@ -841,6 +866,22 @@ def unlock_signing_keychain() -> bool:
     return True
 
 
+def _log_signing_status() -> None:
+    """Name the signing certificate's expiry at startup (DEV-977), loudly when
+    it is inside the warning window or gone."""
+    s = _signing_status()
+    if s.get("state") == "ok":
+        logger.info("signing certificate %s (team %s) valid until %s, %d days left",
+                    s["sha1"], s["team"] or "any", s["not_after"], s["days_left"])
+    elif s.get("state") == "unknown":
+        logger.warning("signing certificate expiry could not be read (security/openssl)")
+    else:
+        logger.warning("SIGNING: %s (team %s%s)", signing_warning(s),
+                       s.get("team") or "any",
+                       f", certificate {s['sha1']}, notAfter {s['not_after']}"
+                       if s.get("sha1") else "")
+
+
 def main() -> None:
     import uvicorn
 
@@ -870,6 +911,7 @@ def main() -> None:
     Config.WORKTREE_ROOT.mkdir(parents=True, exist_ok=True)
     Config.DERIVED_DATA.mkdir(parents=True, exist_ok=True)
     unlock_signing_keychain()
+    _log_signing_status()
 
     logger.info(
         "mac_runner listening on %s:%d — %d registered repos",
