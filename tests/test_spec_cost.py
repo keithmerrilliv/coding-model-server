@@ -45,6 +45,11 @@ def world(db, tmp_path):
         _set(db, "INSERT INTO events (spec_id, kind, payload_json, created_at) "
                  "VALUES (?, 'agent_ran', ?, ?)", spec.id, json.dumps(payload),
              "2026-12-01T00:05:00+00:00")
+    _set(db, "INSERT INTO events (spec_id, kind, payload_json, created_at) "
+             "VALUES (?, 'planner_ran', ?, ?)", spec.id,
+         json.dumps({"role": "planner", "agent": "p", "prompt_tokens": 200,
+                     "completion_tokens": 20, "duration_ms": 10_000}),
+         "2026-12-01T00:00:30+00:00")
     # A gate a person answered after 2 minutes, and one the daemon answered.
     human = db.create_gate(spec_id=spec.id, gate_type=GateType.PLAN_APPROVAL, prompt_md="p")
     db.respond_to_gate(human.id, "approved", responded_by=("human", "k"))
@@ -77,10 +82,11 @@ def world(db, tmp_path):
 def test_tokens_and_model_time_skip_bookkeeping_and_report_coverage(world):
     conn, sid, samples = world
     r = sc.spec_cost(conn, sid, samples)
-    assert r["calls"] == 3
-    assert (r["prompt_tokens"], r["completion_tokens"]) == (1500, 150)
-    assert r["token_coverage"] == pytest.approx(2 / 3)
-    assert r["model_s"] == pytest.approx(90)
+    assert r["calls"] == 4
+    assert (r["prompt_tokens"], r["completion_tokens"]) == (1700, 170)
+    assert r["token_coverage"] == pytest.approx(3 / 4)
+    assert r["model_s"] == pytest.approx(100)
+    assert r["by_role"]["planner"]["calls"] == 1
 
 
 def test_wall_clock_counts_only_gates_answered_outside_the_daemon(world):
@@ -88,7 +94,7 @@ def test_wall_clock_counts_only_gates_answered_outside_the_daemon(world):
     r = sc.spec_cost(conn, sid, samples)
     assert r["wall_s"] == pytest.approx(600)
     assert r["gate_wait_s"] == pytest.approx(120)   # the human gate only
-    assert r["other_s"] == pytest.approx(600 - 120 - 90)
+    assert r["other_s"] == pytest.approx(600 - 120 - 100)
 
 
 def test_energy_counts_only_sampled_time_and_splits_gate_waits(world):
