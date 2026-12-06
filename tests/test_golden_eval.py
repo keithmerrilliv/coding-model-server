@@ -178,3 +178,23 @@ def test_without_a_pinned_commit_the_archive_answer_stands(tmp_path):
                                               real_fetch=None)
     files, problems = fetch("other", ["x.py"])
     assert files == [] and problems == ["x.py: not found in the archive"]
+
+
+def test_failure_class_comes_from_the_pipelines_own_event(tmp_path):
+    import sqlite3
+    db_path = tmp_path / "t.sqlite"
+    conn = sqlite3.connect(db_path)
+    conn.execute("CREATE TABLE events (spec_id, kind, payload_json, created_at)")
+    conn.execute("INSERT INTO events VALUES ('s', 'failure_classified', ?, '2026-12-06T10:00')",
+                 (json.dumps({"cls": "parse_failure", "detail": "no FILE blocks"}),))
+    conn.commit()
+    conn.close()
+
+    class Db:
+        pass
+    db = Db()
+    db.db_path = db_path
+    assert replay_implementer._failure_class(db, "s", None, since="2026-12-06T09:00") == "parse_failure"
+    assert replay_implementer._failure_detail(db, "s", "2026-12-06T09:00") == "no FILE blocks"
+    assert replay_implementer._failure_class(db, "s", {"passed": False}, since="2026-12-06T11:00") \
+        == "build_or_tests"
