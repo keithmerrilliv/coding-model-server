@@ -12,7 +12,6 @@ from .agent_prompts import (
     _IMPLEMENTER_SYSTEM_PROMPT,
     _REVIEWER_SYSTEM_PROMPT,
     _SYNTHESIZER_SYSTEM_PROMPT,
-    _UNICODE_GUARD,
 )
 
 
@@ -282,29 +281,6 @@ _MOE_80B_Q8 = _create_model_config(
 #   * The 397B-A17B is NOT a faster substitute (DEV-93): retired for quality,
 #     and the only local copy is IQ1_M (no REPACK path, lands below 76.2).
 
-# MINIMAX: MiniMax M2.5 (230B MoE, 10B active params, 62 layers, ~1,760 MiB/layer)
-# Uses llama-server subprocess backend with native Jinja template
-# ngl=4 at 32K Q8_0: 6,207 MiB free (measured 2026-03-30)
-# ngl=6 at 65K Q4_0: testing (est. ~2,500 MiB free)
-# ngl=6 (no --cpu-moe): 6,207 MiB free | ngl=6 (--cpu-moe): 12,665 MiB free
-# 62 attention layers total. With --cpu-moe, targeting ngl=62 (all layers).
-# KV at 65K Q4_0: 4,392 MiB (62 GPU layers). 7,188 MiB free at ngl=62.
-# Bumping to 98K Q4_0: ~6,588 MiB KV → ~1 GB free. Tight but fits.
-# Q5_0 cache OOM at ngl=62 (10 GB compute buffer). Staying at Q4_0.
-# MiniMax has less headroom (4.8 GB) — use 2048 ubatch (conservative)
-# No expert cache (DEV-979): with ~1,470 MiB free after load there is no room
-# for one. A 256 MiB cache with no CPU share decoded at 3.6 tok/s against
-# 11.2 without, and a 0.5 share failed to create its context.
-_MOE_230B = _create_model_config(
-    'MODEL_PATH_230B',
-    f'{_MODELS_ROOT}/unsloth/MiniMax-M2.5-GGUF/Q4_K_M/MiniMax-M2.5-Q4_K_M-00001-of-00004.gguf',
-    62, 118784, 4096, n_ubatch=4096,
-    server_extra_args=['--jinja', '--reasoning-format', 'none', '--swa-full'],
-    logit_bias=[[200052, -100.0], [200053, -100.0]],
-    type_k=2, type_v=2,
-    cpu_moe=True,
-)
-
 # ── Qwen3.8-Flash-Next: the reviewer rung (deep_reviewer, synthesizer) ──
 
 # QWEN3.8-FLASH-NEXT UD-Q4_K_XL — the reviewer rung since DEV-935 (2026-10-21),
@@ -497,35 +473,21 @@ _MOE_ORNITH = _create_model_config(
     logit_bias=[[248058, -100.0], [248059, -100.0]],
 )
 
-# QWEN4-35B-A3B UD-Q4_K_XL (DEV-979) — eval-only challenger to `implementer`
-# and `fast_implementer`. Apache-2.0, arch qwen4exp: 35B/3B MoE plus an 11.5 GB
-# per-layer token table (shard 2, kept on the CPU like Flash-Next's) and a
-# separate MTP head file (not wired). Needs llama-server v1.1.1: v0.7.0 does not
-# know the qwen4 pre-tokenizer. Its template takes reasoning_effort xhigh, high
-# (default), low or off and answers HTTP 500 to `medium`, so this agent passes
-# none. n_cpu_moe sweep on v1.1.1, 2026-12-04, desktop ~0.6 GiB: 30 -> 4,475
-# MiB free, 40.7 / 36.9 tok/s; 28 -> 3,351, 41.9 / 37.6; 26 -> 2,227, 41.9 /
-# 38.6; 24 -> 1,103 (below the 1,400 swap floor), 45.4 / 39.0. 22 does not
-# load (compute buffer OOM).
-_MOE_QWEN4 = _create_model_config(
-    'MODEL_PATH_QWEN4',
-    f'{_MODELS_ROOT}/unsloth/Qwen4-35B-A3B-GGUF/UD-Q4_K_XL/Qwen4-35B-A3B-UD-Q4_K_XL-00001-of-00002.gguf',
-    41, 65536, 4608,
-    server_extra_args=['--jinja', '--reasoning-format', 'none', '--swa-full'],
-    type_k=8, type_v=8,
-    cpu_moe=True, n_cpu_moe=26, n_ubatch=4608,
-    repeat_penalty=1.05,
-)
-
-# ORNITH-1.5-122B Q4_K_M (DEV-979) — eval-only challenger to `moe_implementer`
-# and the synthesizer arm. MIT, arch qwen35moe (the Qwen3.5-122B-A10B shape, ~10B
+# ORNITH-1.5-122B Q4_K_M — the `moe_implementer` model since DEV-979, which
+# it took from MiniMax M2.5 Q4_K_M on Keith's call (2026-12-06): 8-0 on the
+# blind eval at these settings and 20-3-1 over three runs at the card's
+# sampling, against about 4x the completion tokens and 2.5x the wall time.
+# It tied the synthesizer (Flash-Next) 5-5 on replays, so that slot stayed.
+# MIT, arch qwen35moe (the Qwen3.5-122B-A10B shape, ~10B
 # active), 75.8 GB; the rung is the retired 122B's at 128K, with the 35B
 # Ornith's --reasoning-budget. On v1.1.1, 2026-12-04: all experts on the CPU
 # 7,561 MiB free, 16.6 / 15.1 tok/s (MiniMax M2.5: 11.2 / 9.5); n_cpu_moe 44
 # 1,585 free, 17.8 / 16.1; 40 does not load. An expert cache is the better use
 # of the free VRAM if it wins.
 # Sampling and prompt, from the first eval (2026-12-05, 8 tasks; probe in
-# ~/Dev/dev979/probe_ornith_rp.py):
+# ~/Dev/dev979/probe_ornith_rp.py). The card's own coding sampling (temperature
+# 0.6, top_p 0.95, top_k 20, rp 1.0) was measured too and not adopted: no
+# better on the eval or the replays, and 6 of its 24 answers were abnormal.
 # * repeat_penalty 1.05, the Ornith family's value. At the 1.15 default,
 #   3 of 3 control prompts degenerated into synonym chains or stopped after a
 #   one-line preamble; at 1.05 none did.
@@ -549,18 +511,6 @@ _MOE_ORNITH122 = _create_model_config(
     repeat_penalty=1.05,
     escape_in_prompt={'<think>': '< think >', '</think>': '< /think >'},
 )
-
-# The same model and load at the 122B card's "precise coding tasks" sampling
-# (temperature 0.6, top_p 0.95, top_k 20, min_p 0.0, presence_penalty 0.0,
-# repetition_penalty 1.0), as a second eval-only arm so the card's recipe and
-# the probe-derived one above can be measured side by side. It samples even
-# under the eval's temperature 0, so one eval run of it is one draw (DEV-989).
-_MOE_ORNITH122_CARD = {
-    **_MOE_ORNITH122,
-    'repeat_penalty': 1.0,
-    'sampling': {'temperature': 0.6, 'top_p': 0.95, 'top_k': 20, 'min_p': 0.0,
-                 'presence_penalty': 0.0},
-}
 
 # Ornith-1.5 is back ON EVAL as _MOE_ORNITH below (DEV-929). The 1.0 record:
 # Retired 2026-07-14: _MOE_ORNITH (Ornith-1.0-35B Q4_K_M, DeepReinforce, MIT)
@@ -706,113 +656,6 @@ _DENSE_27B_38 = _create_model_config(
     n_ubatch=2048,
 )
 
-# MUSE-GLIMMER-30B UD-Q4_K_XL (DEV-692) — Meta's open-weight distill of the
-# HOSTED Muse Spark 1.1. Spark itself is not wirable here: every agent in this
-# server is a local llama-server GGUF and there is no remote-provider path.
-# Glimmer is the thing that exists on disk, and it is what "bring Spark
-# online" resolves to (Keith confirmed 2026-09-15).
-#
-# general.architecture = `muse-glimmer`, a NEW arch — not a Qwen re-label.
-# The PINNED build already speaks it: libllama.so.0.1.0 (a94d563, Aug 13)
-# exports llama_model_muse_glimmer::load_arch_hparams / load_arch_tensors /
-# graph, so no llama-server upgrade is needed. 52 blocks, native 131072 ctx,
-# embedding_length 6656, head_count 32 / head_count_kv 2 (GQA 16:1),
-# rope.freq_base 500000, sliding_window 2048 / pattern 4,
-# final_logit_softcapping 20.0. The chat template is MULTIMODAL (it emits
-# `<|patch|>` for image parts); we only ever send text parts, so that path
-# stays cold, but do not assume the template is text-only if it is edited.
-#
-# SWEEP 2026-09-15 on the RTX 5080 (16,303 MiB), production argv (-fa auto,
-# -lm mmap, --cache-reuse 256, --lookup-cache-dynamic, -np 1), 131072 ctx,
-# Q4_0 KV, one fixed prompt, 256 predicted (decode / prefill tok/s @ MiB free):
-#   ngl=28 --swa-full    8.1 /  236 @ 4,128     ngl=28 no-swa   8.1 / 182 @ 5,329
-#   ngl=32 --swa-full    9.3 /  276 @ 2,946     ngl=32 no-swa   9.3 / 208 @ 4,253
-#   ngl=36 --swa-full   10.9 /  328 @ 1,763  <- the 131K pick, superseded
-#   ngl=40 --swa-full   13.2 /  407 @   579     ngl=36 no-swa  10.9 / 243 @ 3,173
-#   ngl=44 --swa-full   OOM, exit 1             ngl=40 no-swa  13.2 / 298 @ 2,093
-#                                               ngl=44 no-swa  16.6 / 384 @ 1,015
-# --swa-full costs a FLAT ~1.1 GB at every rung and buys ~35% faster prefill
-# plus prompt-cache reuse; decode is completely unaffected by it. ngl=36
-# --swa-full is the only rung that clears the ~1.4 GB reload floor (DEV-616
-# rejected 692 MiB free; the 3.6 crashed production at 714, spec_b956e1c9)
-# while keeping the cache reuse the retry loop's --cache-reuse 256 depends on.
-# ngl=40 at 579 free and ngl=44 no-swa at 1,015 free are both under it.
-#
-# DEV-692 item 5, 2026-09-17: `--reasoning-format none` is WRONG for this
-# model and was copied here from the Qwen agents without checking. The flag
-# means "leaves thoughts unparsed in message.content". Qwen's thoughts are
-# `<think>` tags that streaming.strip_thinking removes, so `none` is
-# harmless there. Glimmer reasons in HARMONY CHANNELS delimited by
-# `<|start|>assistant to=user<|message|>` / `<|eom|>` / `<|eot|>`, which
-# strip_thinking has no pattern for — so its planning reached
-# parse_architect_response intact. Its planning discusses the output format
-# in prose ("Ensure DESIGN block starts with <<<DESIGN>>> then # Architecture
-# etc."), so it CONTAINS the marker, and the parser anchored on that instead
-# of the real design that follows. All 3 item-5 attempts parsed and all 3
-# were unusable; the control (dense_architect, same prompt, same harness)
-# was 3/3 clean, so this is Glimmer-specific and not a parser bug.
-# `deepseek` routes thoughts to message.reasoning_content and leaves
-# content clean.
-#
-# DEV-727, 2026-09-18: RE-SWEPT AT 65,536 AND REPITCHED TO ngl=40. Read the
-# second half of this note before using the numbers: the sweep was motivated
-# by a VRAM hypothesis that the sweep itself then DISPROVED, and the rung
-# change is kept on its own merits, not as a fix.
-#
-# Glimmer was carrying DOUBLE the incumbent's KV for a window the pipeline
-# never asks for. Architect prompts are median 8,518 tokens across 207 live
-# calls, and DEV-633's fit check budgets against the DESTINATION window,
-# which for the production architect has been 65,536 since DEV-707.
-#
-#   ngl=36 @ 65536   10.9 dec  @ 2,951 MiB free
-#   ngl=40 @ 65536   13.2 dec  @ 1,884 MiB free   <- THE PICK
-#   ngl=44 @ 65536   16.6 dec  @   780 MiB free   (under the floor)
-#   ngl=48 @ 65536   load failed
-#   ngl=52 @ 65536   load failed
-#
-# Selection rule, fixed in writing BEFORE the numbers existed (DEV-727): take
-# the rung with the MOST headroom that still gains layers over 36 — headroom
-# was the thing under investigation and speed the bonus, so this is
-# deliberately not the fastest rung that loads. Against the superseded 131K
-# pick it is +121 MiB free, +4 layers and +21% decode at the same time. The
-# ten-layer figure DEV-707 got on the 27B did not transfer and was never
-# assumed to — different arch (52 blocks, GQA 16:1, sliding_window 2048),
-# different KV per token, hence a sweep rather than a config edit. Sweep argv
-# is production argv (var/telemetry/sweep_glimmer_65k.sh).
-#
-# THE 502 IS NOT A VRAM FAULT, and this rung does not fix it. DEV-727
-# hypothesised the 1-in-6 "upstream inference error" was the prefill compute
-# buffer failing to allocate. It is not. The upstream error, in all five
-# occurrences of the DEV-692 item-6 run and again here, is
-#
-#   common_chat_peg_parse: unparsed peg-native output:  to=<<<READ_FILE>>>...
-#   500 "The model produced output that does not match the expected
-#        peg-native format"
-#
-# which this proxy surfaces as a 502. Glimmer emits its TOOL CALLS in harmony
-# recipient syntax — `<|start|>assistant to=<<<MARKER>>>` — and llama-server's
-# native (peg) parser for the harmony template cannot parse a recipient that
-# is one of our markers. It fires only when the model elects to call a tool,
-# which is why it looked task-correlated. Round 0 of a tool loop emits bare
-# markers and parses clean; from round 1, once a tool RESULT is in the
-# conversation, it switches to the channel form and 500s. Reproduced
-# deterministically on 2026-09-18 at this rung with 1,839 MiB free — MORE
-# headroom than the config that first showed it — which is what retires the
-# VRAM hypothesis. This is the third face of the harmony-format problem
-# behind DEV-692 item 5, not a memory fault.
-#
-# `--no-jinja` is NOT the way out: llama-server refuses the model outright
-# with "this custom template is not supported, try using --jinja" (tested,
-# 2026-09-18). Remaining candidates are on DEV-727.
-_MUSE_GLIMMER_30B = _create_model_config(
-    'MODEL_PATH_MUSE_GLIMMER_30B',
-    f'{_MODELS_ROOT}/unsloth/Muse-Glimmer-30B-GGUF/Muse-Glimmer-30B-UD-Q4_K_XL.gguf',
-    40, 65536, 2048,
-    server_extra_args=['--jinja', '--reasoning-format', 'deepseek', '--swa-full'],
-    type_k=2, type_v=2,
-    n_ubatch=2048,
-)
-
 # ── Agent definitions ──
 # 'executor': True means few-shot + fallback extraction are enabled.
 AGENTS = {
@@ -831,28 +674,6 @@ AGENTS = {
         'Implementer — Ornith-1.5-35B-A3B Q4_K_M (3B/35B MoE, 64K ctx Q8_0, ngl=41 n_cpu_moe=20, --reasoning-budget 4096, publisher sampling temp 0.6 top_k 20, retry-only since DEV-931)',
         _IMPLEMENTER_SYSTEM_PROMPT,
         _MOE_ORNITH,
-        executor=True
-    ),
-    # Eval-only arms (DEV-979): in AGENTS so eval_agents.py and
-    # replay_synthesis.py can name them, and in no rotation, allowed list or
-    # tier, so the pipeline never picks them. Same prompt and executor wiring
-    # as the slot each challenges, so the model is the only variable.
-    'qwen4': _create_agent_config(
-        'Implementer — Qwen4-35B-A3B UD-Q4_K_XL (3B/35B MoE, 64K ctx Q8_0, ngl=41 n_cpu_moe=26, eval-only since DEV-979)',
-        _IMPLEMENTER_SYSTEM_PROMPT,
-        _MOE_QWEN4,
-        executor=True
-    ),
-    'ornith122': _create_agent_config(
-        'Implementer — Ornith-1.5-122B Q4_K_M (~10B/125B MoE, 128K ctx Q8_0, ngl=49 cpu_moe, --reasoning-budget 8192, eval-only since DEV-979)',
-        _IMPLEMENTER_SYSTEM_PROMPT,
-        _MOE_ORNITH122,
-        executor=True
-    ),
-    'ornith122_card': _create_agent_config(
-        'Implementer — Ornith-1.5-122B Q4_K_M at its card\'s coding sampling (temp 0.6, top_p 0.95, top_k 20, rp 1.0; otherwise as ornith122), eval-only since DEV-979)',
-        _IMPLEMENTER_SYSTEM_PROMPT,
-        _MOE_ORNITH122_CARD,
         executor=True
     ),
     'deep_implementer': _create_agent_config(
@@ -891,9 +712,9 @@ AGENTS = {
         chat_template_kwargs={'reasoning_effort': 'medium'},
     ),
     'moe_implementer': _create_agent_config(
-        'Implementer — MiniMax M2.5 Q4_K_M (10B/230B MoE, 116K ctx Q4_0, ngl=62 cpu_moe)',
-        _IMPLEMENTER_SYSTEM_PROMPT + _UNICODE_GUARD,
-        _MOE_230B,
+        'Implementer — Ornith-1.5-122B Q4_K_M (~10B/125B MoE, 128K ctx Q8_0, ngl=49 cpu_moe, --reasoning-budget 8192)',
+        _IMPLEMENTER_SYSTEM_PROMPT,
+        _MOE_ORNITH122,
         executor=True
     ),
     # ── Qwen3.6 agents (replaced retired Qwen3.5 architect tier) ──
@@ -912,18 +733,6 @@ AGENTS = {
         _DENSE_27B_38,
         executor=True,
         chat_template_kwargs={'reasoning_effort': 'medium'},
-    ),
-    # ── Muse-Glimmer (DEV-692) ──
-    # Retry-only: in _IMPLEMENTER_ROTATION, but not in
-    # ALLOWED_IMPLEMENTER_AGENTS or TIER_TO_IMPLEMENTER, so it never makes
-    # attempt 0 (retry_policy says why). Being in AGENTS is what arms the
-    # DEV-676 window fit check for it: _agent_ctx_limit reads n_ctx off the
-    # agent's model config.
-    'glimmer_implementer': _create_agent_config(
-        'Implementer — Muse-Glimmer-30B UD-Q4_K_XL (Meta, 64K Q4_0 ctx, ngl=40 --swa-full, retry-only since DEV-692)',
-        _IMPLEMENTER_SYSTEM_PROMPT,
-        _MUSE_GLIMMER_30B,
-        executor=True
     ),
 }
 

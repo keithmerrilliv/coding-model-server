@@ -47,19 +47,8 @@ def test_ornith_runs_at_its_publishers_recommendation():
 
 
 def test_every_sampling_block_in_the_roster_uses_known_keys():
-    """A config built by copying another (as ornith122_card is) skips
-    _create_model_config's check, so the roster is checked as loaded."""
+    """A config built by copying another dict skips _create_model_config's
+    check, so the roster is checked as loaded."""
     for agent, cfg in Config.AGENTS.items():
         keys = set(cfg["model_config"].get("sampling") or {})
         assert keys <= roster.SAMPLING_KEYS, (agent, keys - roster.SAMPLING_KEYS)
-
-
-def test_ornith122_card_differs_from_ornith122_only_in_sampling():
-    """The two DEV-979 arms load the same model the same way, so the server
-    keeps one child for both and the comparison is the sampling alone."""
-    probe = Config.AGENTS["ornith122"]["model_config"]
-    card = Config.AGENTS["ornith122_card"]["model_config"]
-    diff = {k for k in set(probe) | set(card) if probe.get(k) != card.get(k)}
-    assert diff == {"sampling", "repeat_penalty"}
-    p = _payload(card, temperature=0.0)
-    assert (p["temperature"], p["top_k"], p["repeat_penalty"]) == (0.6, 20, 1.0)
