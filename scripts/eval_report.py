@@ -72,6 +72,7 @@ def summarise(rows: list[dict]) -> dict:
             "rate": round(passed / len(scored), 3) if scored else None,
             "interval": [round(lo, 3), round(hi, 3)],
             "unreproducible": sum(1 for r in rs if r.get("status") == "unreproducible"),
+            "ineligible": sum(1 for r in rs if r.get("status") == "ineligible"),
             "cases": len({r["case"] for r in rs}),
             "failures": dict(Counter(r.get("failure") or "?" for r in scored
                                      if r.get("result") != "pass").most_common()),
@@ -85,9 +86,9 @@ def summarise(rows: list[dict]) -> dict:
 
 
 def markdown(summary: dict) -> str:
-    lines = ["| Agent | Pass rate (95 % CI) | Scored | Unrepro. | Near miss | Done spec | "
+    lines = ["| Agent | Pass rate (95 % CI) | Scored | Unrepro. | Ineligible | Near miss | Done spec | "
              "Median model min | Median tokens | Top failures |",
-             "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+             "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
     for agent, s in summary.items():
         def kind(k):
             v = s["by_kind"].get(k)
@@ -95,7 +96,7 @@ def markdown(summary: dict) -> str:
         rate = "–" if s["rate"] is None else f"{s['rate']:.0%} ({s['interval'][0]:.0%}–{s['interval'][1]:.0%})"
         model_min = "–" if s["median_model_s"] is None else f"{s['median_model_s'] / 60:.1f}"
         fails = ", ".join(f"{k} {v}" for k, v in list(s["failures"].items())[:3]) or "–"
-        lines.append(f"| `{agent}` | {rate} | {s['scored']} | {s['unreproducible']} | "
+        lines.append(f"| `{agent}` | {rate} | {s['scored']} | {s['unreproducible']} | {s['ineligible']} | "
                      f"{kind('near_miss')} | {kind('done_first')} | {model_min} | "
                      f"{s['median_tokens'] or '–'} | {fails} |")
     empty = summary.get(EMPTY_AGENT)

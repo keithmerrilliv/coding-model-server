@@ -261,38 +261,55 @@ def replay(case: dict, agent: str, scratch: Path, *, archive_db: Path = ARCHIVE_
                             for c in row["calls"])
         row["model_s"] = round(sum(c.get("wall_s") or 0 for c in row["calls"]), 1)
         build = row["build"]
+        if (row.get("error") or "").startswith("EditableFileTooLarge"):
+            # The pinned agent's window cannot hold a file the attempt must
+            # edit; production would move the prompt to a larger window. A
+            # property of the agent, not an attempt: kept out of pass rates.
+            return {**row, "status": "ineligible", "reason": row["error"][:200]}
         if build is not None and build["requeued"]:
             return {**row, "status": "unreproducible", "reason": "runner unreachable"}
         if build is not None and build["passed"]:
             return {**row, "status": "scored", "result": "pass"}
-        row["failure"] = _failure_class(db, spec_id, build)
+        row["failure"] = _failure_class(db, spec_id, build, since=case["cutoff"])
+        detail = _failure_detail(db, spec_id, case["cutoff"])
+        if detail:
+            row["failure_detail"] = detail
         return {**row, "status": "scored", "result": "fail"}
     finally:
         db.close_all()
 
 
-def _failure_class(db, spec_id: str, build: dict | None) -> str:
-    """Why an attempt failed, in the pipeline's own words where it has them."""
+def _failure_class(db, spec_id: str, build: dict | None, since: str = "") -> str:
+    """Why an attempt failed: the class the pipeline itself recorded for it
+    (the replay's own ``failure_classified`` event), else what the build
+    check saw."""
+    conn = sqlite3.connect(db.db_path)
+    try:
+        row = conn.execute(
+            "SELECT payload_json FROM events WHERE spec_id=? AND kind='failure_classified' "
+            "AND created_at >= ? ORDER BY created_at DESC LIMIT 1", (spec_id, since)).fetchone()
+    finally:
+        conn.close()
+    if row:
+        p = json.loads(row[0] or "{}")
+        if p.get("cls"):
+            return str(p["cls"])
     if build is not None and build.get("passed") is False:
         return "build_or_tests"
     if build is not None and build.get("passed") is None:
         return "no_build_check"
-    conn = sqlite3.connect(db.db_path) if hasattr(db, "db_path") else None
-    try:
-        if conn is not None:
-            row = conn.execute(
-                "SELECT payload_json FROM events WHERE spec_id=? AND kind IN "
-                "('retry_scheduled','task_failed','agent_ran') ORDER BY created_at DESC LIMIT 1",
-                (spec_id,)).fetchone()
-            if row:
-                p = json.loads(row[0] or "{}")
-                for key in ("failure_class", "class", "reason", "outcome"):
-                    if p.get(key):
-                        return str(p[key])[:80]
-    finally:
-        if conn is not None:
-            conn.close()
     return "no_code_produced"
+
+
+def _failure_detail(db, spec_id: str, since: str) -> str | None:
+    conn = sqlite3.connect(db.db_path)
+    try:
+        row = conn.execute(
+            "SELECT payload_json FROM events WHERE spec_id=? AND kind='failure_classified' "
+            "AND created_at >= ? ORDER BY created_at DESC LIMIT 1", (spec_id, since)).fetchone()
+    finally:
+        conn.close()
+    return (json.loads(row[0] or "{}").get("detail") or "")[:300] or None if row else None
 
 
 def load_case(golden: Path, spec_id: str, retry: int) -> dict:
