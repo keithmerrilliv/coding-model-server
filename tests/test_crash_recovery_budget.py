@@ -15,6 +15,7 @@ fail the spec; that is what this file pins.
 from unittest import mock
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_autonomous import settings
 from coding_model_autonomous.models import SpecStatus, TaskStatus
 
 
@@ -42,7 +43,7 @@ def test_crash_recovery_past_budget_fails_the_spec(db):
     spec, task = _running_spec_task(db)
     # Burn the whole budget with GENUINE recoveries — inflating retry_count
     # no longer counts, that is DEV-558's point.
-    for _ in range(d.MAX_RETRIES):
+    for _ in range(settings.MAX_RETRIES):
         d._process_executing(db, db.get_spec(spec.id))
         db.update_task_status(task.id, TaskStatus.RUNNING)
 

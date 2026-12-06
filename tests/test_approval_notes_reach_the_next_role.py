@@ -19,6 +19,7 @@ from unittest import mock
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import core
 from coding_model_autonomous.context import SpecContext
 from coding_model_autonomous import executor
 from coding_model_autonomous.models import GateType, SpecStatus
@@ -46,7 +47,7 @@ def _gate(db, spec, gate_type, decision, notes):
 
 def test_approved_gate_notes_are_returned(db, spec):
     _gate(db, spec, GateType.DESIGN_APPROVAL, "approved", CONDITIONS)
-    got = d._approved_gate_conditions(db, spec.id, GateType.DESIGN_APPROVAL)
+    got = core._approved_gate_conditions(db, spec.id, GateType.DESIGN_APPROVAL)
     assert got is not None
     assert "SeededRNG" in got
 
@@ -55,27 +56,27 @@ def test_rejected_gate_notes_are_not_treated_as_conditions(db, spec):
     """A rejection already has its own channel; reading it here too would
     double-render it."""
     _gate(db, spec, GateType.DESIGN_APPROVAL, "rejected", CONDITIONS)
-    assert d._approved_gate_conditions(
+    assert core._approved_gate_conditions(
         db, spec.id, GateType.DESIGN_APPROVAL) is None
 
 
 def test_approved_with_no_notes_is_none(db, spec):
     _gate(db, spec, GateType.DESIGN_APPROVAL, "approved", "")
-    assert d._approved_gate_conditions(
+    assert core._approved_gate_conditions(
         db, spec.id, GateType.DESIGN_APPROVAL) is None
 
 
 def test_whitespace_only_notes_are_none(db, spec):
     _gate(db, spec, GateType.DESIGN_APPROVAL, "approved", "   \n\n  ")
-    assert d._approved_gate_conditions(
+    assert core._approved_gate_conditions(
         db, spec.id, GateType.DESIGN_APPROVAL) is None
 
 
 def test_gate_types_do_not_leak_into_each_other(db, spec):
     _gate(db, spec, GateType.PLAN_APPROVAL, "approved", "plan conditions here")
-    assert d._approved_gate_conditions(
+    assert core._approved_gate_conditions(
         db, spec.id, GateType.DESIGN_APPROVAL) is None
-    assert "plan conditions" in d._approved_gate_conditions(
+    assert "plan conditions" in core._approved_gate_conditions(
         db, spec.id, GateType.PLAN_APPROVAL)
 
 

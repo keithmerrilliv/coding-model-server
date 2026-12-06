@@ -60,7 +60,7 @@ def seam_env(monkeypatch):
     monkeypatch.setattr(settings, "DESIGN_REVIEW_MAX_TOKENS", 8000)
     # Budgets. MAX_RETRIES is imported by name into the daemon — pin both.
     monkeypatch.setattr(settings, "MAX_RETRIES", 5)
-    monkeypatch.setattr(d, "MAX_RETRIES", 5)
+    monkeypatch.setattr(settings, "MAX_RETRIES", 5)
     monkeypatch.setattr(settings, "ARCHITECT_PARSE_RETRIES", 2)
     monkeypatch.setattr(settings, "REVIEWER_PARSE_RETRIES", 1)
     monkeypatch.setattr(planner, "PLANNER_PARSE_RETRIES", 1)

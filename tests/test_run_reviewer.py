@@ -17,6 +17,7 @@ from unittest import mock
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import core
 from coding_model_autonomous.executor import ParseError, ReviewerResult
 from coding_model_autonomous.models import ArtifactKind, GateType, SpecStatus, TaskStatus
 
@@ -214,20 +215,20 @@ class TestVerifyReviewCitations:
 
     def test_url_with_ip_port_is_not_a_citation(self, tmp_path):
         md = "Evidence: server runs at http://192.0.2.10:3001/ and works."
-        annotated, checked, unverified = d._verify_review_citations(md, tmp_path)
+        annotated, checked, unverified = core._verify_review_citations(md, tmp_path)
         assert checked == 0          # nothing looked like a cite
         assert unverified == 0
         assert annotated == md       # URL left untouched, no mid-string annotation
 
     def test_hostname_port_is_not_a_citation(self, tmp_path):
         md = "See http://example.com:8080/path for the dashboard."
-        annotated, checked, _ = d._verify_review_citations(md, tmp_path)
+        annotated, checked, _ = core._verify_review_citations(md, tmp_path)
         assert checked == 0
         assert annotated == md
 
     def test_real_missing_cite_is_annotated(self, tmp_path):
         md = "Bug at src/converter.py:42 — off-by-one."
-        annotated, checked, unverified = d._verify_review_citations(md, tmp_path)
+        annotated, checked, unverified = core._verify_review_citations(md, tmp_path)
         assert checked == 1          # real path:line cite detected
         assert unverified == 1       # file doesn't exist in the empty spec dir
         assert "[unverified — file not in spec dir]" in annotated
@@ -235,7 +236,7 @@ class TestVerifyReviewCitations:
     def test_real_existing_cite_not_annotated(self, tmp_path):
         (tmp_path / "converter.py").write_text("x = 1\n")
         md = "Looks fine at converter.py:1."
-        annotated, checked, unverified = d._verify_review_citations(md, tmp_path)
+        annotated, checked, unverified = core._verify_review_citations(md, tmp_path)
         assert checked == 1
         assert unverified == 0
         assert "unverified" not in annotated
@@ -246,7 +247,7 @@ class TestVerifyReviewCitations:
         past EOF is the cheapest hallucination signal there is."""
         (tmp_path / "World.swift").write_text("\n".join(f"// {i}" for i in range(192)) + "\n")
         md = "major defect at World.swift:209 — iterator invalidation."
-        annotated, checked, unverified = d._verify_review_citations(md, tmp_path)
+        annotated, checked, unverified = core._verify_review_citations(md, tmp_path)
         assert checked == 1
         assert unverified == 1
         assert "[unverified — World.swift has only 192 lines]" in annotated
@@ -254,14 +255,14 @@ class TestVerifyReviewCitations:
     def test_line_at_eof_is_verified(self, tmp_path):
         (tmp_path / "core.py").write_text("a = 1\nb = 2\nc = 3\n")
         md = "See core.py:3 for the assignment."
-        annotated, _, unverified = d._verify_review_citations(md, tmp_path)
+        annotated, _, unverified = core._verify_review_citations(md, tmp_path)
         assert unverified == 0
         assert "unverified" not in annotated
 
     def test_mixed_cites_to_one_file_count_independently(self, tmp_path):
         (tmp_path / "core.py").write_text("a = 1\nb = 2\n")
         md = "Real at core.py:2 but invented at core.py:99."
-        annotated, checked, unverified = d._verify_review_citations(md, tmp_path)
+        annotated, checked, unverified = core._verify_review_citations(md, tmp_path)
         assert checked == 2
         assert unverified == 1
         assert "core.py:99 [unverified — core.py has only 2 lines]" in annotated

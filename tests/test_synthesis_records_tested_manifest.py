@@ -15,6 +15,7 @@ from types import SimpleNamespace
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import core
 from coding_model_autonomous import delivery as dv
 from coding_model_autonomous.models import EventKind, GateType, SpecStatus
 
@@ -36,7 +37,7 @@ def env(db):
 
 
 def _earlier_attempt_passed_build_check(db, spec, impl, spec_dir):
-    files, _ = d._write_role_files(db, spec, impl, spec_dir,
+    files, _ = core._write_role_files(db, spec, impl, spec_dir,
                                    [("pkg/impl.py", "v1")], role="implementer")
     payload = {"phase": "pre_gate_build_check", "passed": True, "retry": 0}
     d._record_tested_manifest(spec_dir, files, payload)
@@ -52,7 +53,7 @@ def _fake_synthesis(db, spec, impl, spec_dir):
             if path.name in d._PRESERVE_ON_RETRY or path.name == "retry_history":
                 continue
             shutil.rmtree(path) if path.is_dir() else path.unlink()
-        d._write_role_files(db_, spec_, task, sdir,
+        core._write_role_files(db_, spec_, task, sdir,
                             [("pkg/impl.py", "v2"), ("pkg/extra.py", "e")],
                             role="synthesizer")
         return True, "2 passed in 0.1s"

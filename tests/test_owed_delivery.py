@@ -13,6 +13,7 @@ from coding_model_autonomous import delivery
 from coding_model_autonomous.db import Database
 from coding_model_autonomous.models import EventKind, SpecStatus
 from coding_model_server import orchestrator_daemon as daemon
+from coding_model_server.daemon import common
 from coding_model_server.routes import autonomous as routes
 
 
@@ -43,7 +44,7 @@ def _last_outcome(db, spec_id):
 
 
 def _attempt(db, spec, n=1):
-    daemon._anomaly(db, spec, None, delivery.ATTEMPT_ROLE, attempt=n, max_attempts=3)
+    common._anomaly(db, spec, None, delivery.ATTEMPT_ROLE, attempt=n, max_attempts=3)
 
 
 class FakeDelivery:
@@ -98,7 +99,7 @@ class TestDebt:
         spec = _done_spec(db)
         delivery.request_delivery(db, spec.id, "release")
         for _ in range(60):
-            daemon._anomaly(db, spec, None, "something_else")
+            common._anomaly(db, spec, None, "something_else")
         assert delivery.delivery_debt(db, spec.id).owed
 
 
@@ -184,7 +185,7 @@ class TestOperatorRequest:
         spec = _done_spec(db)
         daemon._deliver_owed(db)
         for _ in range(12):
-            daemon._anomaly(db, spec, None, "noise")
+            common._anomaly(db, spec, None, "noise")
         delivery.request_delivery(db, spec.id, "operator")
         daemon._deliver_owed(db)
         assert fake.calls == [spec.id]

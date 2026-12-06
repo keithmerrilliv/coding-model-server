@@ -78,7 +78,7 @@ from coding_model_autonomous import (
     SpecStatus,
     TaskStatus,
 )
-from coding_model_autonomous.models import ReviewGate, Spec, Task
+from coding_model_autonomous.models import Spec, Task
 from coding_model_autonomous.planner import (
     PlannerClarify,
     PlannerYaml,
@@ -146,9 +146,11 @@ from coding_model_autonomous._http import (
     agent_event_fields,
     call_agent,
 )
-from coding_model_autonomous.settings import MAX_RETRIES
+
+from coding_model_server.daemon import common
+from coding_model_server.daemon import core
 from coding_model_autonomous.workspace import (
-    ACTION_RENAMED, ATTEMPT_ROLES, REFUSALS, ArtifactLedger,
+    ATTEMPT_ROLES, REFUSALS, ArtifactLedger,
     artifact_path, read_bytes_nofollow, symlink_in_path, write_text_nofollow,
 )
 from coding_model_autonomous import outcome as _outcome
@@ -161,8 +163,8 @@ from coding_model_autonomous.test_strategy import (  # DEV-837: moved out
 )
 from coding_model_autonomous.context import RunnerOutage, SpecContext
 from coding_model_autonomous.outcome import (
-    Failure, FailureClass, Hooks, classify_exception, classify_model_output,
-    classify_test_run, repo_packages,
+    Failure, FailureClass, classify_exception, classify_model_output,
+    classify_test_run,
 )
 
 # ── Configuration ────────────────────────────────────────────────────────────
@@ -195,114 +197,11 @@ logger = logging.getLogger("orchestrator")
 
 # ── Structural aborts and daemon-side events ─────────────────────────────────
 
-def _abort(db: Database, spec: Spec, task: "Task | None", detail: str, *,
-           phase: str, role: str = "daemon") -> None:
-    """A structural abort: the spec cannot go on for a reason no agent caused.
-
-    outcome.terminate logs it at ERROR, records ONE row saying why and closes
-    every in-flight task (DEV-652, DEV-532), so a caller needs no log line of
-    its own.
-    """
-    _outcome.terminate(db, spec, task, Failure(
-        FailureClass.ABORTED, role, "daemon", detail, phase=phase))
-
-
-def _anomaly(db: Database, spec: Spec, task: "Task | None", role: str,
-             **fields) -> None:
-    """Record something the daemon itself did or refused: an AGENT_RAN event
-    with ``model_call: False``, so telemetry never counts it as a model call."""
-    db.record_event(EventKind.AGENT_RAN, spec_id=spec.id,
-                    task_id=task.id if task is not None else None,
-                    payload={"role": role, "model_call": False, **fields})
-
 
 # ── Gate prompt formatting ───────────────────────────────────────────────────
 
-def _format_plan_gate_prompt(spec: Spec, yaml_text: str) -> str:
-    return (
-        f"## Plan ready for review: {spec.title}\n\n"
-        f"Spec ID: `{spec.id}`\n\n"
-        f"The planner has produced the following plan. Approve to begin "
-        f"execution, or reject with notes to ask for changes (the planner "
-        f"will re-run with your notes).\n\n"
-        f"```yaml\n{yaml_text}\n```\n"
-    )
-
-
-def _format_clarification_gate_prompt(spec: Spec, questions: list[str]) -> str:
-    """Markdown a human will see when reviewing a clarification gate.
-
-    The numbered questions inside the fenced code block are the canonical
-    form: ``_collect_clarification_rounds`` parses them back out on re-run.
-    """
-    qblock = "\n".join(f"{i+1}. {q}" for i, q in enumerate(questions))
-    return (
-        f"## Clarification needed: {spec.title}\n\n"
-        f"Spec ID: `{spec.id}`\n\n"
-        f"The planner needs more information before producing a plan. "
-        f"Approve this gate with `--notes` containing your answers (numbered "
-        f"or freeform — the planner will read them in context). Reject the "
-        f"gate to cancel the spec.\n\n"
-        f"### Questions\n\n"
-        f"```\n{qblock}\n```\n"
-    )
-
 
 # ── Helpers ──────────────────────────────────────────────────────────────────
-
-def _collect_clarification_rounds(db: Database, spec_id: str) -> list[tuple[str, str]]:
-    """Build the (questions, answers) round list for a planner re-run.
-
-    Walks every clarification gate for this spec in chronological order and
-    returns the ones that have a recorded answer. Pending gates are skipped
-    — they're what we'd be waiting on, so they cannot be a "previous round."
-    """
-    rounds: list[tuple[str, str]] = []
-    for gate in db.list_gates_for_spec(spec_id, GateType.CLARIFICATION):
-        if gate.reviewer_notes is None or gate.status != GateStatus.APPROVED:
-            continue
-        rounds.append((gate.prompt_md, gate.reviewer_notes))
-    return rounds
-
-
-def _latest_gate_of_type(db: Database, spec_id: str,
-                         gate_type: GateType) -> ReviewGate | None:
-    gates = db.list_gates_for_spec(spec_id, gate_type)
-    return gates[-1] if gates else None
-
-
-def _note_truncation(db: Database, spec: Spec, task, role: str,
-                     meta: dict, max_tokens: int) -> None:
-    """Record an OUTPUT_TRUNCATED event when an agent response hit max_tokens.
-
-    ``meta`` is the dict ``call_agent`` populated. A finish_reason of "length"
-    means the model was cut off mid-output — for the implementer/synthesizer
-    that usually leaves the last ``<<<FILE>>>`` block unterminated, which the
-    reviewer then reports as a (phantom) "missing file" FAIL. Surfacing
-    truncation as its own event lets the operator see the real cause instead
-    of chasing the false negative, and gives the stats layer a signal to tune
-    the budget against.
-    """
-    if not meta.get("truncated"):
-        return
-    agent = meta.get("agent")
-    db.record_event(
-        EventKind.OUTPUT_TRUNCATED,
-        spec_id=spec.id,
-        task_id=getattr(task, "id", None),
-        payload={"role": role, "agent": agent, "max_tokens": max_tokens,
-                 "finish_reason": meta.get("finish_reason")},
-    )
-    # NB: raising the budget is usually the WRONG fix. A model that hits
-    # max_tokens on a small file is generating degenerately (e.g. a reasoning
-    # model exhausting the budget inside <think>) — a bigger budget just feeds a
-    # longer loop. Check `agent` first; the per-file path now rotates instead.
-    logger.warning(
-        "spec %s: agent=%s %s output truncated at max_tokens=%d "
-        "(finish_reason=length) — possible degenerate generation; check the "
-        "agent before raising the budget",
-        spec.id, agent, role, max_tokens,
-    )
 
 
 # ── State machine handlers ───────────────────────────────────────────────────
@@ -318,13 +217,13 @@ def _process_pending_plan(db: Database, spec: Spec) -> None:
     spec_dir = db.spec_dir(spec.id)
     md_path = spec_dir / spec.source_md_path
     if not md_path.exists():
-        _abort(db, spec, None,
+        common._abort(db, spec, None,
                f"source markdown missing at {md_path}",
                phase="source_md", role="planner")
         return
 
     markdown = md_path.read_text()
-    rounds = _collect_clarification_rounds(db, spec.id)
+    rounds = common._collect_clarification_rounds(db, spec.id)
     logger.info("spec %s: running planner (md=%d bytes, rounds=%d)",
                 spec.id, len(markdown), len(rounds))
 
@@ -591,7 +490,7 @@ def _resolve_plan_phase_paths(
             ", ".join(f"{k} -> {v} [{by_source.get(k) or 'directory'}]"
                       for k, v in sorted(corrections.items())))
         if db is not None:
-            _anomaly(db, spec, None, "plan_paths", corrected=corrections,
+            common._anomaly(db, spec, None, "plan_paths", corrected=corrections,
                      new_paths=report.new_paths, placeholders=report.placeholders,
                      summary=report.summary())
     else:
@@ -629,7 +528,7 @@ def _reject_plan_for_validation(db: Database, spec: Spec, problems: list[str],
     prior = sum(1 for g in db.list_gates_for_spec(spec.id, GateType.CLARIFICATION)
                 if (g.prompt_md or "").startswith(_AUTO_PLAN_REJECT_MARKER))
     if prior >= PLAN_VALIDATION_MAX_ROUNDS:
-        _abort(db, spec, None,
+        common._abort(db, spec, None,
                f"plan still invalid after {prior} validation round(s): {'; '.join(problems)}",
                phase="plan_validation", role="planner")
         return False
@@ -773,7 +672,7 @@ def _drop_undeliverable_manifest_entries(spec: Spec, entries: list) -> list:
     Filtered here rather than in the manifest prompt because a prompt rule is
     advisory and this one has to hold.
     """
-    strategy = _load_plan(spec).get("test_strategy")
+    strategy = core._load_plan(spec).get("test_strategy")
     protected = set()
     if isinstance(strategy, dict):
         protected = {str(p).strip() for p in (strategy.get("protected_paths") or []) if p}
@@ -809,7 +708,7 @@ def _drop_undeclared_manifest_entries(spec: Spec, entries: list) -> list:
     would turn one path-shape mismatch into a no-file build, so both cases
     keep every entry.
     """
-    declared = set(_planned_implement_outputs(spec))
+    declared = set(core._planned_implement_outputs(spec))
     if not declared:
         return entries
     kept: list = []
@@ -853,14 +752,14 @@ def _spec_context(
     spec_dir = db.spec_dir(spec.id) if db is not None else None
     ctx, fetched = _context.assemble(
         spec_id=spec.id, spec_dir=spec_dir,
-        plan=_load_plan(spec) if plan is None else plan,
+        plan=core._load_plan(spec) if plan is None else plan,
         spec_md=spec_md, role=role, extra_candidates=extra_candidates,
         fetch=test_runner.fetch_repo_files)
     if fetched and db is not None:
         # DEV-642: the repository version of every editable file is the
         # baseline the shrink guard judges later writes against — recorded
         # here so it is armed for every caller, not per role.
-        _note_baseline(db, spec, ctx.editable_files, role)
+        core._note_baseline(db, spec, ctx.editable_files, role)
         # DEV-669: its own kind, with a fixed schema — no longer an AGENT_RAN
         # row that every per-agent query had to filter out.
         db.record_event(EventKind.CONTEXT_ASSEMBLED, spec_id=spec.id,
@@ -919,7 +818,7 @@ def _block_plan_for_unreadable_modification(
     )
     db.respond_to_gate(gate.id, "rejected", notes="blocked by DEV-492 guard",
                        responded_by=("pipeline", "dev492_unread_file_guard"))
-    _abort(db, spec, None,
+    common._abort(db, spec, None,
            "spec modifies files the implementer cannot read (DEV-492 guard)",
            phase="unread_file_guard", role="planner")
 
@@ -1017,7 +916,7 @@ def _accept_plan(db: Database, spec: Spec, spec_dir, result: PlannerYaml) -> Non
         db.create_gate(
             spec_id=spec.id,
             gate_type=GateType.PLAN_APPROVAL,
-            prompt_md=_format_plan_gate_prompt(spec, yaml_text),
+            prompt_md=common._format_plan_gate_prompt(spec, yaml_text),
         )
     logger.info("spec %s: plan accepted (%d bytes), plan_approval gate created",
                 spec.id, len(yaml_text))
@@ -1031,7 +930,7 @@ def _emit_clarification(db: Database, spec: Spec,
         db.create_gate(
             spec_id=spec.id,
             gate_type=GateType.CLARIFICATION,
-            prompt_md=_format_clarification_gate_prompt(spec, result.questions),
+            prompt_md=common._format_clarification_gate_prompt(spec, result.questions),
         )
     logger.info("spec %s: planner needs clarification (%d questions)",
                 spec.id, len(result.questions))
@@ -1043,9 +942,9 @@ def _process_needs_clarification(db: Database, spec: Spec) -> None:
     Approved → return to PENDING_PLAN so the planner re-runs with the
     answers in the next tick. Rejected → mark the spec CANCELLED.
     """
-    gate = _latest_gate_of_type(db, spec.id, GateType.CLARIFICATION)
+    gate = common._latest_gate_of_type(db, spec.id, GateType.CLARIFICATION)
     if gate is None:
-        _abort(db, spec, None,
+        common._abort(db, spec, None,
                "NEEDS_CLARIFICATION but no clarification gate exists",
                phase="clarification")
         return
@@ -1068,9 +967,9 @@ def _process_needs_clarification(db: Database, spec: Spec) -> None:
 
 def _process_plan_review(db: Database, spec: Spec) -> None:
     """Look for a resolved plan_approval gate and act on it."""
-    gate = _latest_gate_of_type(db, spec.id, GateType.PLAN_APPROVAL)
+    gate = common._latest_gate_of_type(db, spec.id, GateType.PLAN_APPROVAL)
     if gate is None:
-        _abort(db, spec, None, "PLAN_REVIEW without a plan_approval gate", phase="plan_review")
+        common._abort(db, spec, None, "PLAN_REVIEW without a plan_approval gate", phase="plan_review")
         return
 
     if gate.status == GateStatus.PENDING:
@@ -1119,16 +1018,6 @@ class _ShutdownFlag:
 # manifest chain) can notice a pending SIGTERM between agent calls instead
 # of letting systemd's stop timeout escalate to SIGKILL mid-run (DEV-141).
 _shutdown_flag = _ShutdownFlag()
-
-
-class SpecCancelled(RuntimeError):
-    """The operator cancelled the spec while a pass was in flight (DEV-583).
-    Classified like a shutdown: the work stops, nothing is judged."""
-
-
-class ShutdownRequested(RuntimeError):
-    """Raised between per-file manifest calls when SIGTERM arrived; the
-    task is reset to PENDING so the next daemon start re-runs it."""
 
 
 # DEV-632: the outage is raised by the context stage for every role; the
@@ -1309,92 +1198,6 @@ _ROLE_TO_GATE_TYPE = {
 _ROLE_ORDER = {"architect": 0, "implementer": 1, "reviewer": 2}
 
 
-def _note_baseline(db: Database, spec: Spec, files, role: str) -> None:
-    """DEV-642: remember the repository version of every file a role was
-    shown, so a later write (any role, including synthesis after every
-    attempt failed) is judged against the real file, not the prior write."""
-    if not files:
-        return
-    try:
-        n = ArtifactLedger.open(db, spec).record_baseline(files)
-    except Exception:
-        logger.warning("spec %s: could not record repository baselines from "
-                       "the %s fetch", spec.id, role, exc_info=True)
-        return
-    logger.info("spec %s: ledger recorded %d repository baseline(s) from the "
-                "%s fetch", spec.id, n, role)
-
-
-def _write_role_files(db: Database, spec: Spec, task, spec_dir, files,
-                      *, role: str, kind: ArtifactKind = ArtifactKind.CODE,
-                      retry: "int | None" = None):
-    """Write a role's files through the artifact ledger (DEV-642).
-
-    Returns ``(landed, outcomes)``: *landed* is the (path, content) list of
-    what actually reached the workspace, with FINAL paths (a collision under
-    the rename policy lands at a sibling path), so the tested manifest, the
-    reviewer's file list and delivery all describe what is on disk. Every
-    refusal and rename is recorded on one AGENT_RAN anomaly event.
-    """
-    ledger = ArtifactLedger.open(db, spec, spec_dir)
-    retry = task.retry_count if retry is None else retry
-    landed, outcomes = [], []
-    for rel_path, content in files:
-        out = ledger.write(rel_path, content, role=role, kind=kind,
-                           task_id=task.id, retry=retry)
-        outcomes.append(out)
-        if out.ok:
-            landed.append((out.path, content))
-    refused = [o for o in outcomes if o.refused]
-    renamed = [o for o in outcomes if o.action == ACTION_RENAMED]
-    if refused or renamed:
-        db.record_event(EventKind.AGENT_RAN, spec_id=spec.id, task_id=task.id,
-                        payload={"role": role, "model_call": False,
-                                 "anomaly": "artifact_ledger",
-                                 "refused": [{"path": o.requested,
-                                              "action": o.action,
-                                              "prior_role": o.prior_role,
-                                              "detail": o.detail}
-                                             for o in refused],
-                                 "renamed": [{"path": o.requested,
-                                              "written_as": o.path,
-                                              "prior_role": o.prior_role}
-                                             for o in renamed],
-                                 "retry": retry})
-    return landed, outcomes
-
-
-class SynthesisNoVerdict(Exception):
-    """The synthesis call itself produced no verdict (transport, refusal,
-    empty or truncated completion). Carries the Failure so the caller can
-    dispose of it without failing the spec."""
-    def __init__(self, failure: Failure) -> None:
-        super().__init__(failure.detail)
-        self.failure = failure
-
-
-def _hooks() -> Hooks:
-    """What outcome.dispose needs from the daemon (DEV-629)."""
-    return Hooks(
-        max_retries=lambda: MAX_RETRIES,
-        synthesize=_synthesize_or_fail,
-        reviewer_parse_retries=lambda: settings.REVIEWER_PARSE_RETRIES,
-    )
-
-
-def _dispose(db: Database, spec: Spec, task, failure: Failure, *,
-             reviewer_task=None) -> "_outcome.Disposition":
-    return _outcome.dispose(db, spec, task, failure, _hooks(),
-                            reviewer_task=reviewer_task)
-
-
-def _repo_packages_for_spec(spec: Spec) -> set[str]:
-    """Top-level packages the target repo owns, for telling a sandbox that
-    cannot import them (no verdict) from an implementer that imported the
-    wrong thing (a verdict)."""
-    return repo_packages(_planned_implement_outputs(spec))
-
-
 def _crash_recoveries_used(db: Database, spec_id: str, task_id: str) -> int:
     """How many times THIS task has actually been recovered from RUNNING.
 
@@ -1448,7 +1251,7 @@ def _process_executing(db: Database, spec: Spec) -> None:
         if owed:
             with db.transaction():
                 _create_phase_tasks(db, spec, owed)
-            _anomaly(db, spec, None, "reconciler", anomaly="task_dag_completed",
+            common._anomaly(db, spec, None, "reconciler", anomaly="task_dag_completed",
                      had=len(tasks), added=len(owed))
             logger.error("spec %s: every task is done but the plan has %d "
                          "more phase(s) with no task — created them instead "
@@ -1506,7 +1309,7 @@ def _process_executing(db: Database, spec: Spec) -> None:
         # termination was cut off between the task write and the spec write
         # sat in EXECUTING for good, with no gate and no log line. A task
         # only fails as part of ending its spec, so finish ending it.
-        _abort(db, spec, current,
+        common._abort(db, spec, current,
                f"task {current.id} ({current.role}) is FAILED but the spec was "
                f"still EXECUTING — an interrupted termination; closing the "
                f"spec", phase="reconcile", role=current.role)
@@ -1520,25 +1323,25 @@ def _recover_task(db: Database, spec: Spec, task, why: str) -> None:
     the daemon's fault, not the model's, and both re-run the agent.
     """
     recoveries = _crash_recoveries_used(db, spec.id, task.id)
-    if recoveries >= MAX_RETRIES:
+    if recoveries >= settings.MAX_RETRIES:
         logger.error("spec %s: task %s crash-recovered %d times "
                      "(MAX_RETRIES=%d) — failing the spec instead of "
                      "looping", spec.id, task.id, recoveries,
-                     MAX_RETRIES)
+                     settings.MAX_RETRIES)
         _outcome.terminate(db, spec, task, Failure(
             FailureClass.ABORTED, task.role, "daemon",
-            f"crash-recovered {recoveries} times (MAX_RETRIES={MAX_RETRIES})"))
+            f"crash-recovered {recoveries} times (MAX_RETRIES={settings.MAX_RETRIES})"))
         return
     # retry_count still advances: it is the general "this task was sent
     # back" counter that rotation and the parse-failure path read. Only
     # the CAP above moved off it.
     db.increment_task_retry(task.id)
-    _anomaly(db, spec, task, "crash_recovery", recovery=recoveries + 1,
-             max_recoveries=MAX_RETRIES, retry_count=task.retry_count + 1,
+    common._anomaly(db, spec, task, "crash_recovery", recovery=recoveries + 1,
+             max_recoveries=settings.MAX_RETRIES, retry_count=task.retry_count + 1,
              why=why)
     logger.warning("spec %s: task %s %s, resetting to PENDING (recovery "
                    "%d/%d, retry_count now %d)", spec.id, task.id, why,
-                   recoveries + 1, MAX_RETRIES, task.retry_count + 1)
+                   recoveries + 1, settings.MAX_RETRIES, task.retry_count + 1)
     db.update_task_status(task.id, TaskStatus.PENDING)
 
 
@@ -1552,7 +1355,7 @@ def _deliver_completed_spec(db: Database, spec: Spec) -> None:
     run itself. The old failure mode was silence.
     """
     spec_dir = db.spec_dir(spec.id)
-    strategy = _load_plan(spec).get("test_strategy")
+    strategy = core._load_plan(spec).get("test_strategy")
     if not isinstance(strategy, dict):
         strategy = {}
     code_paths = [a.path for a in
@@ -1584,7 +1387,7 @@ def _record_delivery_outcome(db: Database, spec: Spec,
     except OSError as e:
         logger.warning("spec %s: could not write delivery_report.md: %s",
                        spec.id, e)
-    _anomaly(db, spec, None, delivery.OUTCOME_ROLE, status=result.status,
+    common._anomaly(db, spec, None, delivery.OUTCOME_ROLE, status=result.status,
              branch=result.branch, detail=result.detail[:500])
 
 
@@ -1615,7 +1418,7 @@ def _attempt_delivery(db: Database, spec: Spec) -> None:
             f"{db.spec_dir(spec.id)}; once the cause is understood, run "
             f"`coding-model-autonomous redeliver {spec.id}`."), [])
         return
-    _anomaly(db, spec, None, delivery.ATTEMPT_ROLE, attempt=attempts + 1,
+    common._anomaly(db, spec, None, delivery.ATTEMPT_ROLE, attempt=attempts + 1,
              max_attempts=cap)
     try:
         _deliver_completed_spec(db, spec)
@@ -1738,56 +1541,6 @@ def _recorded_artifact_hashes(db: Database, spec_id: str) -> "dict | None":
     return None
 
 
-def _spec_language(spec: Spec) -> "str | None":
-    """The plan's declared language, for DEV-657's retrieval gate.
-
-    Read from the plan rather than guessed from file extensions: the plan is
-    the operator-approved statement of what this spec is, and all 82 stored
-    plans carry it. None means the plan could not be read, which the gate
-    treats as "not known to be covered" rather than as a default.
-    """
-    plan = _load_plan(spec)
-    declared = languages.normalize_language(plan.get("language"))
-    # DEV-781: when the plan cannot say, the implement phase's own paths
-    # can — a `.mm` is Objective-C++ whatever the prose called it. The plan
-    # wins when both exist; a disagreement is logged, not resolved.
-    implied = languages.language_from_paths(_context.planned_outputs(plan))
-    if declared and implied and declared != implied:
-        logger.info("spec %s: plan says language=%s but its implement "
-                    "outputs imply %s — using the plan's (DEV-781)",
-                    spec.id, declared, implied)
-    return declared or implied
-
-
-def _load_plan(spec: Spec) -> dict:
-    """Parse spec.normalized_yaml into a dict; {} when absent or malformed.
-
-    Callers that merely want to *read* plan fields — implementer
-    clarifications, reviewer test_strategy, synthesis framework opts — each
-    used to re-implement this guard, and not all of them got it right. A plan
-    that does not parse into a mapping already fails loudly in
-    _bootstrap_tasks, before the spec can reach EXECUTING, so by the time
-    these readers run the YAML is known good and {} means "nothing to read"
-    rather than "silently wrong". Keep _bootstrap_tasks itself on raw
-    safe_load: that is the one caller that must fail the spec.
-    """
-    import yaml as _yaml
-    if not spec.normalized_yaml:
-        return {}
-    try:
-        plan = _yaml.safe_load(spec.normalized_yaml)
-    except _yaml.YAMLError as exc:
-        logger.warning("spec %s: failed to parse plan.yaml: %s", spec.id, exc)
-        return {}
-    return plan if isinstance(plan, dict) else {}
-
-
-def _planned_implement_outputs(spec: Spec) -> list[str]:
-    """File paths the approved plan's implement phase says it will write
-    (DEV-571; the derivation lives in the context stage since DEV-632)."""
-    return _context.planned_outputs(_load_plan(spec))
-
-
 def _bootstrap_tasks(db: Database, spec: Spec) -> None:
     """Parse the planner's YAML into Task rows."""
     import yaml as _yaml
@@ -1796,17 +1549,17 @@ def _bootstrap_tasks(db: Database, spec: Spec) -> None:
         # row). Without this guard, safe_load(None)
         # returns None and plan.get("phases") AttributeErrors with a stack
         # trace that's hard to read in the daemon log.
-        _abort(db, spec, None, "EXECUTING with no normalized_yaml", phase="bootstrap")
+        common._abort(db, spec, None, "EXECUTING with no normalized_yaml", phase="bootstrap")
         return
     plan = _yaml.safe_load(spec.normalized_yaml)
     if not isinstance(plan, dict):
-        _abort(db, spec, None,
+        common._abort(db, spec, None,
                f"normalized_yaml is not a dict (got {type(plan).__name__})",
                phase="bootstrap")
         return
     phases = plan.get("phases", [])
     if not phases:
-        _abort(db, spec, None, "plan YAML has no phases", phase="bootstrap")
+        common._abort(db, spec, None, "plan YAML has no phases", phase="bootstrap")
         return
     # Non-mapping phase entries — `phases: [design, implement, test]` is
     # plausible LLM output — used to AttributeError on phase.get() every
@@ -1814,7 +1567,7 @@ def _bootstrap_tasks(db: Database, spec: Spec) -> None:
     # failing and never progressing. Fail it once, loudly (DEV-140).
     bad = [p for p in phases if not isinstance(p, dict)]
     if bad:
-        _abort(db, spec, None,
+        common._abort(db, spec, None,
                f"plan phases must be mappings, got {', '.join(type(p).__name__ for p in bad)}",
                phase="bootstrap")
         return
@@ -1823,7 +1576,7 @@ def _bootstrap_tasks(db: Database, spec: Spec) -> None:
     unknown = sorted({str(p.get("role", "implementer")) for p in phases}
                      - set(_ROLE_TO_GATE_TYPE))
     if unknown:
-        _abort(db, spec, None,
+        common._abort(db, spec, None,
                f"plan names role(s) no agent runs: {', '.join(unknown)} "
                f"(known: {', '.join(_ROLE_TO_GATE_TYPE)})", phase="bootstrap")
         return
@@ -1918,7 +1671,7 @@ def _start_task(db: Database, spec: Spec, task) -> None:
         elif failure.cls is FailureClass.SHUTDOWN:
             logger.info("spec %s: task %s (%s) interrupted by shutdown (%s) — "
                         "resetting to PENDING", spec.id, task.id, task.role, e)
-        _dispose(db, spec, db.get_task(task.id) or task, failure)
+        core._dispose(db, spec, db.get_task(task.id) or task, failure)
 
 
 def _testability_rounds_used(db: Database, spec_id: str) -> int:
@@ -1954,7 +1707,7 @@ def _run_architect(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa: C
             db, spec.id, task, role="architect",
             agent=settings.role_to_agent("architect"), feedback=rejection_notes,
             prompt_inputs=(spec_md,),
-            strategy=_load_plan(spec).get("test_strategy"), assignment="fixed"))
+            strategy=core._load_plan(spec).get("test_strategy"), assignment="fixed"))
         if task.retry_count > 0 and not planned["changed"]:
             logger.warning("spec %s: architect retry %d — %s (DEV-631)",
                            spec.id, task.retry_count, planned["rationale"])
@@ -1977,7 +1730,7 @@ def _run_architect(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa: C
     if not plan_yaml:
         logger.warning("spec %s: no plan.yaml on disk or in DB — architect "
                        "runs without plan constraints", spec.id)
-    plan_conditions = _approved_gate_conditions(
+    plan_conditions = core._approved_gate_conditions(
         db, spec.id, GateType.PLAN_APPROVAL)
     if plan_conditions:
         logger.info("spec %s: carrying %d chars of plan-approval conditions "
@@ -2085,13 +1838,13 @@ def _run_architect(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa: C
     memory_query = spec_memory_query(spec_md)
     # DEV-657: the corpus is Apple documentation, so a Python spec must not
     # pay for it. Read once — the language cannot change mid-dispatch.
-    language = _spec_language(spec)
+    language = core._spec_language(spec)
     for attempt in range(1, max_attempts + 1):
         meta: dict = {}
         raw = call_agent("architect", messages, meta=meta, agent=architect_agent,
                          max_tokens=arch_max_tokens,
                          memory_query=memory_query, language=language)
-        _note_truncation(db, spec, task, "architect", meta, arch_max_tokens)
+        common._note_truncation(db, spec, task, "architect", meta, arch_max_tokens)
         # DEV-714: a reply that asks for files is answered and re-sent. A fresh
         # budget per parse attempt, because a retry is a fresh conversation and
         # would otherwise inherit a spend it never made. The loop cannot run
@@ -2115,7 +1868,7 @@ def _run_architect(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa: C
             raw = call_agent("architect", convo, meta=meta, agent=architect_agent,
                              max_tokens=arch_max_tokens,
                              memory_query=memory_query, language=language)
-            _note_truncation(db, spec, task, "architect", meta, arch_max_tokens)
+            common._note_truncation(db, spec, task, "architect", meta, arch_max_tokens)
         tool_fields = (architect_tools.summary(budget) if budget is not None
                        else {})
         if budget is not None and budget.rounds_used:
@@ -2161,7 +1914,7 @@ def _run_architect(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa: C
             raw, meta, role="architect", parse_reason=result.reason,
             strip_thinking=_strip_thinking)
         if no_verdict is not None and no_verdict.outcome is _outcome.Outcome.NO_VERDICT:
-            _dispose(db, spec, task, no_verdict)
+            core._dispose(db, spec, task, no_verdict)
             return
         # DEV-543: on a REVISION cycle (retry_count > 0) the architect has
         # already produced a design that parsed — and cleared or gate-annotated
@@ -2184,7 +1937,7 @@ def _run_architect(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa: C
                 "revision — falling back to the last-good design.md and going "
                 "to the gate instead of failing the spec (DEV-543)",
                 spec.id, max_attempts)
-            _anomaly(db, spec, task, "architect",
+            common._anomaly(db, spec, task, "architect",
                      anomaly="parse_retry_exhausted_kept_prior_design",
                      retry=task.retry_count)
             db.block_task_on_gate(
@@ -2211,7 +1964,7 @@ def _run_architect(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa: C
                      "real output — charging a design revision. Raw responses "
                      "persisted as architect_failed_response_attempt*.txt",
                      spec.id, max_attempts)
-        _dispose(db, spec, task, Failure(
+        core._dispose(db, spec, task, Failure(
             FailureClass.PARSE_FAILURE, "architect", "parse", result.reason,
             feedback=(f"The previous design response was unparseable: "
                       f"{result.reason}. Emit the complete design inside "
@@ -2238,10 +1991,10 @@ def _run_architect(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa: C
                      "workspace still holds the previous design, so there is "
                      "nothing to review (DEV-647)",
                      spec.id, design_write.describe())
-        _anomaly(db, spec, task, "architect", anomaly="design_write_refused",
+        common._anomaly(db, spec, task, "architect", anomaly="design_write_refused",
                  action=design_write.action, detail=design_write.detail,
                  retry=task.retry_count)
-        _dispose(db, spec, task, Failure(
+        core._dispose(db, spec, task, Failure(
             FailureClass.UNKNOWN_EXCEPTION, "architect", "daemon",
             f"the ledger refused the design write: {design_write.describe()}",
             extra={"action": design_write.action}))
@@ -2412,29 +2165,6 @@ def _run_architect(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa: C
                 spec.id)
 
 
-def _approved_gate_conditions(db: Database, spec_id: str, gate_type) -> "str | None":
-    """Notes a human attached when APPROVING a gate of *gate_type* (DEV-546).
-
-    Rejection notes propagate and demonstrably work — three design rejections
-    on run 9 each produced a design that addressed the named items. Approval
-    notes were stored on the gate row, mirrored to Jira, and read by nobody,
-    while the API accepted `notes` identically on both decisions and the gate
-    prompt invited them. Nothing told the reviewer the difference.
-
-    That is not merely a gap, it forces a false choice. The correct review of
-    run 9's design 6 was "approve, and fix these three one-liners while you
-    implement". The options on offer were "approve and say nothing that
-    matters" or "reject and spend another architect round on three lines".
-    Taking the former cost an implementer attempt rediscovering, through the
-    compiler, a defect that was already written down.
-    """
-    gate = _latest_gate_of_type(db, spec_id, gate_type)
-    if gate is None or gate.status != GateStatus.APPROVED:
-        return None
-    notes = (gate.reviewer_notes or "").strip()
-    return notes or None
-
-
 def _latest_architect_feedback(db: Database, spec: Spec, spec_dir: Path) -> "str | None":
     """Feedback for an architect re-run, combining the two sources:
       * human_design_feedback.md — the human's design-rejection notes, read on
@@ -2488,7 +2218,7 @@ def _run_design_review(db: Database, spec: Spec, task, spec_dir,
             build_design_review_message(spec_md, design_md),
             agent=settings.DESIGN_REVIEW_AGENT,
             memory_query=spec_memory_query(spec_md),  # DEV-497
-            language=_spec_language(spec),
+            language=core._spec_language(spec),
             max_tokens=settings.DESIGN_REVIEW_MAX_TOKENS,
             meta=meta,
         )
@@ -2510,74 +2240,6 @@ def _run_design_review(db: Database, spec: Spec, task, spec_dir,
         pass
     logger.info("spec %s: design review verdict=%s", spec.id, verdict)
     return verdict, notes
-
-
-# Matches `path/to/file.ext:LINE` — the citation format the reviewer prompt
-# directs the LLM to use in `### Verdict Evidence`. Tolerates 0+ subdirs and
-# any extension so we don't have to enumerate languages.
-#
-# The extension must contain at least one letter (`\w*[A-Za-z]\w*`) and the
-# match cannot follow `://`, so `host.tld:port` / `IP:port` inside a URL is no
-# longer mistaken for a `path/file.ext:line` citation. Observed false positive:
-# `http://192.0.2.10:3001/` matched `50.101:3001` and got annotated
-# mid-URL, logging a spurious "100% unverified" on clean reviews.
-_CITE_RE: re.Pattern[str] = re.compile(
-    r'(?<!://)\b((?:[\w\-]+/)*[\w\-]+\.\w*[A-Za-z]\w*):(\d+)\b'
-)
-
-
-def _verify_review_citations(review_md: str, spec_dir: Path) -> tuple[str, int, int]:
-    """Annotate `path:line` citations in *review_md* that don't resolve to
-    real files in *spec_dir*. Returns (annotated_md, n_checked, n_unverified).
-
-    The reviewer LLM hallucinates ~1/3 of file-existence claims per
-    project_implementer_rotation. Stripping the verdict outright is
-    risky — sometimes the cite is a typo on a real bug — so we keep the
-    LLM's verdict text and append `[unverified — file not in spec dir]`
-    inline after each bogus cite. Human gate sees the discrediting
-    annotations alongside the verdict; downstream synthesis can also
-    weight unverified claims lower.
-
-    Falls back to a no-op if any citation resolves outside spec_dir
-    (path traversal attempts, absolute paths, etc.).
-    """
-    checked = 0
-    unverified = 0
-    spec_root = spec_dir.resolve()
-    line_counts: dict[Path, int] = {}
-
-    def _annotate(match: re.Match[str]) -> str:
-        nonlocal checked, unverified
-        path, line = match.group(1), match.group(2)
-        candidate = (spec_dir / path).resolve()
-        # Refuse to validate paths that escape spec_dir (../etc/passwd-style).
-        try:
-            candidate.relative_to(spec_root)
-        except ValueError:
-            return match.group(0)
-        checked += 1
-        if not candidate.is_file():
-            unverified += 1
-            return f"{match.group(0)} [unverified — file not in spec dir]"
-        # DEV-561: a line number past EOF is the cheapest hallucination
-        # signal there is — run 12's fabricated finding cited
-        # World.swift:209 in a 192-line file and both citations "verified".
-        # Count once per file; a review often cites the same file repeatedly.
-        if candidate not in line_counts:
-            try:
-                with candidate.open("rb") as fh:
-                    line_counts[candidate] = sum(1 for _ in fh)
-            except OSError:
-                line_counts[candidate] = -1  # unreadable — don't judge
-        total = line_counts[candidate]
-        if total >= 0 and int(line) > total:
-            unverified += 1
-            return (f"{match.group(0)} [unverified — {path} has only "
-                    f"{total} lines]")
-        return match.group(0)
-
-    annotated = _CITE_RE.sub(_annotate, review_md)
-    return annotated, checked, unverified
 
 
 # ── Implementation generation: single-call vs manifest/per-file (#4) ──────────
@@ -2759,7 +2421,7 @@ def _generate_implementation(
     n_files = estimate_design_file_count(design_md)
     # DEV-546: conditions the reviewer attached when APPROVING this design.
     # Fetched here so both generation paths get them from one place.
-    approval_conditions = _approved_gate_conditions(
+    approval_conditions = core._approved_gate_conditions(
         db, spec.id, GateType.DESIGN_APPROVAL)
     if approval_conditions:
         logger.info("spec %s: carrying %d chars of design-approval conditions "
@@ -2779,7 +2441,7 @@ def _generate_implementation(
     # modification set — change-surface rows plus the approved plan's
     # implement.outputs (DEV-571) — as it exists at base_ref, and the
     # protected references, from one fetch shared with the architect.
-    planned = _planned_implement_outputs(spec)
+    planned = core._planned_implement_outputs(spec)
     view = _spec_context(db, spec, spec_md, role="implementer").select(
         "implementer", planned=planned)
     # DEV-638: the plan's implement outputs that are NOT existing files are the
@@ -2789,7 +2451,7 @@ def _generate_implementation(
     # DEV-790: on a retry, the previous attempt's NEW files are served as
     # editable content — a cited one-line fix becomes a one-line SEARCH/REPLACE
     # instead of a five-file regeneration by a model that never saw them.
-    prior_new, new_files = _prior_new_files_as_editable(
+    prior_new, new_files = core._prior_new_files_as_editable(
         spec_dir, task.retry_count, new_files)
     editable_seed = list(view.existing_files) + prior_new
     if prior_new:
@@ -2876,8 +2538,8 @@ def _generate_implementation(
     raw = call_agent("implementer", messages, agent=chosen_agent,
                      max_tokens=impl_max_tokens, meta=meta,
                      memory_query=spec_memory_query(spec_md),
-                     language=_spec_language(spec))
-    _note_truncation(db, spec, task, "implementer", meta, impl_max_tokens)
+                     language=core._spec_language(spec))
+    common._note_truncation(db, spec, task, "implementer", meta, impl_max_tokens)
     if tally is not None:
         accumulate_agent_fields(tally, meta)
         if meta.get("truncated"):
@@ -3235,13 +2897,13 @@ def _build_from_manifest(
         # pending SIGTERM between files so systemd stop doesn't escalate
         # to SIGKILL mid-manifest (DEV-141).
         if _shutdown_flag.set:
-            raise ShutdownRequested(
+            raise core.ShutdownRequested(
                 f"shutdown requested after {generated} of {len(entries)} files")
         # DEV-583: the operator's cancel is honoured at the same granularity
         # — between files — rather than after every remaining call.
         current = db.get_spec(spec.id)
         if current is not None and current.status is SpecStatus.CANCELLED:
-            raise SpecCancelled(
+            raise core.SpecCancelled(
                 f"spec cancelled after {generated} of {len(entries)} files")
         if only is not None and entry.path not in only and prior_files \
                 and entry.path in prior_files:
@@ -3417,9 +3079,9 @@ def _generate_via_manifest(
             agent=chosen_agent, max_tokens=settings.MANIFEST_MAX_TOKENS,
             meta=meta,
             memory_query=spec_memory_query(spec_md),   # DEV-497
-            language=_spec_language(spec),
+            language=core._spec_language(spec),
         )
-        _note_truncation(db, spec, task, "manifest", meta,
+        common._note_truncation(db, spec, task, "manifest", meta,
                          settings.MANIFEST_MAX_TOKENS)
         # Before any ParseError return: a manifest call that failed to parse
         # still cost the attempt a full generation, and that is exactly the
@@ -3571,7 +3233,7 @@ def _repair_manifest_dirs(db, spec, task, entries, design_md: str) -> int:
         e.path = corrected
         repaired += 1
     if repaired:
-        _anomaly(db, spec, task, "manifest", repaired_paths=repaired)
+        common._anomaly(db, spec, task, "manifest", repaired_paths=repaired)
     return repaired
 
 
@@ -3639,7 +3301,7 @@ def _verify_manifest_workspace(db, spec, task, spec_dir) -> "tuple[list, list]":
         logger.error("spec %s: manifest-declared file(s) MISSING from the "
                      "workspace and unrecoverable from snapshots: %s",
                      spec.id, ", ".join(still_missing))
-    _anomaly(db, spec, task, "implementer", anomaly="manifest_files_missing",
+    common._anomaly(db, spec, task, "implementer", anomaly="manifest_files_missing",
              restored=restored, still_missing=still_missing, retry=task.retry_count)
     return restored, still_missing
 
@@ -3680,7 +3342,7 @@ def _generate_one_file(
             "AUTONOMOUS_DIFF_BASED_EDITS or raise "
             "AUTONOMOUS_MANIFEST_WHOLE_FILE_MAX_CHARS",
             spec.id, entry.path, existing_chars)
-        _anomaly(db, spec, task, "implementer", anomaly="oversized_whole_file_refused",
+        common._anomaly(db, spec, task, "implementer", anomaly="oversized_whole_file_refused",
                  path=entry.path, existing_chars=existing_chars)
         return None
     target_base = os.path.basename(entry.path)
@@ -3730,7 +3392,7 @@ def _generate_one_file(
             _per_file_prompt(reference_files, omitted_reference, edit_errors),
             agent=chosen_agent, max_tokens=settings.PER_FILE_MAX_TOKENS, meta=meta,
             memory_query=file_memory_query(entry),
-            language=_spec_language(spec),
+            language=core._spec_language(spec),
         )
         # Counted before any early return below: a truncated or unparseable
         # call still spent the GPU time and the tokens, and an attempt's cost
@@ -3738,7 +3400,7 @@ def _generate_one_file(
         # studying.
         if tally is not None:
             accumulate_agent_fields(tally, meta)
-        _note_truncation(db, spec, task, f"per-file:{entry.path}", meta,
+        common._note_truncation(db, spec, task, f"per-file:{entry.path}", meta,
                          settings.PER_FILE_MAX_TOKENS)
         if meta.get("truncated"):
             # Degenerate generation: the model burned the whole budget without
@@ -3811,7 +3473,7 @@ def _requeue_for_unreachable_runner(db: Database, spec: Spec, task) -> bool:
     now the same bound everything else uses, and the requeue finally appears
     in the failure_classified stream instead of only in TEST_RAN.
     """
-    _dispose(db, spec, task, _outcome.Failure(
+    core._dispose(db, spec, task, _outcome.Failure(
         _outcome.FailureClass.RUNNER_OUTAGE, task.role, "runner",
         "mac-runner unreachable during the pre-gate build check",
         phase="build_check"))
@@ -3846,7 +3508,7 @@ def _requeue_implement_for_runner_outage(
     per re-probe where it used to write one in total; if that volume bites,
     throttle it in one place in dispose rather than here.
     """
-    _dispose(db, spec, task, _outcome.Failure(
+    core._dispose(db, spec, task, _outcome.Failure(
         _outcome.FailureClass.RUNNER_OUTAGE, task.role, "runner", detail,
         phase=phase))
 
@@ -3916,7 +3578,7 @@ def _normalize_generated_files(db: Database, spec: Spec, task, files, role: str,
         return files
     for note in notes:
         logger.info("spec %s: boilerplate normalized — %s", spec.id, note)
-    _anomaly(db, spec, task, role, normalized=notes)
+    common._anomaly(db, spec, task, role, normalized=notes)
     return normalized
 
 
@@ -3928,7 +3590,7 @@ def _operator_test_strategy(spec: Spec) -> dict:
     main actor), and the language packs read the ones they own.
     """
     try:
-        ts = _load_plan(spec).get("test_strategy")
+        ts = core._load_plan(spec).get("test_strategy")
     except Exception:
         return {}
     return ts if isinstance(ts, dict) else {}
@@ -4068,7 +3730,7 @@ def _pre_gate_build_check(db: Database, spec: Spec, task, spec_dir: Path,
     build_warnings: list = []
     blocking_warnings: list = []
     test_split = None
-    ts_for_build = _load_plan(spec).get("test_strategy")
+    ts_for_build = core._load_plan(spec).get("test_strategy")
     if isinstance(ts_for_build, dict) and ts_for_build.get("framework"):
         fw = build_framework = ts_for_build["framework"]
         # DEV-512: statically-decidable build errors are caught here, before
@@ -4205,7 +3867,7 @@ def _pre_gate_build_check(db: Database, spec: Spec, task, spec_dir: Path,
                 build_reason=None, unreachable=False)
             if (vm_failure is not None
                     and vm_failure.cls is FailureClass.SANDBOX_PROVISIONING):
-                _dispose(db, spec, task, vm_failure)
+                core._dispose(db, spec, task, vm_failure)
                 return BuildCheck(requeued=True)
     return BuildCheck(build_reason, build_output, build_passed, build_framework,
                       blocking_warnings, test_split, ts_for_build)
@@ -4225,7 +3887,7 @@ def _run_implementer(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa:
     # `clarifications:` YAML embedding: even if the planner is sloppy or the
     # implementer skips that section of the plan, the orchestrator-supplied
     # list still lands at the top of the prompt with hard-requirement framing.
-    plan_dict = _load_plan(spec)
+    plan_dict = core._load_plan(spec)
     raw_clar = plan_dict.get("clarifications")
     clarifications: list[str] = (
         [str(c) for c in raw_clar if c] if isinstance(raw_clar, list) else []
@@ -4313,7 +3975,7 @@ def _run_implementer(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa:
         # DEV-624 / DEV-629: the server refusing the request is transport
         # shaping, never a verdict on code that was never generated. A 413
         # rotates to a larger window; a 5xx re-dispatches. No charge.
-        _dispose(db, spec, task, classify_exception(e, role="implementer"))
+        core._dispose(db, spec, task, classify_exception(e, role="implementer"))
         return
 
     db.record_event(EventKind.AGENT_RAN, spec_id=spec.id, task_id=task.id,
@@ -4357,7 +4019,7 @@ def _run_implementer(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa:
             f"file contents; the daemon parses ONLY the marker-delimited "
             f"blocks."
         )
-        _dispose(db, spec, task, failure)
+        core._dispose(db, spec, task, failure)
         return
 
     # Surface duplicate-path collisions as a diagnostic event so the
@@ -4365,12 +4027,12 @@ def _run_implementer(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa:
     # content" investigation) can see that the model emitted the same
     # path twice. The parser already deduped via last-write-wins.
     if result.duplicate_paths:
-        _anomaly(db, spec, task, "implementer", anomaly="duplicate_file_paths",
+        common._anomaly(db, spec, task, "implementer", anomaly="duplicate_file_paths",
                  paths=result.duplicate_paths, retry=task.retry_count)
     # DEV-946: the same for marker lines the parser could not pair up, so a
     # file that comes out short or missing can be traced to the marker.
     if result.marker_anomalies:
-        _anomaly(db, spec, task, "implementer", anomaly="file_marker_anomalies",
+        common._anomaly(db, spec, task, "implementer", anomaly="file_marker_anomalies",
                  notes=result.marker_anomalies, retry=task.retry_count)
 
     # DEV-581: a diff-based-edit response whose SEARCH anchor could not be
@@ -4382,7 +4044,7 @@ def _run_implementer(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa:
         if tally.get("truncated"):
             # DEV-623: a length-cut edit response degenerates into garbage
             # anchors; that is a harness budget failure, not a verdict.
-            _dispose(db, spec, task, Failure(
+            core._dispose(db, spec, task, Failure(
                 FailureClass.TRUNCATED, "implementer", "model_call",
                 f"finish_reason=length at max_tokens={tally.get('max_tokens', '?')} "
                 f"(agent={tally.get('agent', '?')}); {len(result.apply_errors)} "
@@ -4408,7 +4070,7 @@ def _run_implementer(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa:
 
     # Write all files through the ledger (DEV-642): what comes back is what
     # landed, at its final path — the set the build check will certify.
-    result.files, write_outcomes = _write_role_files(
+    result.files, write_outcomes = core._write_role_files(
         db, spec, task, spec_dir, result.files, role="implementer")
 
     # Every manifest-declared file must actually be in the workspace now — a
@@ -4451,10 +4113,10 @@ def _run_implementer(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa:
             "spec %s: attempt produced %d of %d planned implement output(s), "
             "but the response was TRUNCATED at max_tokens=%s (agent=%s) — "
             "no-verdict, not charged (DEV-691); missing %s",
-            spec.id, len(_planned_implement_outputs(spec)) - len(missing_planned),
-            len(_planned_implement_outputs(spec)), tally.get("max_tokens", "?"),
+            spec.id, len(core._planned_implement_outputs(spec)) - len(missing_planned),
+            len(core._planned_implement_outputs(spec)), tally.get("max_tokens", "?"),
             tally.get("agent", "?"), ", ".join(missing_planned))
-        _dispose(db, spec, task, Failure(
+        core._dispose(db, spec, task, Failure(
             FailureClass.TRUNCATED, "implementer", "model_call",
             f"finish_reason=length at max_tokens={tally.get('max_tokens', '?')} "
             f"(agent={tally.get('agent', '?')}); "
@@ -4497,10 +4159,10 @@ def _run_implementer(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa:
             provisioning = classify_test_run(
                 build_output, role="implementer", passed=False,
                 build_reason=build_reason, unreachable=False,
-                packages=_repo_packages_for_spec(spec))
+                packages=core._repo_packages_for_spec(spec))
             if provisioning is not None and \
                     provisioning.cls is FailureClass.SANDBOX_PROVISIONING:
-                _dispose(db, spec, task, provisioning)
+                core._dispose(db, spec, task, provisioning)
                 return
         # Straight back to the implementer with the compiler's own words. No
         # human gate: there is nothing here for a reviewer to decide.
@@ -4547,7 +4209,7 @@ def _run_implementer(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa:
         # MAX_RETRIES forever — each pass costs a full generation plus a runner
         # dispatch, and the spec can never reach the synthesis escape hatch
         # that exists precisely for "every attempt failed differently".
-        _dispose(db, spec, task, Failure(
+        core._dispose(db, spec, task, Failure(
             FailureClass.BUILD_FAILURE, "implementer", "build_check",
             build_reason if build_reason is not None else
             f"{len(blocking_warnings)} blocking warning(s)",
@@ -4608,7 +4270,7 @@ def _run_implementer(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa:
     # DEV-638: a fuzzy or indent-relative apply landed an edit the model did
     # not transcribe exactly — right far more often than wrong, but the human
     # should look at exactly those spots.
-    tolerant_block = _tolerant_apply_block(getattr(result, "edit_applies", None))
+    tolerant_block = core._tolerant_apply_block(getattr(result, "edit_applies", None))
     # DEV-642: a write the ledger refused or redirected is exactly what the
     # human must look at — the file list above only shows what landed.
     ledger_block = ArtifactLedger.outcomes_block(
@@ -4730,30 +4392,6 @@ def _edit_apply_feedback(errors: "list[str]") -> str:
     )
 
 
-def _tolerant_apply_block(applies: "list[dict] | None") -> str:
-    """Gate-prompt block naming edits that landed on a non-exact ladder tier
-    (DEV-638), or "" when every block matched byte-for-byte."""
-    nonexact = [a for a in (applies or [])
-                if a.get("tier") not in (None, apply_edits.TIER_EXACT)]
-    if not nonexact:
-        return ""
-    rows = []
-    for a in nonexact:
-        row = f"- `{a.get('path')}` block #{a.get('block')}: {a.get('tier')}"
-        if a.get("tier") == apply_edits.TIER_FUZZY:
-            row += f" (similarity {float(a.get('ratio') or 0):.2f})"
-        if a.get("line"):
-            row += f" at line {a['line']}"
-        rows.append(row)
-    return (
-        "\n\n⚠ **EDITS APPLIED WITH TOLERANT MATCHING** (DEV-638) — these "
-        "SEARCH anchors did not match byte-for-byte; the applier matched them "
-        "ignoring trailing whitespace or indentation, by similarity, or took "
-        "an empty-SEARCH block as a whole new file. Check the diff at each:\n\n"
-        + "\n".join(rows) + "\n"
-    )
-
-
 def _edit_apply_event_fields(result) -> dict:
     """Event-payload fields for how an attempt's edit blocks landed (DEV-638):
     ``edit_tiers`` counts per tier, ``edit_applies_nonexact`` lists the rest.
@@ -4768,26 +4406,6 @@ def _edit_apply_event_fields(result) -> dict:
     return {"edit_tiers": tiers,
             "edit_applies_nonexact": [a for a in applies
                                       if a.get("tier") != apply_edits.TIER_EXACT]}
-
-
-def _tolerant_apply_summary_from_events(db: Database, spec_id: str) -> str:
-    """The latest implementer attempt's non-exact applies, as a gate block.
-
-    Reads the most recent implementer generation event (the one carrying
-    ``result_kind``); an attempt that applied no edit blocks yields "".
-    Never raises — a gate must open even if the event log is odd."""
-    try:
-        for ev in db.list_events_by_kind(spec_id=spec_id,
-                                         kind=EventKind.AGENT_RAN, limit=50):
-            payload = getattr(ev, "payload", None) or json.loads(
-                getattr(ev, "payload_json", None) or "{}")
-            if payload.get("role") != "implementer" or "result_kind" not in payload:
-                continue
-            return _tolerant_apply_block(payload.get("edit_applies_nonexact"))
-    except Exception:
-        logger.debug("spec %s: could not summarise edit applies", spec_id,
-                     exc_info=True)
-    return ""
 
 
 _IMPLEMENTER_RESPONSE_FILE = "implementer_response.md"
@@ -4885,61 +4503,10 @@ def _route_unappliable_edits(db: Database, spec: Spec, task,
             for f in failures[:8]]
     db.record_event(EventKind.AGENT_RAN, spec_id=spec.id, task_id=task.id,
                     payload=payload)
-    _dispose(db, spec, task, Failure(
+    core._dispose(db, spec, task, Failure(
         FailureClass.UNAPPLIABLE_EDITS, "implementer", "apply",
         "; ".join(e.splitlines()[0] for e in errors[:3]), feedback=feedback,
         extra={"blocks": len(errors)}))
-
-
-def _prior_new_files_as_editable(
-    spec_dir, retry_count: int, new_files: "list[str]"
-) -> "tuple[list[tuple[str, str]], list[str]]":
-    """Split the plan's NEW paths into (served-as-editable, still-new) on a
-    single-call retry (DEV-790).
-
-    Retry 0 sees only files that exist at base_ref; every planned NEW path is
-    emitted whole. From retry 1 on, the previous attempt's version of each
-    such path sits in the newest ``retry_history/retry_<N>/`` snapshot, so it
-    is returned as ``(path, content)`` for the editable section — anchorable
-    with SEARCH/REPLACE and shown under EDIT ONLY like any existing file —
-    and dropped from the still-new list. A path no snapshot holds stays new.
-    Run 52's retry 1 lost an attempt to SEARCH/REPLACE against files it was
-    never shown; run 53's retry 1 omitted a cited file it had never seen.
-    """
-    if retry_count <= 0 or not new_files:
-        return [], list(new_files)
-    served: "list[tuple[str, str]]" = []
-    still_new: "list[str]" = []
-    for rel in new_files:
-        content = _newest_snapshot_content(spec_dir, rel)
-        if content is None:
-            still_new.append(rel)
-        else:
-            served.append((rel, content))
-    return served, still_new
-
-
-def _newest_snapshot_content(spec_dir, rel_path: str) -> "str | None":
-    """*rel_path* as the newest ``retry_history/retry_<N>/`` snapshot has it,
-    or None when no snapshot holds it."""
-    hist = spec_dir / "retry_history"
-    if not hist.is_dir():
-        return None
-
-    def _index(p):
-        try:
-            return int(p.name.rsplit("_", 1)[1])
-        except (IndexError, ValueError):
-            return -1
-
-    for snap in sorted(hist.glob("retry_*"), key=_index, reverse=True):
-        fp = snap / rel_path
-        if fp.is_file():
-            try:
-                return fp.read_text()
-            except OSError:
-                continue
-    return None
 
 
 def _carry_forward_uncited_outputs(db: Database, spec: Spec, task, spec_dir,
@@ -4970,7 +4537,7 @@ def _carry_forward_uncited_outputs(db: Database, spec: Spec, task, spec_dir,
     """
     if task.retry_count == 0 or (spec_dir / "manifest.json").is_file():
         return []
-    planned = _planned_implement_outputs(spec)
+    planned = core._planned_implement_outputs(spec)
     absent = [p for p in planned if not (spec_dir / p).is_file()]
     if not absent:
         return []
@@ -4980,7 +4547,7 @@ def _carry_forward_uncited_outputs(db: Database, spec: Spec, task, spec_dir,
     for rel in absent:
         if rel in cited:
             continue   # asked for, not produced — DEV-645's verdict stands
-        content = _newest_snapshot_content(spec_dir, rel)
+        content = core._newest_snapshot_content(spec_dir, rel)
         if content is None:
             unrecoverable.append(rel)
             continue
@@ -4993,7 +4560,7 @@ def _carry_forward_uncited_outputs(db: Database, spec: Spec, task, spec_dir,
                     "not cite carried forward from the previous attempt: %s "
                     "(DEV-677)", spec.id, task.retry_count, len(carried),
                     ", ".join(p for p, _ in carried))
-        _anomaly(db, spec, task, "implementer", anomaly="outputs_carried_forward",
+        common._anomaly(db, spec, task, "implementer", anomaly="outputs_carried_forward",
                  carried=[p for p, _ in carried], cited=sorted(cited),
                  unrecoverable=unrecoverable, retry=task.retry_count)
     return carried
@@ -5017,7 +4584,7 @@ def _missing_planned_outputs(spec: Spec, spec_dir) -> "list[str]":
     """
     if (spec_dir / "manifest.json").is_file():
         return []
-    return [p for p in _planned_implement_outputs(spec)
+    return [p for p in core._planned_implement_outputs(spec)
             if not (spec_dir / p).is_file()]
 
 
@@ -5040,7 +4607,7 @@ def _route_missing_planned_outputs(db: Database, spec: Spec, task,
     # runner call: a path that reads at base_ref needs edit blocks, one that
     # does not needs a whole-file block. Saying the wrong one is how run 21
     # spent five rotations aiming SEARCH/REPLACE at files that did not exist.
-    planned = _planned_implement_outputs(spec)
+    planned = core._planned_implement_outputs(spec)
     try:
         view = _spec_context(db, spec, spec_md, role="implementer").select(
             "implementer", planned=planned)
@@ -5118,9 +4685,9 @@ def _route_missing_planned_outputs(db: Database, spec: Spec, task,
                  "output(s) — missing %s; charging the implementer without a "
                  "build check (DEV-645)", spec.id, len(planned) - len(missing),
                  len(planned), ", ".join(missing))
-    _anomaly(db, spec, task, "implementer", anomaly="missing_planned_outputs",
+    common._anomaly(db, spec, task, "implementer", anomaly="missing_planned_outputs",
              missing=missing, planned=planned, retry=task.retry_count)
-    _dispose(db, spec, task, Failure(
+    core._dispose(db, spec, task, Failure(
         FailureClass.PARSE_FAILURE, "implementer", "parse",
         f"{len(missing)} planned implement output(s) not produced: "
         + ", ".join(missing),
@@ -5159,7 +4726,7 @@ def _route_existing_test_regression(db: Database, spec: Spec, task, spec_dir,
     logger.error("spec %s: attempt broke %d existing repository test(s) — %s; "
                  "charging the implementer (DEV-675)", spec.id, len(ids),
                  ", ".join(named[:5]) + (" …" if len(named) > 5 else ""))
-    _dispose(db, spec, task, Failure(
+    core._dispose(db, spec, task, Failure(
         FailureClass.TESTS_FAILED, "implementer", "tests",
         f"{len(ids)} existing test(s) failed: "
         + ", ".join(named[:3]) + (" …" if len(named) > 3 else ""),
@@ -5191,11 +4758,11 @@ def _route_build_failure_to_architect(db: Database, spec: Spec, task, spec_dir,
     architect = architects[0] if architects else None
     if architect is None:
         return False
-    if architect.retry_count >= MAX_RETRIES:
+    if architect.retry_count >= settings.MAX_RETRIES:
         logger.warning("spec %s: %d diagnostic(s) persist but the architect is "
                        "out of revisions (%d/%d) — continuing with the "
                        "implementer", spec.id, len(persistent),
-                       architect.retry_count, MAX_RETRIES)
+                       architect.retry_count, settings.MAX_RETRIES)
         return False
 
     survived = "\n".join(f"  - {m}" for m in sorted(persistent))
@@ -5222,7 +4789,7 @@ def _route_build_failure_to_architect(db: Database, spec: Spec, task, spec_dir,
                        "the architect: %s", spec.id, e)
         return False
 
-    _anomaly(db, spec, task, "implementer", routed_to="architect",
+    common._anomaly(db, spec, task, "implementer", routed_to="architect",
              reason="persistent_build_diagnostics", persistent=sorted(persistent)[:8],
              diagnostic=build_reason[:200])
     db.increment_task_retry(architect.id)
@@ -5246,7 +4813,7 @@ def _route_build_failure_to_architect(db: Database, spec: Spec, task, spec_dir,
                    "— returning to the architect (revision %d/%d) instead of "
                    "retrying the implementer: %s", spec.id, len(persistent),
                    BUILD_FAILURE_ARCHITECT_THRESHOLD + 1,
-                   architect.retry_count + 1, MAX_RETRIES,
+                   architect.retry_count + 1, settings.MAX_RETRIES,
                    sorted(persistent)[0][:90])
     return True
 
@@ -5777,7 +5344,7 @@ def _run_device_leg(db: Database, spec: Spec, task, spec_dir, framework,
         reason = (reason.splitlines() or [""])[0].strip()
         logger.warning("spec %s: device leg (%s) did not run: %s — the macOS "
                        "verdict stands", spec.id, destination, reason)
-        _anomaly(db, spec, task, "reviewer", anomaly="device_leg_unavailable",
+        common._anomaly(db, spec, task, "reviewer", anomaly="device_leg_unavailable",
                  reason=reason, destination=destination)
         return True, (f"{macos_output}\n\n[device leg] {destination} did NOT "
                       f"run: {reason}. Only the macOS result above was tested.")
@@ -5816,7 +5383,7 @@ def _reviewer_run_had_no_verdict(db: Database, spec: Spec, task,
     logger.warning("spec %s: reviewer test run produced no verdict (%s: %s) — "
                    "requeued, nobody charged (DEV-816)", spec.id,
                    failure.cls.value, failure.detail)
-    _dispose(db, spec, task, failure)
+    core._dispose(db, spec, task, failure)
     return True
 
 
@@ -5830,7 +5397,7 @@ def _run_reviewer(db: Database, spec: Spec, task, spec_dir) -> None:
     # Detect test framework from the plan. A plan that is not a mapping, or a
     # test_strategy that came back as a scalar, used to raise here and fail the
     # reviewer task outright; degrade to the pytest default instead.
-    test_strategy = _load_plan(spec).get("test_strategy")
+    test_strategy = core._load_plan(spec).get("test_strategy")
     if not isinstance(test_strategy, dict):
         test_strategy = {}
     framework = test_strategy.get("framework", "pytest")
@@ -5857,8 +5424,8 @@ def _run_reviewer(db: Database, spec: Spec, task, spec_dir) -> None:
     meta: dict = {}
     raw = call_agent("reviewer", messages, meta=meta,
                      memory_query=spec_memory_query(spec_md),  # DEV-497
-                     language=_spec_language(spec))
-    _note_truncation(db, spec, task, "reviewer", meta, settings.REVIEWER_MAX_TOKENS)
+                     language=core._spec_language(spec))
+    common._note_truncation(db, spec, task, "reviewer", meta, settings.REVIEWER_MAX_TOKENS)
     result = parse_reviewer_response(raw)
 
     db.record_event(EventKind.AGENT_RAN, spec_id=spec.id, task_id=task.id,
@@ -5900,11 +5467,11 @@ def _run_reviewer(db: Database, spec: Spec, task, spec_dir) -> None:
             f"The implementation was NOT actually reviewed, so nothing here "
             f"says it is wrong — re-examine the code against the acceptance "
             f"criteria, or revise the design if the spec is hard to satisfy.")
-        _dispose(db, spec, task, failure)
+        core._dispose(db, spec, task, failure)
         return
 
     if result.duplicate_paths:
-        _anomaly(db, spec, task, "reviewer", anomaly="duplicate_test_paths",
+        common._anomaly(db, spec, task, "reviewer", anomaly="duplicate_test_paths",
                  paths=result.duplicate_paths, retry=task.retry_count)
 
     # Write test files. Defensive normalization: a bare `test_*.py` at
@@ -5930,7 +5497,7 @@ def _run_reviewer(db: Database, spec: Spec, task, spec_dir) -> None:
     # (run 17's 6-line stub over a 419-line suite). result.test_files becomes
     # the FINAL paths so the arbitration and the vacuous-suite check see what
     # is actually on disk.
-    result.test_files, review_outcomes = _write_role_files(
+    result.test_files, review_outcomes = core._write_role_files(
         db, spec, task, spec_dir, normalized_tests, role="reviewer",
         kind=ArtifactKind.TEST_REPORT)
 
@@ -5939,7 +5506,7 @@ def _run_reviewer(db: Database, spec: Spec, task, spec_dir) -> None:
     # annotated inline; the verdict is left intact (some hallucinations
     # are typos on real bugs, so silent veto is too aggressive). Logs
     # the rate so we can track reviewer reliability over time.
-    annotated_md, n_checked, n_unverified = _verify_review_citations(
+    annotated_md, n_checked, n_unverified = core._verify_review_citations(
         result.review_md, spec_dir
     )
     if n_checked > 0:
@@ -6023,7 +5590,7 @@ def _run_reviewer(db: Database, spec: Spec, task, spec_dir) -> None:
 
     # DEV-638: the implementer's non-exact edit applies, if any, belong on the
     # gate that ships the result as much as on the one that reviewed it.
-    tolerant_block = _tolerant_apply_summary_from_events(db, spec.id)
+    tolerant_block = core._tolerant_apply_summary_from_events(db, spec.id)
     if tests_passed and result.verdict == "PASS":
         # Everything looks good — create release_approval gate
         db.block_task_on_gate(
@@ -6173,7 +5740,7 @@ def _harness_retry(db: Database, spec: Spec, task, spec_dir: Path,
                 and _ROLE_ORDER.get(t.role, 99) > impl_rank
                 and t.status not in (TaskStatus.PENDING, TaskStatus.SKIPPED)):
             db.update_task_status(t.id, TaskStatus.PENDING)
-    _anomaly(db, spec, task, "harness_guard", free_retry=used + 1, reason=reason[:300])
+    common._anomaly(db, spec, task, "harness_guard", free_retry=used + 1, reason=reason[:300])
     logger.info("spec %s: harness defect — free retry %d/%d issued (%s)",
                 spec.id, used + 1, _HARNESS_FREE_RETRIES, reason[:120])
     return True
@@ -6182,7 +5749,7 @@ def _harness_retry(db: Database, spec: Spec, task, spec_dir: Path,
 def _attempt_retry(db: Database, spec: Spec, task, failure_detail: str) -> None:
     """A test-failure / reviewer-FAIL outcome at the reviewer stage: a
     verdict against the implementer's budget (DEV-629)."""
-    _dispose(db, spec, task, _test_failure(failure_detail))
+    core._dispose(db, spec, task, _test_failure(failure_detail))
 
 
 def _test_failure(failure_detail: str) -> Failure:
@@ -6256,7 +5823,7 @@ def _repair_verdict(repair_passed: bool, pre_diags: list, post_diags: list,
 
 def _run_synthesis(db: Database, spec: Spec, impl_task, spec_dir: Path,  # noqa: C901
                    framework: str, framework_opts: dict) -> tuple[bool, str]:
-    """MAX_RETRIES escape hatch: synthesize the union of correct behaviors
+    """settings.MAX_RETRIES escape hatch: synthesize the union of correct behaviors
     across all rotation attempts, then re-run the test phase against the
     synthesized output.
 
@@ -6384,7 +5951,7 @@ def _run_synthesis(db: Database, spec: Spec, impl_task, spec_dir: Path,  # noqa:
             raw = call_agent("implementer", messages, agent=_SYNTHESIS_AGENT,
                              max_tokens=synth_max_tokens, meta=meta,
                              memory_query=spec_memory_query(spec_md),  # DEV-497
-                             language=_spec_language(spec))
+                             language=core._spec_language(spec))
             break
         except Exception as exc:
             # Backstop: the allocator's chars/token estimate is a guess and
@@ -6402,9 +5969,9 @@ def _run_synthesis(db: Database, spec: Spec, impl_task, spec_dir: Path,  # noqa:
                 continue
             logger.error("spec %s: synthesis call failed: %s", spec.id, exc)
             # DEV-629: the merge was never judged — not a synthesis failure.
-            raise SynthesisNoVerdict(
+            raise core.SynthesisNoVerdict(
                 classify_exception(exc, role="synthesizer", phase="synthesis"))
-    _note_truncation(db, spec, impl_task, "synthesizer", meta, synth_max_tokens)
+    common._note_truncation(db, spec, impl_task, "synthesizer", meta, synth_max_tokens)
 
     result = parse_implementer_response(raw)
     if isinstance(result, ParseError):
@@ -6415,7 +5982,7 @@ def _run_synthesis(db: Database, spec: Spec, impl_task, spec_dir: Path,  # noqa:
             strip_thinking=_strip_thinking, phase="synthesis")
         if no_verdict is not None and \
                 no_verdict.outcome is _outcome.Outcome.NO_VERDICT:
-            raise SynthesisNoVerdict(no_verdict)
+            raise core.SynthesisNoVerdict(no_verdict)
         return False, ""
 
     db.record_event(EventKind.AGENT_RAN, spec_id=spec.id, task_id=impl_task.id,
@@ -6447,7 +6014,7 @@ def _run_synthesis(db: Database, spec: Spec, impl_task, spec_dir: Path,  # noqa:
     # DEV-636 / DEV-642: judged against the repository baselines the ledger
     # kept through every wiped attempt — a 61-line daemon in place of 6,130
     # lines is refused here, before any test can call it green.
-    result.files, _synth_outcomes = _write_role_files(
+    result.files, _synth_outcomes = core._write_role_files(
         db, spec, impl_task, spec_dir, result.files, role="synthesizer",
         retry=impl_task.retry_count)
     logger.info("spec %s: synthesis wrote %d files", spec.id, len(result.files))
@@ -6554,7 +6121,7 @@ def _run_synthesis(db: Database, spec: Spec, impl_task, spec_dir: Path,  # noqa:
                                 agent=_SYNTHESIS_AGENT,
                                 max_tokens=synth_max_tokens, meta=repair_meta,
                                 memory_query=spec_memory_query(spec_md),  # DEV-497
-                                language=_spec_language(spec))
+                                language=core._spec_language(spec))
     except Exception as exc:
         # DEV-651: `return False, test_output` used to fall through here, and
         # that is the signature of "the tests failed" — so a dead server on
@@ -6563,9 +6130,9 @@ def _run_synthesis(db: Database, spec: Spec, impl_task, spec_dir: Path,  # noqa:
         # DEV-629 question since it landed; the repair was never brought
         # along. A no-verdict requeues and the escape hatch tries again.
         logger.error("spec %s: synthesis repair call failed: %s", spec.id, exc)
-        raise SynthesisNoVerdict(
+        raise core.SynthesisNoVerdict(
             classify_exception(exc, role="synthesis_repair", phase="repair"))
-    _note_truncation(db, spec, impl_task, "synthesis_repair", repair_meta,
+    common._note_truncation(db, spec, impl_task, "synthesis_repair", repair_meta,
                      synth_max_tokens)
     repair = parse_implementer_response(repair_raw)
     if isinstance(repair, ParseError):
@@ -6657,7 +6224,7 @@ def _run_synthesis(db: Database, spec: Spec, impl_task, spec_dir: Path,  # noqa:
     repair.files = _normalize_generated_files(
         db, spec, impl_task, repair.files, "synthesis_repair",
         protected_files=protected_files)
-    repair.files, _repair_outcomes = _write_role_files(
+    repair.files, _repair_outcomes = core._write_role_files(
         db, spec, impl_task, spec_dir, repair.files, role="synthesis_repair",
         retry=impl_task.retry_count)
     db.record_event(EventKind.AGENT_RAN, spec_id=spec.id,
@@ -6857,12 +6424,12 @@ def _synthesis_cannot_emit(db: Database, spec: Spec,
     allowed = int(budget * settings.SYNTHESIS_EMIT_HEADROOM)
     try:
         view = _spec_context(db, spec, spec_md, role="synthesizer").select(
-            "synthesizer", planned=_planned_implement_outputs(spec))
+            "synthesizer", planned=core._planned_implement_outputs(spec))
     except Exception as exc:   # a context problem must not mask the merge
         logger.warning("spec %s: could not size the synthesis emission (%s) — "
                        "dispatching anyway", spec.id, exc)
         return None
-    planned = set(_planned_implement_outputs(spec))
+    planned = set(core._planned_implement_outputs(spec))
     must_emit = [(p, c) for p, c in view.existing_files if p in planned]
     if not must_emit:
         return None
@@ -6879,7 +6446,7 @@ def _synthesis_cannot_emit(db: Database, spec: Spec,
         f"Synthesis has no edit mode, so every response it could give would "
         f"be a fragment the shrink guard refuses (DEV-649)")
     logger.error("spec %s: %s", spec.id, detail)
-    _anomaly(db, spec, None, "synthesizer", anomaly="synthesis_emission_over_budget",
+    common._anomaly(db, spec, None, "synthesizer", anomaly="synthesis_emission_over_budget",
              needed_tokens=needed, allowed_tokens=allowed, max_tokens=budget,
              paths=[p for p, _ in must_emit])
     return Failure(FailureClass.SYNTHESIS_FAILED, "synthesizer", "daemon",
@@ -6894,14 +6461,14 @@ def _synthesize_or_fail(db: Database, spec: Spec, impl_task, reviewer_task,
     synthesis call that produced no verdict is disposed of on the reviewer
     task and returns None — the spec stays alive."""
     logger.info("spec %s: max retries (%d) exhausted — attempting synthesis",
-                spec.id, MAX_RETRIES)
+                spec.id, settings.MAX_RETRIES)
     # DEV-649: before the most expensive dispatch in the pipeline, check that
     # it could answer at all.
     cannot = _synthesis_cannot_emit(db, spec, db.spec_dir(spec.id))
     if cannot is not None:
         return cannot
     framework, framework_opts = "pytest", {}
-    ts = _load_plan(spec).get("test_strategy")
+    ts = core._load_plan(spec).get("test_strategy")
     if isinstance(ts, dict):
         framework = ts.get("framework", "pytest")
         framework_opts = {
@@ -6916,8 +6483,8 @@ def _synthesize_or_fail(db: Database, spec: Spec, impl_task, reviewer_task,
     try:
         synth_passed, synth_output = _run_synthesis(
             db, spec, impl_task, db.spec_dir(spec.id), framework, framework_opts)
-    except SynthesisNoVerdict as e:
-        _dispose(db, spec, reviewer_task, e.failure)
+    except core.SynthesisNoVerdict as e:
+        core._dispose(db, spec, reviewer_task, e.failure)
         return None
     if synth_passed:
         # DEV-636: 61 lines vs 6,130 must read as a red flag here, and a
@@ -6949,7 +6516,7 @@ def _synthesize_or_fail(db: Database, spec: Spec, impl_task, reviewer_task,
         prompt_md = (
             f"## Release approval: {spec.title}\n\n"
             f"Spec ID: `{spec.id}`\n\n"
-            f"**Synthesized after {MAX_RETRIES} failed retries.** This "
+            f"**Synthesized after {settings.MAX_RETRIES} failed retries.** This "
             f"output merges the passing behaviors of every rotation "
             f"attempt; tests **PASSED** on it, but it has no reviewer "
             f"verdict.{size_block}{refused_block}\n\n"
@@ -6975,7 +6542,7 @@ def _synthesize_or_fail(db: Database, spec: Spec, impl_task, reviewer_task,
     logger.error("spec %s: synthesis FAILED — marking spec failed", spec.id)
     tail = (synth_output or "").strip().splitlines()
     return Failure(FailureClass.SYNTHESIS_FAILED, "implementer", "tests",
-                   f"synthesis failed after {MAX_RETRIES} retries: "
+                   f"synthesis failed after {settings.MAX_RETRIES} retries: "
                    f"{tail[-1] if tail else 'no output'}", feedback=feedback)
 
 
@@ -7033,7 +6600,7 @@ def _check_execution_gate(db: Database, spec: Spec, task) -> None:
         db.update_task_status(task.id, TaskStatus.FAILED)
         return
 
-    gate = _latest_gate_of_type(db, spec.id, gate_type)
+    gate = common._latest_gate_of_type(db, spec.id, gate_type)
     if gate is not None and gate.status == GateStatus.PENDING:
         return  # waiting on the human
     if gate is None or gate.status == GateStatus.CANCELLED:
@@ -7075,7 +6642,7 @@ def _check_execution_gate(db: Database, spec: Spec, task) -> None:
 def _handle_gate_rejection(db: Database, spec: Spec, task, gate) -> None:
     """A human rejected a review gate: a verdict (DEV-629)."""
     _persist_human_design_feedback(db, spec, task, gate)
-    _dispose(db, spec, task, _gate_rejection(task, gate))
+    core._dispose(db, spec, task, _gate_rejection(task, gate))
 
 
 def _persist_human_design_feedback(db: Database, spec: Spec, task, gate) -> None:

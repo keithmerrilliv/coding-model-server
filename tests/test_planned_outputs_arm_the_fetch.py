@@ -17,6 +17,7 @@ Manifest mode already treats its own file list as candidates; the single-call
 path now does the same with the approved plan's implement.outputs.
 """
 from coding_model_autonomous import test_runner
+from coding_model_server.daemon import core
 
 
 class _Spec:
@@ -54,22 +55,19 @@ BULLETED_SPEC = """\
 # ── the helper ──────────────────────────────────────────────────────────────
 
 def test_implement_outputs_are_extracted():
-    from coding_model_server import orchestrator_daemon as od
-    assert od._planned_implement_outputs(_Spec(PLAN)) == [
+    assert core._planned_implement_outputs(_Spec(PLAN)) == [
         "Sources/CentipedeCore/Game.swift",
         "Tests/CentipedeCoreTests/GameTests.swift",
     ], "only the implement phase's outputs, in order"
 
 
 def test_design_outputs_are_not_treated_as_implement_outputs():
-    from coding_model_server import orchestrator_daemon as od
-    assert "design.md" not in od._planned_implement_outputs(_Spec(PLAN))
+    assert "design.md" not in core._planned_implement_outputs(_Spec(PLAN))
 
 
 def test_a_malformed_or_absent_plan_yields_nothing():
-    from coding_model_server import orchestrator_daemon as od
-    assert od._planned_implement_outputs(_Spec("")) == []
-    assert od._planned_implement_outputs(_Spec("phases: not-a-list\n")) == []
+    assert core._planned_implement_outputs(_Spec("")) == []
+    assert core._planned_implement_outputs(_Spec("phases: not-a-list\n")) == []
 
 
 # ── the fix: a table-less spec now fetches its existing files ───────────────

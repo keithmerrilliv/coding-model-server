@@ -15,6 +15,7 @@ import textwrap
 from unittest import mock
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_autonomous import settings
 from coding_model_autonomous.executor import ParseError
 from coding_model_autonomous.models import GateType, SpecStatus, TaskStatus
 
@@ -107,7 +108,7 @@ def test_parse_exhaustion_on_a_revision_with_no_prior_design_charges_again(db):
 
 
 def test_parse_exhaustion_past_the_budget_is_terminal(db):
-    spec, task, spec_dir = _spec(db, retry_count=d.MAX_RETRIES)
+    spec, task, spec_dir = _spec(db, retry_count=settings.MAX_RETRIES)
     with mock.patch.object(d, "call_agent", return_value="prose"), \
             _all_parse_errors():
         d._run_architect(db, spec, task, spec_dir)

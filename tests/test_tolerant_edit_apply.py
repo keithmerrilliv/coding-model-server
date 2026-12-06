@@ -14,6 +14,7 @@ import time
 from unittest import mock
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import core
 from coding_model_autonomous import settings
 from coding_model_autonomous.context import SpecContext
 from coding_model_autonomous import apply_edits
@@ -291,7 +292,7 @@ def test_generate_implementation_records_the_tier_and_names_new_paths(db):
     with mock.patch.object(settings, "DIFF_BASED_EDITS", True), \
             mock.patch.object(d, "_spec_context", return_value=SpecContext.from_files(
                 "spec", [("src/App.swift", "let x = 1   \nlet y = 2\n")])), \
-            mock.patch.object(d, "_planned_implement_outputs",
+            mock.patch.object(core, "_planned_implement_outputs",
                               return_value=["src/App.swift", "tests/test_new.py"]), \
             mock.patch.object(d, "call_agent", return_value=model_out) as ca:
         res = d._generate_implementation(db, spec, task, spec_dir, "S", "## Files\nsrc/App.swift",
@@ -315,8 +316,8 @@ def test_event_fields_count_tiers_and_list_nonexact():
 
 
 def test_tolerant_block_is_empty_for_exact_and_describes_the_rest():
-    assert d._tolerant_apply_block([{"path": "a", "block": 1, "tier": "exact"}]) == ""
-    block = d._tolerant_apply_block([
+    assert core._tolerant_apply_block([{"path": "a", "block": 1, "tier": "exact"}]) == ""
+    block = core._tolerant_apply_block([
         {"path": "a.py", "block": 2, "tier": "fuzzy", "ratio": 0.9612, "line": 40},
         {"path": "b.py", "block": 1, "tier": "indent", "ratio": 1.0, "line": 7}])
     assert "TOLERANT MATCHING" in block
@@ -330,11 +331,11 @@ def test_release_summary_reads_the_latest_implementer_attempt(db):
     db.record_event(EventKind.AGENT_RAN, spec_id=spec.id, task_id=task.id,
                     payload={"role": "implementer", "result_kind": "ImplementerResult",
                              "edit_tiers": {"indent": 1}, "edit_applies_nonexact": nonexact})
-    assert "`a.py` block #1: indent at line 3" in d._tolerant_apply_summary_from_events(db, spec.id)
+    assert "`a.py` block #1: indent at line 3" in core._tolerant_apply_summary_from_events(db, spec.id)
     # A later whole-file attempt carries no tiers: nothing to show.
     db.record_event(EventKind.AGENT_RAN, spec_id=spec.id, task_id=task.id,
                     payload={"role": "implementer", "result_kind": "ImplementerResult"})
-    assert d._tolerant_apply_summary_from_events(db, spec.id) == ""
+    assert core._tolerant_apply_summary_from_events(db, spec.id) == ""
 
 
 def test_persisted_response_lists_applied_tiers(db):
@@ -356,7 +357,7 @@ def test_code_review_gate_names_tolerant_applies(db):
                        "ratio": 0.9634, "line": 17}])
     with mock.patch.object(d, "_generate_implementation", return_value=result), \
             mock.patch.object(d, "_spec_context", return_value=SpecContext.empty("spec")), \
-            mock.patch.object(d, "_load_plan", return_value={}):
+            mock.patch.object(core, "_load_plan", return_value={}):
         d._run_implementer(db, spec, task, spec_dir)
     gates = [g for g in db.list_gates_for_spec(spec.id) if g.gate_type is GateType.CODE_REVIEW]
     assert gates, "no code_review gate opened"

@@ -14,6 +14,7 @@ from unittest import mock
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import core
 from coding_model_autonomous.models import EventKind, SpecStatus
 from coding_model_server.orchestrator_daemon import _record_tested_manifest
 
@@ -224,7 +225,7 @@ class TestPreGateBuildCheckManifest:
     """_pre_gate_build_check itself decides whether a manifest is written."""
 
     def _check(self, db, spec, task, spec_dir, *, passed, output):
-        with mock.patch.object(d, "_load_plan",
+        with mock.patch.object(core, "_load_plan",
                                return_value={"test_strategy": STRATEGY}), \
              mock.patch.object(d, "_run_tests_with_guard",
                                return_value=(passed, output)) as run:
@@ -245,7 +246,7 @@ class TestPreGateBuildCheckManifest:
 
     def test_a_failing_local_precheck_writes_no_manifest(self, db, spec_task):
         spec, task, spec_dir = spec_task
-        with mock.patch.object(d, "_load_plan",
+        with mock.patch.object(core, "_load_plan",
                                return_value={"test_strategy": STRATEGY}), \
              mock.patch.object(d, "_local_precheck",
                                return_value=("precheck failed", "report")), \

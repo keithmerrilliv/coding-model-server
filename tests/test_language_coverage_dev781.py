@@ -11,6 +11,7 @@ import pytest
 
 from coding_model_autonomous import settings
 from coding_model_autonomous import executor as ex
+from coding_model_server.daemon import core
 
 
 @pytest.mark.parametrize("raw, want", [
@@ -55,12 +56,11 @@ def _spec(plan_yaml):
 
 
 def test_spec_language_falls_back_to_the_implement_outputs():
-    import coding_model_server.orchestrator_daemon as d
     no_lang = ("phases:\n  - name: implement\n    outputs:\n      - Sources/Bridge.mm\n"
                "      - Sources/Bridge.h\n")
-    assert d._spec_language(_spec(no_lang)) == "objective-c++"
+    assert core._spec_language(_spec(no_lang)) == "objective-c++"
     declared = "language: Obj-C\n" + no_lang
-    assert d._spec_language(_spec(declared)) == "objective-c"      # the plan wins, normalised
-    assert d._spec_language(_spec("language: swift\n")) == "swift"
-    assert d._spec_language(_spec(None)) is None
-    assert d._spec_language(_spec("phases:\n  - name: implement\n    outputs:\n      - README.md\n")) is None
+    assert core._spec_language(_spec(declared)) == "objective-c"      # the plan wins, normalised
+    assert core._spec_language(_spec("language: swift\n")) == "swift"
+    assert core._spec_language(_spec(None)) is None
+    assert core._spec_language(_spec("phases:\n  - name: implement\n    outputs:\n      - README.md\n")) is None

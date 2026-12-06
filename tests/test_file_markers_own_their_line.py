@@ -9,6 +9,7 @@ thinking.py, which was then charged as a planned file the model never emitted.
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import core
 from coding_model_autonomous.executor import (
     ImplementerResult, ParseError, parse_implementer_response,
     parse_reviewer_response,
@@ -204,7 +205,7 @@ def _feedback(db, monkeypatch, anomalies):
     task = db.create_task(spec_id=spec.id, agent="implementer",
                           role="implementer", title="implement")
     captured = {}
-    monkeypatch.setattr(d, "_dispose",
+    monkeypatch.setattr(core, "_dispose",
                         lambda db_, s_, t, f, **k: captured.setdefault("f", f))
 
     def no_fetch(*a, **k):

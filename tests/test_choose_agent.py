@@ -5,9 +5,10 @@ pin its order without going through a whole implementer pass.
 """
 import json
 import re
-from pathlib import Path
 
 import pytest
+
+from daemon_sources import daemon_text
 
 from coding_model_autonomous import retry_policy
 from coding_model_autonomous.models import EventKind, SpecStatus
@@ -83,8 +84,7 @@ def test_the_random_arm_is_recorded_as_random(attempt, monkeypatch):
 
 
 def test_the_daemon_does_not_compose_the_pick_itself():
-    daemon = (Path(__file__).resolve().parents[1] / "src" / "coding_model_server"
-              / "orchestrator_daemon.py").read_text()
+    daemon = daemon_text()
     for helper in ("_rotation_pick", "eligible_agents", "random_rotation_pick",
                    "_select_implementer_agent", "previous_prompt_tokens"):
         assert not re.search(rf"\b{helper}\(", daemon), helper

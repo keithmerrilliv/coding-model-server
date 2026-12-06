@@ -311,6 +311,7 @@ def replay(syn: Synthesis, agent: str, scratch: Path, *,
            archive_specs: Path = ARCHIVE_SPECS) -> dict:
     """Replay *syn* through *agent*; return the JSONL row."""
     import coding_model_server.orchestrator_daemon as d
+    from coding_model_server.daemon import core
     from coding_model_autonomous import test_runner
     from coding_model_autonomous.db import Database
 
@@ -340,7 +341,7 @@ def replay(syn: Synthesis, agent: str, scratch: Path, *,
                     "reason": "no implementer task before synthesis started"}
         impl_task = impl[-1]
         spec_dir = db.spec_dir(spec.id)
-        ts = d._load_plan(spec).get("test_strategy")
+        ts = core._load_plan(spec).get("test_strategy")
         ts = ts if isinstance(ts, dict) else {}
         framework = ts.get("framework", "pytest")
         framework_opts = {k: v for k, v in ts.items()
@@ -405,7 +406,7 @@ def replay(syn: Synthesis, agent: str, scratch: Path, *,
             try:
                 passed, _output = d._run_synthesis(
                     db, spec, impl_task, spec_dir, framework, framework_opts)
-            except d.SynthesisNoVerdict as exc:
+            except core.SynthesisNoVerdict as exc:
                 if prompt_only and row["calls"]:
                     return {**row, "status": "prompt_only"}
                 return {**row, "status": "no_verdict",

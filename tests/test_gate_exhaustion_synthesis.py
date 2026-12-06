@@ -16,6 +16,7 @@ from unittest import mock
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_autonomous import settings
 from coding_model_autonomous.executor import build_synthesis_message
 from coding_model_autonomous.models import (
     GateType, SpecStatus, TaskStatus,
@@ -49,7 +50,7 @@ def _reject_at_gate(db, spec, impl_task, *, tests_pass, notes="not good enough")
     gate = db.get_gate(gate.id)
 
     synth_result = SimpleNamespace(files=[("impl.py", "def f():\n    return 2\n")])
-    with mock.patch.object(d, "MAX_RETRIES", 0), \
+    with mock.patch.object(settings, "MAX_RETRIES", 0), \
             mock.patch.object(d, "call_agent", return_value="raw"), \
             mock.patch.object(d, "parse_implementer_response",
                               return_value=synth_result), \
@@ -90,7 +91,7 @@ def test_no_reviewer_task_falls_back_to_failing(db):
     gate = db.create_gate(spec_id=spec.id, task_id=impl_task.id,
                           gate_type=GateType.CODE_REVIEW, prompt_md="## Code review")
     db.respond_to_gate(gate.id, "rejected", notes="no", responded_by=("human", "test"))
-    with mock.patch.object(d, "MAX_RETRIES", 0):
+    with mock.patch.object(settings, "MAX_RETRIES", 0):
         d._handle_gate_rejection(db, db.get_spec(spec.id),
                                         db.get_task(impl_task.id),
                                         db.get_gate(gate.id))
@@ -104,7 +105,7 @@ def test_below_max_retries_is_unchanged(db, exhausted_spec):
     gate = db.create_gate(spec_id=spec.id, task_id=impl_task.id,
                           gate_type=GateType.CODE_REVIEW, prompt_md="## Code review")
     db.respond_to_gate(gate.id, "rejected", notes="fix it", responded_by=("human", "test"))
-    with mock.patch.object(d, "MAX_RETRIES", 5):
+    with mock.patch.object(settings, "MAX_RETRIES", 5):
         d._handle_gate_rejection(db, spec, db.get_task(impl_task.id),
                                         db.get_gate(gate.id))
     assert db.get_task(impl_task.id).status is TaskStatus.PENDING

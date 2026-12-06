@@ -17,6 +17,7 @@ from unittest import mock
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_autonomous import settings
 from coding_model_autonomous.models import GateType, SpecStatus, TaskStatus
 
 
@@ -50,7 +51,7 @@ def _run_retry(db, spec, reviewer_task, *, tests_pass, test_output):
     synth_result = SimpleNamespace(
         files=[("impl.py", "def f():\n    return 2\n")],
     )
-    with mock.patch.object(d, "MAX_RETRIES", 0), \
+    with mock.patch.object(settings, "MAX_RETRIES", 0), \
             mock.patch.object(d, "call_agent", return_value="raw"), \
             mock.patch.object(d, "build_synthesis_message", return_value=[]), \
             mock.patch.object(d, "parse_implementer_response",

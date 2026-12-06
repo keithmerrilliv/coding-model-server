@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import core
 from coding_model_autonomous import test_runner
 from coding_model_autonomous.models import TaskStatus
 
@@ -57,7 +58,7 @@ class TestFetchRaisesOnOutage:
         return SimpleNamespace(id="spec_test")
 
     def _plan(self, monkeypatch):
-        monkeypatch.setattr(d, "_load_plan",
+        monkeypatch.setattr(core, "_load_plan",
                             lambda spec: {"test_strategy": {"repo": "r"}})
 
     def test_transport_failure_with_candidates_raises(self, monkeypatch):
