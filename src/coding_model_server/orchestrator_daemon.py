@@ -417,7 +417,11 @@ def _planner_no_verdict(db: Database, spec: Spec, failure: Failure) -> None:
         db, spec.id, EventKind.FAILURE_CLASSIFIED,
         lambda p: (p.get("phase") == "planner" and
                    p.get("outcome") == _outcome.Outcome.NO_VERDICT.value),
-        what="planner cap")
+        what="planner cap",
+        # An approved park is where a human answered; counting across it
+        # re-parked on the first blip after the approval (DEV-1005).
+        stop=lambda p: (p.get("phase") == "planner" and
+                        p.get("disposition") == "park"))
     consecutive = prior + 1
     cap = failure.cap
     base = {"role": "planner", "outcome": failure.outcome.value,
