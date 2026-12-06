@@ -429,7 +429,7 @@ A separate service mode where you submit a markdown spec and the system autonomo
 coding-model-autonomous submit spec.md          # Submit a spec
 coding-model-autonomous status <spec_id>        # Watch progress (omit id to list)
 coding-model-autonomous gates                   # Review and approve gates
-coding-model-autonomous review <gate_id> --approve [--notes ...]
+coding-model-autonomous review <gate_id> --approve [--notes ...] [--as human|session|policy|script] [--by NAME]
 coding-model-autonomous events <spec_id>        # Event log (alias: logs)
 coding-model-autonomous cancel <spec_id> --reason "…"   # Stop a run; open gates cancelled, reason recorded
 coding-model-autonomous redeliver <spec_id>     # Deliver a DONE spec's artifacts to its pipeline branch again

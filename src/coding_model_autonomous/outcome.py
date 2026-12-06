@@ -1047,7 +1047,8 @@ def dispose(db: Any, spec: Any, task: Any, failure: Failure, hooks: Hooks,
     gate = db.create_gate(spec_id=spec.id, task_id=impl_task.id,
                           gate_type=GateType.CODE_REVIEW, prompt_md=heading)
     db.respond_to_gate(gate.id, "rejected",
-                       notes=failure.feedback or failure.detail or heading)
+                       notes=failure.feedback or failure.detail or heading,
+                       responded_by=("pipeline", f"automated_retry:{failure.cls.value}"))
     db.increment_task_retry(impl_task.id)
     db.update_task_status(impl_task.id, TaskStatus.PENDING)
     if reviewer_task is not None and reviewer_task.id != impl_task.id:

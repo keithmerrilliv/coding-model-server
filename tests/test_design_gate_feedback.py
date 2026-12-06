@@ -28,7 +28,7 @@ def _reject_design(db, spec, task, notes):
     gate = db.create_gate(spec_id=spec.id, task_id=task.id,
                           gate_type=GateType.DESIGN_APPROVAL,
                           prompt_md="## Design ready for review")
-    db.respond_to_gate(gate.id, "rejected", notes=notes)
+    db.respond_to_gate(gate.id, "rejected", notes=notes, responded_by=("human", "test"))
     return gate
 
 

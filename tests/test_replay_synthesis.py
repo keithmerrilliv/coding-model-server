@@ -57,10 +57,10 @@ def archive(tmp_path):
                           role="implementer", title="build")
     early = db.create_gate(spec_id=spec.id, gate_type=GateType.CODE_REVIEW,
                            prompt_md="## Review")
-    db.respond_to_gate(early.id, "rejected", notes="EARLY NOTE: keep attempt 0's f")
+    db.respond_to_gate(early.id, "rejected", notes="EARLY NOTE: keep attempt 0's f", responded_by=("human", "test"))
     late = db.create_gate(spec_id=spec.id, gate_type=GateType.CODE_REVIEW,
                           prompt_md="## Review")
-    db.respond_to_gate(late.id, "rejected", notes="LATE NOTE: written after")
+    db.respond_to_gate(late.id, "rejected", notes="LATE NOTE: written after", responded_by=("human", "test"))
     db.close_all()
     db_path = root / "tasks.sqlite"
     _set_created(db_path, "tasks", task.id, "2026-08-31T00:00:00+00:00")

@@ -15,6 +15,7 @@ from coding_model_autonomous import delivery
 from coding_model_autonomous.db import GateAlreadyDecidedError, SpecAlreadyTerminal
 from coding_model_autonomous.models import SpecStatus
 from coding_model_autonomous.models import (
+    CALLER_RESPONDER_KINDS,
     CancelSpecRequest,
     GateRespondRequest,
     SpecSummary,
@@ -166,18 +167,26 @@ def respond_to_gate(gate_id: str, request: GateRespondRequest) -> dict:
             status_code=400,
             detail="decision must be 'approved' or 'rejected'",
         )
+    by = request.responded_by
+    if by.kind not in CALLER_RESPONDER_KINDS:
+        raise HTTPException(
+            status_code=400,
+            detail=(f"responded_by.kind must be one of {list(CALLER_RESPONDER_KINDS)}; "
+                    f"{by.kind!r} is recorded by the server itself"),
+        )
     db = get_autonomous_db()
     if db.get_gate(gate_id) is None:
         raise HTTPException(status_code=404, detail=f"gate {gate_id} not found")
     try:
-        gate = db.respond_to_gate(gate_id, request.decision, notes=request.notes)
+        gate = db.respond_to_gate(gate_id, request.decision, notes=request.notes,
+                                  responded_by=(by.kind, by.name))
     except GateAlreadyDecidedError as e:
         raise HTTPException(
             status_code=409,
             detail=(f"gate {gate_id} is already {e.gate.status.value}; "
                     f"this {request.decision} response was not applied"),
         )
-    logger.info("Gate %s %s by reviewer", gate_id, request.decision)
+    logger.info("Gate %s %s by %s:%s", gate_id, request.decision, by.kind, by.name)
     return gate.model_dump(mode="json")
 
 

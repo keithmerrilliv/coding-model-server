@@ -325,7 +325,7 @@ def drive(db: Database, spec_id: str, model: FakeModelServer,
             if decision is None:
                 unanswered.append(gate)
                 continue
-            db.respond_to_gate(gate.id, decision[0], notes=decision[1])
+            db.respond_to_gate(gate.id, decision[0], notes=decision[1], responded_by=("human", "test"))
         if unanswered:
             reason = "waiting"
             ticks -= 1

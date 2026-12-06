@@ -53,7 +53,7 @@ def test_no_gates_is_quiet_except_at_startup(db, caplog):
 
 def test_answered_gates_are_not_reported(db, caplog):
     spec, gate = _spec_with_pending_gate(db)
-    db.respond_to_gate(gate.id, "approved", notes="ok")
+    db.respond_to_gate(gate.id, "approved", notes="ok", responded_by=("human", "test"))
     with caplog.at_level(logging.WARNING, logger=d.logger.name):
         assert d.report_open_gates(db) == 0
 

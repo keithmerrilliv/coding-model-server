@@ -35,7 +35,7 @@ def _parked(db, spec, task, *, decision=None, notes=None):
                           gate_type=GateType.CLARIFICATION,
                           prompt_md="## Parked: the runner is unreachable")
     if decision:
-        db.respond_to_gate(gate.id, decision, notes=notes)
+        db.respond_to_gate(gate.id, decision, notes=notes, responded_by=("human", "test"))
     return db.get_gate(gate.id)
 
 
@@ -100,7 +100,7 @@ def test_retry_style_rejection_keeps_its_gate_for_rejection_notes(db, spec_tasks
     db.update_task_status(impl.id, TaskStatus.BLOCKED_ON_REVIEW)
     code = db.create_gate(spec_id=spec.id, task_id=impl.id,
                           gate_type=GateType.CODE_REVIEW, prompt_md="code")
-    db.respond_to_gate(code.id, "rejected", notes="fix the loop bounds")
+    db.respond_to_gate(code.id, "rejected", notes="fix the loop bounds", responded_by=("human", "test"))
 
     d._check_execution_gate(db, spec, db.get_task(impl.id))
 

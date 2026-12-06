@@ -733,6 +733,13 @@ coding-model-autonomous review <gate_id> --reject --notes "wrong data model"
 coding-model-autonomous events <spec_id>         # event log (alias: logs)
 ```
 
+Every answer records who gave it: `--as` (default `human`) and `--by` (default
+`user@host`). A coding-agent session answering on your behalf passes
+`--as session`, and `scripts/auto_approve_gates.py` records itself as `script`.
+Over HTTP the respond body must carry `"responded_by": {"kind": ..., "name": ...}`.
+The daemon's own bookkeeping answers (automated retries, guard rejections) are
+recorded as `pipeline`, and `status` lists each answered gate with its responder.
+
 The same operations are available over HTTP (`/v1/autonomous/...`, admin-keyed)
 and in the dashboard, which renders the execution DAG and lets you approve or
 reject a gate with markdown notes. If `JIRA_*` is configured, gates sync to a

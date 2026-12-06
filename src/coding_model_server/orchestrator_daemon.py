@@ -642,7 +642,8 @@ def _reject_plan_for_validation(db: Database, spec: Spec, problems: list[str],
         gate_type=GateType.CLARIFICATION,
         prompt_md=_AUTO_PLAN_REJECT_MARKER,
     )
-    db.respond_to_gate(gate.id, "approved", notes=notes)
+    db.respond_to_gate(gate.id, "approved", notes=notes,
+                       responded_by=("pipeline", "plan_validation_replan"))
     db.update_spec_status(spec.id, SpecStatus.PENDING_PLAN)
     logger.info("spec %s: plan failed validation (round %d/%d), replanning: %s",
                 spec.id, prior + 1, PLAN_VALIDATION_MAX_ROUNDS,
@@ -912,7 +913,8 @@ def _block_plan_for_unreadable_modification(
             "deliberately."
         ),
     )
-    db.respond_to_gate(gate.id, "rejected", notes="blocked by DEV-492 guard")
+    db.respond_to_gate(gate.id, "rejected", notes="blocked by DEV-492 guard",
+                       responded_by=("pipeline", "dev492_unread_file_guard"))
     _abort(db, spec, None,
            "spec modifies files the implementer cannot read (DEV-492 guard)",
            phase="unread_file_guard", role="planner")
@@ -1088,7 +1090,8 @@ def _process_plan_review(db: Database, spec: Spec) -> None:
                            "requirements and revise."),
             )
             db.respond_to_gate(new_gate.id, "approved",
-                               notes=gate.reviewer_notes)
+                               notes=gate.reviewer_notes,
+                               responded_by=("pipeline", "plan_rejection_feedback"))
         db.update_spec_status(spec.id, SpecStatus.PENDING_PLAN)
 
 
@@ -6130,7 +6133,8 @@ def _harness_retry(db: Database, spec: Spec, task, spec_dir: Path,
         gate_type=GateType.CODE_REVIEW,
         prompt_md="## Harness-defect retry (does not count against the budget)",
     )
-    db.respond_to_gate(gate.id, "rejected", notes=failure_detail)
+    db.respond_to_gate(gate.id, "rejected", notes=failure_detail,
+                       responded_by=("pipeline", "harness_defect_retry"))
     db.update_task_status(impl_task.id, TaskStatus.PENDING)
     impl_rank = _ROLE_ORDER.get("implementer", 0)
     for t in db.list_tasks_for_spec(spec.id):

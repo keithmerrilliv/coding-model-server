@@ -45,10 +45,10 @@ def _gate_responded_events(db, spec_id):
 
 def test_first_decision_wins_second_raises(db, pending_gate):
     spec, gate = pending_gate
-    db.respond_to_gate(gate.id, "rejected", notes="needs work")
+    db.respond_to_gate(gate.id, "rejected", notes="needs work", responded_by=("human", "test"))
 
     with pytest.raises(GateAlreadyDecidedError) as exc:
-        db.respond_to_gate(gate.id, "approved", notes="LGTM from Jira")
+        db.respond_to_gate(gate.id, "approved", notes="LGTM from Jira", responded_by=("human", "test"))
 
     # The standing decision is intact and the error carries it.
     assert exc.value.gate.status is GateStatus.REJECTED
@@ -61,17 +61,18 @@ def test_first_decision_wins_second_raises(db, pending_gate):
 
 def test_missing_gate_still_raises_keyerror(db):
     with pytest.raises(KeyError):
-        db.respond_to_gate("gate_ffffffff", "approved")
+        db.respond_to_gate("gate_ffffffff", "approved", responded_by=("human", "test"))
 
 
 def test_route_returns_409_on_lost_race(db, pending_gate):
     spec, gate = pending_gate
-    db.respond_to_gate(gate.id, "approved")
+    db.respond_to_gate(gate.id, "approved", responded_by=("human", "test"))
 
     with mock.patch.object(routes, "get_autonomous_db", return_value=db):
         with pytest.raises(HTTPException) as exc:
             routes.respond_to_gate(
-                gate.id, GateRespondRequest(decision="rejected", notes="too late"))
+                gate.id, GateRespondRequest(decision="rejected", notes="too late",
+                                   responded_by={"kind": "human", "name": "test"}))
 
     assert exc.value.status_code == 409
     assert "already approved" in exc.value.detail
@@ -80,7 +81,7 @@ def test_route_returns_409_on_lost_race(db, pending_gate):
 
 def test_reverse_sync_lost_race_is_noop(db, pending_gate):
     spec, gate = pending_gate
-    db.respond_to_gate(gate.id, "rejected", notes="human said no")
+    db.respond_to_gate(gate.id, "rejected", notes="human said no", responded_by=("human", "test"))
 
     sync = JiraSync.__new__(JiraSync)  # only .db is touched by this path
     sync.db = db
