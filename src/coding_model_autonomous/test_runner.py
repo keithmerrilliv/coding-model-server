@@ -25,7 +25,13 @@ from pathlib import Path
 from typing import Collection, Iterable, Optional
 
 from . import languages, seccomp_filter
-from .workspace import CONTAINED_DIR
+from .workspace import (
+    CONTAINED_DIR,
+    copy_file_nofollow,
+    copy_tree_nofollow,
+    ensure_real_dir,
+    scrub_escaping_symlinks,
+)
 
 # Mac-runner dispatch session only. Inference calls never touch this — they
 # go through _http.post_chat_completion, which pools its own connections.
@@ -434,6 +440,34 @@ def _run_confined(
     extra_binds: Optional[list[str]] = None,
     extra_env: Optional[dict[str, str]] = None,
 ) -> tuple[bool, str]:
+    """Run *raw_cmd* confined (see _run_confined_unscrubbed), then remove every
+    symlink the run left in spec_dir that points outside it.
+
+    spec_dir is the one host directory the sandbox can write, and host code
+    snapshots, cleans, overlays and writes it afterwards. A link planted there
+    by model-written code would steer those host writes anywhere (DEV-1003:
+    ~/.bashrc, the live repository). Scrubbed on every exit path; the sandbox
+    is --unshare-all with --die-with-parent, so nothing it started is left
+    running to plant another.
+    """
+    try:
+        return _run_confined_unscrubbed(
+            raw_cmd, spec_dir, timeout, what=what, share_net=share_net,
+            extra_binds=extra_binds, extra_env=extra_env)
+    finally:
+        scrub_escaping_symlinks(spec_dir)
+
+
+def _run_confined_unscrubbed(
+    raw_cmd: list[str],
+    spec_dir: Path,
+    timeout: int,
+    *,
+    what: str,
+    share_net: bool = False,
+    extra_binds: Optional[list[str]] = None,
+    extra_env: Optional[dict[str, str]] = None,
+) -> tuple[bool, str]:
     """Run *raw_cmd* under bwrap+seccomp; return (exited_zero, combined_output).
 
     Extracted from _run_local_tests (DEV-104) so the dependency-install phase
@@ -697,8 +731,13 @@ def _materialize_local_repo_overlay(spec_dir: Path, repo: Optional[str]) -> Opti
     repo_src = _SERVER_REPO_ROOT / "src"
     if not repo_src.is_dir():
         return None
-    overlay_src = spec_dir / _REPO_OVERLAY_DIR / "src"
-    if overlay_src.exists():
+    # spec_dir is writable from the sandbox, so `.repo_overlay` or its src/
+    # may be a planted symlink to the live repo: removed as links, never
+    # followed into (DEV-1003).
+    overlay_src = ensure_real_dir(spec_dir / _REPO_OVERLAY_DIR) / "src"
+    if overlay_src.is_symlink():
+        overlay_src.unlink()
+    elif overlay_src.exists():
         shutil.rmtree(overlay_src)  # rebuilt fresh each run — never stale
     # DEV-654: the overlay is the COMMITTED tree, not the working tree. This
     # checkout is the one a human (or another Claude instance) edits while a
@@ -743,13 +782,12 @@ def _materialize_local_repo_overlay(spec_dir: Path, repo: Optional[str]) -> Opti
                 logger.info("repo overlay built from HEAD %s (working tree clean)", sha)
             note_overlay_ref(overlay_src.parent, "committed", sha, dirty)
     workspace_src = spec_dir / "src"
-    if workspace_src.is_dir():
-        for src_file in sorted(workspace_src.rglob("*")):
-            if not src_file.is_file():
-                continue
-            dest = overlay_src / src_file.relative_to(workspace_src)
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src_file, dest)
+    if workspace_src.is_dir() and not workspace_src.is_symlink():
+        skipped = copy_tree_nofollow(workspace_src, overlay_src)
+        if skipped:
+            logger.warning("repo overlay: skipped %d symlink(s) in the workspace "
+                           "src/, not followed (DEV-1003): %s", len(skipped),
+                           ", ".join(skipped[:8]))
     logger.info("repo overlay materialized for self-target spec: %s", overlay_src)
     return overlay_src
 
@@ -974,15 +1012,17 @@ def _shadow_workspace_edits(spec_dir: Path, overlay_root: Path) -> list[str]:
         if top.name in ("src", _REPO_OVERLAY_DIR, "retry_history") or \
                 top.name in _SPEC_SKIP_PATTERNS or top.name.startswith("."):
             continue
+        if top.is_symlink():
+            continue  # planted by sandboxed code; never followed (DEV-1003)
         for path in ([top] if top.is_file() else sorted(top.rglob("*"))):
-            if not path.is_file():
+            if path.is_symlink() or not path.is_file():
                 continue
             rel = path.relative_to(spec_dir).as_posix()
             if any(skip in rel.split("/") for skip in _SPEC_SKIP_PATTERNS):
                 continue
             target = overlay_root / rel
-            if target.is_file():
-                shutil.copy2(path, target)
+            if target.is_file() and not target.is_symlink():
+                copy_file_nofollow(path, target)
                 shadowed.append(rel)
     return shadowed
 
@@ -1002,11 +1042,16 @@ def _materialize_committed_tree(spec_dir: Path, overlay_root: Path) -> Optional[
     """
     if not (_SERVER_REPO_ROOT / "tests").is_dir():
         return None
-    overlay_root.mkdir(parents=True, exist_ok=True)
+    # A planted symlink here would make the clearing loop below delete the
+    # live repository's tree (DEV-1003); entries are removed as links.
+    ensure_real_dir(overlay_root)
     for entry in overlay_root.iterdir():
         if entry.name == "src":
             continue
-        shutil.rmtree(entry) if entry.is_dir() else entry.unlink()
+        if entry.is_symlink() or not entry.is_dir():
+            entry.unlink()
+        else:
+            shutil.rmtree(entry)
     try:
         if os.getenv("AUTONOMOUS_OVERLAY_FROM_WORKING_TREE", "") == "1":
             _copy_working_tree(_SERVER_REPO_ROOT, overlay_root)

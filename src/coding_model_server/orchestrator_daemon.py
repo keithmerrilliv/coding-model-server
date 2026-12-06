@@ -149,7 +149,7 @@ from coding_model_autonomous._http import (
 from coding_model_autonomous.settings import MAX_RETRIES
 from coding_model_autonomous.workspace import (
     ACTION_RENAMED, ATTEMPT_ROLES, REFUSALS, ArtifactLedger,
-    artifact_path, read_bytes_nofollow, symlink_in_path,
+    artifact_path, read_bytes_nofollow, symlink_in_path, write_text_nofollow,
 )
 from coding_model_autonomous import outcome as _outcome
 from coding_model_autonomous import plan_criteria as _plan_criteria
@@ -6429,7 +6429,7 @@ def _run_synthesis(db: Database, spec: Spec, impl_task, spec_dir: Path,  # noqa:
                   "hallucinated PASS"),
     )
     try:
-        (spec_dir / "test_output.txt").write_text(test_output)
+        write_text_nofollow(spec_dir / "test_output.txt", test_output)
     except OSError:
         pass
     # DEV-755: the repair below overwrites test_output.txt in place and, on a
@@ -6711,7 +6711,7 @@ def _run_synthesis(db: Database, spec: Spec, impl_task, spec_dir: Path,  # noqa:
     # previous phase's build and read as if the repair produced it.
     try:
         snap = spec_dir / "retry_history" / "synthesis_repair"
-        (snap / "test_output.txt").write_text(repair_output)
+        write_text_nofollow(snap / "test_output.txt", repair_output)
         # And the verdict itself. The files say what the repair did; only this
         # says what the gate decided about it, and on a rollback the decision
         # is the thing under suspicion.
@@ -6758,7 +6758,7 @@ def _run_synthesis(db: Database, spec: Spec, impl_task, spec_dir: Path,  # noqa:
                              "rolled_back": not improved})
 
     try:
-        (spec_dir / "test_output.txt").write_text(repair_output)
+        write_text_nofollow(spec_dir / "test_output.txt", repair_output)
     except OSError:
         pass
 

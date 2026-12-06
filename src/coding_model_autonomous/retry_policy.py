@@ -29,7 +29,13 @@ from . import outcome as _outcome
 from .db import Database
 from .models import EventKind
 from .context import CONTEXT_FILE, fits
-from .workspace import LEDGER_FILE, attempt_files_from_ledger, read_entries
+from .workspace import (
+    LEDGER_FILE,
+    attempt_files_from_ledger,
+    copy_tree_nofollow,
+    ensure_real_dir,
+    read_entries,
+)
 
 logger = logging.getLogger("orchestrator.retry_policy")
 
@@ -67,25 +73,33 @@ _CORPUS_DENYLIST: frozenset[str] = _PRESERVE_ON_RETRY | frozenset({
 })
 
 
+def _snapshot_into(spec_dir: Path, label: str) -> None:
+    """Copy spec_dir (less retry_history) into retry_history/<label>/.
+
+    spec_dir is writable from the test sandbox, so any entry, retry_history
+    itself included, may be a symlink planted by model-written code. Links are
+    skipped and logged, never followed (DEV-1003): following one let a snapshot
+    write ~/.bashrc or copy /proc/self/environ. Best-effort: a failure here
+    is a gap in evidence, never a reason to stop the daemon.
+    """
+    try:
+        snap = ensure_real_dir(ensure_real_dir(spec_dir / "retry_history") / label)
+        skipped = copy_tree_nofollow(spec_dir, snap, skip=("retry_history",))
+    except OSError as exc:
+        logger.warning("snapshot %s: %s", label, exc)
+        return
+    if skipped:
+        logger.warning("snapshot %s: skipped %d symlink(s) or special file(s), "
+                       "not followed (DEV-1003): %s", label, len(skipped),
+                       ", ".join(skipped[:8]) + (" …" if len(skipped) > 8 else ""))
+
+
 def _snapshot_retry(spec_dir: Path, retry_index: int) -> None:
     """Copy the current state of spec_dir into retry_history/retry_<N>/
     (excluding retry_history itself). Called BEFORE cleanup so each retry's
     output is preserved for the synthesis pass.
     """
-    snap = spec_dir / "retry_history" / f"retry_{retry_index}"
-    snap.mkdir(parents=True, exist_ok=True)
-    for path in spec_dir.iterdir():
-        if path.name == "retry_history":
-            continue
-        target = snap / path.name
-        try:
-            if path.is_dir():
-                shutil.copytree(path, target, dirs_exist_ok=True)
-            else:
-                shutil.copy2(path, target)
-        except OSError as exc:
-            logger.warning("snapshot retry_%d: failed to copy %s: %s",
-                           retry_index, path, exc)
+    _snapshot_into(spec_dir, f"retry_{retry_index}")
 
 
 def snapshot_phase(spec_dir: Path, label: str) -> None:
@@ -108,20 +122,7 @@ def snapshot_phase(spec_dir: Path, label: str) -> None:
     take down the daemon loop, and a missing directory is a gap in evidence
     rather than a failure of the run.
     """
-    snap = spec_dir / "retry_history" / label
-    snap.mkdir(parents=True, exist_ok=True)
-    for path in spec_dir.iterdir():
-        if path.name == "retry_history":
-            continue
-        target = snap / path.name
-        try:
-            if path.is_dir():
-                shutil.copytree(path, target, dirs_exist_ok=True)
-            else:
-                shutil.copy2(path, target)
-        except OSError as exc:
-            logger.warning("snapshot %s: failed to copy %s: %s",
-                           label, path, exc)
+    _snapshot_into(spec_dir, label)
 
 
 def _clean_spec_dir_for_retry(spec_dir: Path, retry_count: int) -> None:
@@ -151,10 +152,12 @@ def _clean_spec_dir_for_retry(spec_dir: Path, retry_count: int) -> None:
         if path.name in _PRESERVE_ON_RETRY or path.name == "retry_history":
             continue
         try:
-            if path.is_dir():
-                shutil.rmtree(path)
-            else:
+            # A symlink is removed as a link: is_dir() would follow it, and
+            # rmtree/unlink on what it names is the DEV-1003 escape.
+            if path.is_symlink() or not path.is_dir():
                 path.unlink()
+            else:
+                shutil.rmtree(path)
             removed += 1
         except OSError as exc:
             logger.warning("spec dir cleanup: failed to remove %s: %s",
