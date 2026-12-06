@@ -102,9 +102,11 @@ class Config:
     # run executes model-written, app-hosted test code on the HOST with no
     # containment at all: sandbox-exec cannot hold app-hosted XCTest (DEV-403)
     # and a VM cannot see a USB device. It is acceptable only because the
-    # pipeline sends a device request after a human has approved the code at
-    # the code-review gate. Off by default, so a runner has to be opted in by
-    # hand; with it off, every device request is refused without running.
+    # pipeline's device request carries only files a human approved at the
+    # code-review gate; the reviewer's tests, written after that gate, run on
+    # the sandboxed macOS leg only. Off by default, so a runner has to be
+    # opted in by hand; with it off, every device request is refused without
+    # running.
     DEVICE_TESTS = os.getenv("CODING_MODEL_RUNNER_DEVICE_TESTS", "0").lower() in (
         "1", "true", "yes")
     SANDBOX_PROFILE = Path(os.getenv(

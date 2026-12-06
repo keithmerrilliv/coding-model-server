@@ -1705,9 +1705,15 @@ def _run_owed_delivery(db: Database, spec_id: str) -> None:
                          "artifacts remain in the workspace)", spec_id)
 
 
+# TEST_RAN phases that record what a passing run verified: an attempt's
+# pre-gate build check, and a passing synthesis, which replaces the
+# workspace every earlier check saw.
+_TESTED_MANIFEST_PHASES = ("pre_gate_build_check", "synthesis")
+
+
 def _recorded_artifact_hashes(db: Database, spec_id: str) -> "dict | None":
-    """What the spec's most recent passing build check verified (path →
-    sha256), read from that check's event; None when no check recorded one.
+    """What the spec's most recent passing build check or synthesis verified
+    (path → sha256), read from that run's event; None when none recorded one.
 
     The same map is written to tested_manifest.json in the workspace, but the
     workspace is writable by the code the check runs and the events table is
@@ -1722,7 +1728,7 @@ def _recorded_artifact_hashes(db: Database, spec_id: str) -> "dict | None":
         except (TypeError, ValueError):
             continue
         if (isinstance(payload, dict)
-                and payload.get("phase") == "pre_gate_build_check"
+                and payload.get("phase") in _TESTED_MANIFEST_PHASES
                 and isinstance(payload.get("artifact_hashes"), dict)):
             return payload["artifact_hashes"]
     return None
@@ -2940,12 +2946,21 @@ def _load_prior_manifest_run(spec_dir, retry_count: int):
         return None
     prior_files: dict = {}
     for e in entries:
+        # manifest.json sits in a workspace the code under test could write,
+        # so its paths get the same traversal and symlink refusals as any
+        # artifact read.
+        try:
+            artifact_path(snap, e.path)
+        except ValueError as exc:
+            logger.warning("targeted retry: prior manifest entry refused: %s", exc)
+            continue
         fp = snap / e.path
-        if fp.is_file():
-            try:
-                prior_files[e.path] = fp.read_text()
-            except OSError:
-                pass
+        if symlink_in_path(snap, e.path) or not fp.is_file():
+            continue
+        try:
+            prior_files[e.path] = read_bytes_nofollow(fp).decode("utf-8")
+        except (OSError, UnicodeDecodeError):
+            pass
     if not entries or not prior_files:
         return None
     return entries, prior_files
@@ -5721,9 +5736,10 @@ def _run_device_leg(db: Database, spec: Spec, task, spec_dir, framework,
                     macos_output: str) -> "tuple[bool, str]":
     """Re-run the passing suite on the attached device (DEV-850).
 
-    Only the reviewer reaches this, and the reviewer runs only after a human
-    approved the code at the code-review gate. That ordering is what makes it
-    acceptable for the runner to execute the code on the device unsandboxed.
+    The runner executes this unsandboxed, which is acceptable only for code a
+    human approved at the code-review gate. The reviewer's own files are
+    written after that gate, so they are not sent: the device runs what was
+    approved, and the reviewer's tests run only on the sandboxed macOS leg.
     Metal API validation is on for the run, so misuse the macOS leg tolerates
     (the simulator and the Mac's driver are lenient) fails here.
 
@@ -5734,7 +5750,12 @@ def _run_device_leg(db: Database, spec: Spec, task, spec_dir, framework,
     """
     device_strategy = {k: v for k, v in test_strategy.items()
                        if k != "device_destination"}
-    device_strategy.update(destination=destination, on_device=True)
+    ledger = ArtifactLedger.open(db, spec, spec_dir)
+    unapproved = sorted(
+        p for p in ledger.landed_paths(roles=("reviewer",))
+        if (e := ledger.producer(p)) is not None and e.role == "reviewer")
+    device_strategy.update(destination=destination, on_device=True,
+                           unapproved_paths=unapproved)
     passed, output = _run_tests_with_guard(
         spec.id, spec_dir, framework, device_strategy,
         output_label="Device leg test runner output:",
@@ -6894,6 +6915,15 @@ def _synthesize_or_fail(db: Database, spec: Spec, impl_task, reviewer_task,
         # only because the repository's own file filled the gap.
         ledger = ArtifactLedger.open(db, spec)
         synth_paths = ledger.landed_paths(roles=ATTEMPT_ROLES)
+        # Synthesis wiped the workspace an earlier build check recorded, so
+        # without a record of its own, delivery compares the merged files
+        # against that older attempt's hashes and refuses the release.
+        tested_payload = {"phase": "synthesis", "passed": True,
+                          "retry": impl_task.retry_count}
+        _record_tested_manifest(db.spec_dir(spec.id),
+                                [(p, "") for p in synth_paths], tested_payload)
+        db.record_event(EventKind.TEST_RAN, spec_id=spec.id,
+                        task_id=impl_task.id, payload=tested_payload)
         size_block = ledger.size_block(
             synth_paths, "Synthesized files vs the repository version")
         refused = ledger.recent(roles=("synthesizer", "synthesis_repair"),

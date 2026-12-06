@@ -632,13 +632,21 @@ def count_own_records(db: Any, spec_id: str, kind: EventKind,
 
 
 def consecutive_no_verdicts(db: Any, spec_id: str, task) -> int:
-    """No-verdict dispositions already recorded for this attempt."""
+    """No-verdict dispositions recorded for this attempt since its last park.
+
+    A park is the human's answer point: the task only runs again once its
+    infrastructure gate is approved, and approving does not move the retry
+    count. Counting across the park would re-park on the first transient
+    failure after the approval, so the newest park record ends the count.
+    """
     n = 0
-    for p in _classified_events(db, spec_id, task.id):
+    for p in _classified_events(db, spec_id, task.id):  # newest first
         if p.get("retry") != task.retry_count:
             continue
         if p.get("outcome") != Outcome.NO_VERDICT.value:
             continue
+        if p.get("disposition") == "park":
+            break
         if p.get("cls") == FailureClass.SHUTDOWN.value:
             continue
         n += 1

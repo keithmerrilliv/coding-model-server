@@ -228,11 +228,13 @@ It needs two opt-ins, one per host:
   default.
 
 The leg runs only in the reviewer phase, only after the macOS run passed, and
-the reviewer runs only after a human approved the code at the code-review
-gate. That ordering is why the run may be unsandboxed: app-hosted XCTest
-cannot run under `sandbox-exec` (DEV-403), and the VM cannot see a USB device.
-So model-written test code runs on the Mac host with the runner user's
-access. The runner logs a warning naming the device on every such run.
+only on files a human approved at the code-review gate: the reviewer's own
+files are written after that gate, so the orchestrator leaves them out of the
+device request and they run on the sandboxed macOS leg only. That is why the
+run may be unsandboxed: app-hosted XCTest cannot run under `sandbox-exec`
+(DEV-403), and the VM cannot see a USB device. So approved, model-written
+code runs on the Mac host with the runner user's access. The runner logs a
+warning naming the device on every such run.
 
 Metal validation is on through `TEST_RUNNER_MTL_DEBUG_LAYER=1`, which
 xcodebuild passes to the test process as `MTL_DEBUG_LAYER=1`.
@@ -274,8 +276,8 @@ App-hosted XCTest cannot run under that wrapper at all, so `xcodebuild_test`
 runs in the throwaway VM, with no host keychain or files reachable and ad-hoc
 signing. Setting `CODING_MODEL_RUNNER_SANDBOX=0` turns both off and runs
 LLM-written code with the runner user's full access; do not. The one
-deliberate exception is the [device leg](#device-leg), which runs unsandboxed
-on the host only after human code review, and only on a runner opted in with
+deliberate exception is the [device leg](#device-leg), which runs only
+human-reviewed files unsandboxed on the host, and only on a runner opted in with
 `CODING_MODEL_RUNNER_DEVICE_TESTS=1`.
 [SECURITY_MIGRATION.md](SECURITY_MIGRATION.md) has the history of these
 decisions.

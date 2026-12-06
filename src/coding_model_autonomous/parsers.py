@@ -9,6 +9,7 @@ import logging
 import re
 from collections import Counter
 from dataclasses import dataclass, field
+from pathlib import PurePosixPath
 from typing import Optional
 
 from .retry_policy import ALLOWED_IMPLEMENTER_AGENTS, TIER_TO_IMPLEMENTER
@@ -700,6 +701,12 @@ def parse_manifest_response(text: str) -> ManifestResult | ParseError:
         parts = [p.strip() for p in line.split("|")]
         path = _LIST_MARKER_RE.sub("", parts[0]).strip().strip("`").lstrip("/").strip()
         if not path:
+            continue
+        if ".." in PurePosixPath(path).parts or PurePosixPath(path).is_absolute():
+            # Every later stage reads and writes `<workspace>/<path>`; an
+            # entry that climbs out is never a file this spec may own.
+            logger.warning("manifest entry %r escapes the workspace — dropped",
+                           path)
             continue
         purpose = parts[1] if len(parts) > 1 else ""
         exports = parts[2] if len(parts) > 2 else ""

@@ -245,8 +245,29 @@ def _reject_unsafe_read_path(rel: str) -> Optional[str]:
     return None
 
 
+def _reject_unsafe_ref(ref: str) -> Optional[str]:
+    """Reason to refuse *ref* as a git revision, or None if it is usable.
+
+    The ref is request-controlled (a model writes it into the plan). In
+    `git show <ref>:<path>` and `rev-parse <ref>^{commit}` the ref shares an
+    argument with other text, so `--` cannot fence it off, and a value
+    starting with "-" is parsed as an option: `--output=<file>` writes a
+    file. Whitespace and control characters never appear in a ref name.
+    """
+    if not ref:
+        return "base_ref is empty"
+    if ref.startswith("-"):
+        return f"base_ref {ref!r} starts with '-' and would be read as a git option"
+    if any(c.isspace() or ord(c) < 0x20 or ord(c) == 0x7f for c in ref):
+        return f"base_ref {ref!r} contains whitespace or a control character"
+    return None
+
+
 def _git_show(repo: Path, ref: str, rel: str) -> subprocess.CompletedProcess:
     """`git show ref:path` returning bytes, never raising on a missing path."""
+    if err := _reject_unsafe_ref(ref):
+        return subprocess.CompletedProcess(
+            args=["git", "show"], returncode=1, stdout=b"", stderr=err.encode())
     return subprocess.run(
         ["git", "-C", str(repo), "show", f"{ref}:{rel}"],
         capture_output=True, check=False,
@@ -479,6 +500,8 @@ def read_files_endpoint(req: ReadFilesRequest) -> ReadFilesResponse:
             f"unknown repo '{req.repo}' — register it in {Config.REPOS_FILE}",
         )
     repo_path = repos[req.repo]
+    if ref_err := _reject_unsafe_ref(req.base_ref):
+        raise HTTPException(400, ref_err)
 
     results: list[ReadFileResult] = []
     budget = READ_FILES_TOTAL_MAX_BYTES
@@ -551,6 +574,8 @@ def _run_tests(req: RunTestsRequest) -> RunTestsResponse:
             f"unknown repo '{req.repo}' — register it in {Config.REPOS_FILE}",
         )
     repo_path = repos[req.repo]
+    if ref_err := _reject_unsafe_ref(req.base_ref):
+        raise HTTPException(400, ref_err)
 
     if req.framework not in DEFAULT_TIMEOUTS:
         raise HTTPException(400, f"unsupported framework: {req.framework}")

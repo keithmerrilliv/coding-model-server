@@ -272,9 +272,24 @@ class Database:
     # ── specs ────────────────────────────────────────────────────────────────
 
     def create_spec(self, title: str, source_md_path: str,
-                    status: SpecStatus = SpecStatus.PENDING_PLAN) -> Spec:
+                    status: SpecStatus = SpecStatus.PENDING_PLAN,
+                    markdown: Optional[str] = None) -> Spec:
+        """Insert a spec row; with *markdown*, write it to *source_md_path*
+        in the spec's directory first.
+
+        The daemon polls PENDING_PLAN rows from another process, so the row
+        must not be visible before its source file is: written after the
+        commit, the daemon could find no file, or plan from a half-written
+        one. The file is written whole (temp file, then rename) before the
+        INSERT, and a failed write leaves no row.
+        """
         spec_id = _new_id("spec")
         now = utc_now()
+        if markdown is not None:
+            target = self.spec_dir(spec_id) / source_md_path
+            tmp = target.with_name(f".{target.name}.tmp")
+            tmp.write_text(markdown)
+            os.replace(tmp, target)
         with self.transaction() as conn:
             conn.execute(
                 """

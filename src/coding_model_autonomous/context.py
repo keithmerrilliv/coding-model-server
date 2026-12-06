@@ -839,6 +839,23 @@ def assemble(
                           fetched_by=role)
         return ctx, False
 
+    ref_err = test_runner.unsafe_ref_reason(base_ref)
+    if ref_err:
+        # Plan validation bounces this; reaching here means a plan skipped
+        # it, and the ref must not reach a git command line on either host.
+        logger.error("spec %s: refusing to read the %s's context: %s",
+                     spec_id, role, ref_err)
+        ctx = SpecContext(spec_id=spec_id, repo=repo, base_ref=base_ref,
+                          candidates=candidates, declared=declared,
+                          protected_paths=protected, fetched_at=now,
+                          fetched_by=role)
+        protected_set = set(protected)
+        ctx.omitted = [
+            Omission(p, SECTION_PROTECTED if p in protected_set
+                     else SECTION_EDITABLE, f"read refused: {ref_err}")
+            for p in paths]
+        return ctx, False
+
     ref_state: dict = {}
     try:
         files, problems = _fetch_all(fetch, repo, paths, base_ref, ref_state)

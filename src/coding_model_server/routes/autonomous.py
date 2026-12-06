@@ -55,13 +55,11 @@ def submit_spec(request: SubmitSpecRequest) -> SubmitSpecResponse:
              else _extract_title_from_md(request.markdown))
 
     db = get_autonomous_db()
-    spec = db.create_spec(title=title, source_md_path="spec.md")
-
-    # Write the spec markdown into the spec's workspace directory. The
-    # source_md_path stored on the row is relative to that directory so
-    # other components don't need to know the workspace root.
-    spec_dir = db.spec_dir(spec.id)
-    (spec_dir / "spec.md").write_text(request.markdown)
+    # The markdown lands in the spec's workspace directory before the row is
+    # committed (see create_spec). source_md_path is relative to that
+    # directory so other components don't need to know the workspace root.
+    spec = db.create_spec(title=title, source_md_path="spec.md",
+                          markdown=request.markdown)
 
     logger.info("Autonomous spec submitted: %s (%s, %d bytes)",
                 spec.id, title, len(request.markdown))

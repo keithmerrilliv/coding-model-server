@@ -16,6 +16,7 @@ import textwrap
 from typing import NamedTuple
 
 from coding_model_autonomous.context import change_surface
+from coding_model_autonomous.test_runner import unsafe_ref_reason
 
 logger = logging.getLogger("orchestrator.test_strategy")
 
@@ -282,6 +283,13 @@ def validate_test_strategy(yaml_text: str, spec_md: str) -> list[str]:
 
     problems: list[str] = list(spec_problems)
     reported: set[str] = set()
+    # An absent or empty base_ref means HEAD downstream; only a value is judged.
+    if strategy.get("base_ref"):
+        ref_err = unsafe_ref_reason(str(strategy["base_ref"]))
+        if ref_err:
+            problems.append(
+                f"`base_ref` is not a usable git revision: {ref_err}. Name a "
+                f"branch, tag or commit sha.")
     framework = str(strategy.get("framework") or "").strip()
     for key in FRAMEWORK_REQUIRED_KEYS.get(framework, ()):
         if not strategy.get(key):
