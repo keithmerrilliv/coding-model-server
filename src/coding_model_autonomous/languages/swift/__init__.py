@@ -63,6 +63,8 @@ class SwiftPack(LanguagePack):
     def provided_symbols(self, source: str) -> tuple[frozenset[str], tuple[str, ...]]:
         return symbols.provided_symbols(source)
 
+    counts_tests = True
+
     def count_tests(self, source: str) -> int:
         return counting.count_swift_tests(source)
 

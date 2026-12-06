@@ -38,6 +38,7 @@ from coding_model_server.daemon import planning
 from coding_model_autonomous.workspace import (
     ArtifactLedger,
 )
+from coding_model_autonomous import languages
 from coding_model_autonomous import outcome as _outcome
 from coding_model_autonomous import diagnostics as _diagnostics
 from coding_model_autonomous import context as _context
@@ -124,6 +125,9 @@ def _test_delta_line(spec_dir: Path, produced: list[tuple[str, str]],
     """
     if not framework:
         return ""
+    pack = languages.pack_for_framework(framework)
+    if pack is None or not pack.counts_tests:
+        return ""                      # cannot count; never report an unmeasured zero
     delta = attempt_test_delta(spec_dir, produced, framework)
     if delta is None:
         return ""                      # could not tell; say nothing
