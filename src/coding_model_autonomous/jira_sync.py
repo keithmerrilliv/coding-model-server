@@ -444,7 +444,10 @@ class JiraSync:
         # Pull the latest comment as the reviewer notes if present.
         notes = issue.comments[-1] if issue.comments else None
         try:
-            self.db.respond_to_gate(gate_id, decision, notes=notes)
+            # Whoever moved the issue in Jira; the sync cannot tell a person
+            # from an automation, so the record says which issue, not who.
+            self.db.respond_to_gate(gate_id, decision, notes=notes,
+                                    responded_by=("unknown", f"jira:{issue.key}"))
             logger.info("jira-sync: reverse-synced gate %s as %s "
                         "(from issue %s)", gate_id, decision, issue.key)
         except GateAlreadyDecidedError as e:

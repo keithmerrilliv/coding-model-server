@@ -55,7 +55,7 @@ def test_health_counts_only_gates_still_waiting(manager, store):
     _open_gate(store)
     answered = _open_gate(store)
     _open_gate(store)
-    store.respond_to_gate(answered.id, "approved")
+    store.respond_to_gate(answered.id, "approved", responded_by=("human", "test"))
 
     assert client.get("/health").json()["open_review_gates"] == 2
 

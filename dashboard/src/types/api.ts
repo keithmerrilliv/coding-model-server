@@ -41,6 +41,9 @@ export interface Gate {
   status: string;
   reviewer_decision: string | null;
   reviewer_notes: string | null;
+  // Who answered (DEV-977): human | session | policy | script | pipeline | unknown.
+  responded_by_kind: string | null;
+  responded_by_name: string | null;
   jira_issue_key: string | null;
   created_at: string;
   responded_at: string | null;
@@ -90,6 +93,7 @@ export interface SpecDetailResponse {
 export interface GateRespondRequest {
   decision: "approved" | "rejected";
   notes?: string;
+  responded_by: { kind: "human" | "session" | "policy" | "script"; name: string };
 }
 
 export interface ApiResponse<T> {

@@ -30,6 +30,7 @@ from coding_model_autonomous.models import (
     EventKind,
     GateStatus,
     GateType,
+    RESPONDER_KINDS,
     ReviewGate,
     Spec,
     SpecStatus,
@@ -235,6 +236,31 @@ class Database:
         # KEY rowid btree — pure insert overhead. Removed from schema.sql;
         # drop it from DBs created before the removal.
         conn.execute("DROP INDEX IF EXISTS idx_events_id")
+        # DEV-977: who answered each gate. Gates decided before the columns
+        # existed are backfilled once, when they are added: the test-drive
+        # script's fixed note marks its answers `script`; every other decided
+        # gate is `unknown`, never guessed.
+        gcols = {r["name"] for r in conn.execute("PRAGMA table_info(review_gates)")}
+        if "responded_by_kind" not in gcols:
+            # One transaction: columns that exist without their backfill would
+            # never be backfilled, since the check above would skip them.
+            conn.execute("BEGIN IMMEDIATE")
+            try:
+                conn.execute("ALTER TABLE review_gates ADD COLUMN responded_by_kind TEXT")
+                conn.execute("ALTER TABLE review_gates ADD COLUMN responded_by_name TEXT")
+                conn.execute(
+                    "UPDATE review_gates SET responded_by_kind = 'script', "
+                    "responded_by_name = 'auto_approve_gates.py (backfill)' "
+                    "WHERE reviewer_decision IS NOT NULL "
+                    "AND reviewer_notes LIKE 'auto-approved by test runner%'")
+                conn.execute(
+                    "UPDATE review_gates SET responded_by_kind = 'unknown', "
+                    "responded_by_name = 'backfill' "
+                    "WHERE reviewer_decision IS NOT NULL AND responded_by_kind IS NULL")
+                conn.execute("COMMIT")
+            except BaseException:
+                conn.execute("ROLLBACK")
+                raise
 
     # ── spec workspace helpers ───────────────────────────────────────────────
 
@@ -754,9 +780,16 @@ class Database:
         return [_row_to_gate(r) for r in rows]
 
     def respond_to_gate(self, gate_id: str, decision: str,
-                        notes: Optional[str] = None) -> ReviewGate:
+                        notes: Optional[str] = None, *,
+                        responded_by: tuple[str, str]) -> ReviewGate:
+        """Decide a pending gate. ``responded_by`` is ``(kind, name)``, kind
+        one of models.RESPONDER_KINDS (DEV-977)."""
         if decision not in ("approved", "rejected"):
             raise ValueError(f"decision must be 'approved' or 'rejected', got {decision!r}")
+        by_kind, by_name = responded_by
+        if by_kind not in RESPONDER_KINDS or not by_name:
+            raise ValueError(f"responded_by must be (kind in {RESPONDER_KINDS}, name), "
+                             f"got {responded_by!r}")
         now = utc_now()
         new_status = (GateStatus.APPROVED if decision == "approved"
                       else GateStatus.REJECTED)
@@ -773,10 +806,11 @@ class Database:
             # overwrites the winner and both decisions get partially acted on.
             cur = conn.execute(
                 "UPDATE review_gates SET status = ?, reviewer_decision = ?, "
-                "reviewer_notes = ?, responded_at = ? "
+                "reviewer_notes = ?, responded_at = ?, "
+                "responded_by_kind = ?, responded_by_name = ? "
                 "WHERE id = ? AND status = ?",
-                (new_status.value, decision, notes, _iso(now), gate_id,
-                 GateStatus.PENDING.value),
+                (new_status.value, decision, notes, _iso(now), by_kind, by_name,
+                 gate_id, GateStatus.PENDING.value),
             )
             already_decided = cur.rowcount == 0
             if not already_decided:
@@ -786,7 +820,8 @@ class Database:
                     spec_id=row["spec_id"],
                     task_id=row["task_id"],
                     gate_id=gate_id,
-                    payload={"decision": decision, "notes": notes},
+                    payload={"decision": decision, "notes": notes,
+                             "responded_by": {"kind": by_kind, "name": by_name}},
                 )
         gate = self.get_gate(gate_id)
         assert gate is not None  # we just verified existence above
@@ -990,6 +1025,8 @@ def _row_to_gate(row: sqlite3.Row) -> ReviewGate:
         status=GateStatus(row["status"]),
         reviewer_decision=row["reviewer_decision"],
         reviewer_notes=row["reviewer_notes"],
+        responded_by_kind=row["responded_by_kind"],
+        responded_by_name=row["responded_by_name"],
         jira_issue_key=row["jira_issue_key"],
         created_at=_parse_iso_required(row["created_at"]),
         responded_at=_parse_iso(row["responded_at"]),

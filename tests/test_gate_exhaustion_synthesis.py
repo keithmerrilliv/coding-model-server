@@ -45,7 +45,7 @@ def _reject_at_gate(db, spec, impl_task, *, tests_pass, notes="not good enough")
     gate = db.create_gate(spec_id=spec.id, task_id=impl_task.id,
                           gate_type=GateType.CODE_REVIEW,
                           prompt_md="## Code review: demo")
-    db.respond_to_gate(gate.id, "rejected", notes=notes)
+    db.respond_to_gate(gate.id, "rejected", notes=notes, responded_by=("human", "test"))
     gate = db.get_gate(gate.id)
 
     synth_result = SimpleNamespace(files=[("impl.py", "def f():\n    return 2\n")])
@@ -89,7 +89,7 @@ def test_no_reviewer_task_falls_back_to_failing(db):
                                role="implementer", title="build")
     gate = db.create_gate(spec_id=spec.id, task_id=impl_task.id,
                           gate_type=GateType.CODE_REVIEW, prompt_md="## Code review")
-    db.respond_to_gate(gate.id, "rejected", notes="no")
+    db.respond_to_gate(gate.id, "rejected", notes="no", responded_by=("human", "test"))
     with mock.patch.object(d, "MAX_RETRIES", 0):
         d._handle_gate_rejection(db, db.get_spec(spec.id),
                                         db.get_task(impl_task.id),
@@ -103,7 +103,7 @@ def test_below_max_retries_is_unchanged(db, exhausted_spec):
     spec, impl_task, reviewer_task, _ = exhausted_spec
     gate = db.create_gate(spec_id=spec.id, task_id=impl_task.id,
                           gate_type=GateType.CODE_REVIEW, prompt_md="## Code review")
-    db.respond_to_gate(gate.id, "rejected", notes="fix it")
+    db.respond_to_gate(gate.id, "rejected", notes="fix it", responded_by=("human", "test"))
     with mock.patch.object(d, "MAX_RETRIES", 5):
         d._handle_gate_rejection(db, spec, db.get_task(impl_task.id),
                                         db.get_gate(gate.id))
@@ -120,7 +120,7 @@ def test_collect_rejection_notes_keeps_human_reviews_oldest_first(db):
         g = db.create_gate(spec_id=spec.id, task_id=None,
                            gate_type=GateType.CODE_REVIEW,
                            prompt_md="## Code review: demo")
-        db.respond_to_gate(g.id, "rejected", notes=notes)
+        db.respond_to_gate(g.id, "rejected", notes=notes, responded_by=("human", "test"))
 
     assert d._collect_rejection_notes(db, spec.id) == ["first review", "second review"]
 
@@ -132,11 +132,11 @@ def test_collect_rejection_notes_skips_automated_gates(db):
     auto = db.create_gate(spec_id=spec.id, task_id=None,
                           gate_type=GateType.CODE_REVIEW,
                           prompt_md="## Automated build-failure retry (DEV-429)")
-    db.respond_to_gate(auto.id, "rejected", notes="error: cannot find type")
+    db.respond_to_gate(auto.id, "rejected", notes="error: cannot find type", responded_by=("human", "test"))
     human = db.create_gate(spec_id=spec.id, task_id=None,
                            gate_type=GateType.CODE_REVIEW,
                            prompt_md="## Code review: demo")
-    db.respond_to_gate(human.id, "rejected", notes="keep the locomotion")
+    db.respond_to_gate(human.id, "rejected", notes="keep the locomotion", responded_by=("human", "test"))
 
     assert d._collect_rejection_notes(db, spec.id) == ["keep the locomotion"]
 
@@ -145,7 +145,7 @@ def test_collect_rejection_notes_ignores_approved_gates(db):
     spec = db.create_spec(title="demo", source_md_path="spec.md")
     g = db.create_gate(spec_id=spec.id, task_id=None,
                        gate_type=GateType.CODE_REVIEW, prompt_md="## Code review")
-    db.respond_to_gate(g.id, "approved", notes="looks good")
+    db.respond_to_gate(g.id, "approved", notes="looks good", responded_by=("human", "test"))
     assert d._collect_rejection_notes(db, spec.id) == []
 
 

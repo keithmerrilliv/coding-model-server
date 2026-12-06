@@ -7,7 +7,7 @@ match the strings stored in TEXT columns.
 import json
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -255,6 +255,21 @@ class Artifact(_Base):
     created_at: datetime
 
 
+# Who answered a gate (DEV-977). The API accepts the first four from callers;
+# `pipeline` is the daemon answering a gate it opened for its own bookkeeping
+# (an automated retry, a guard rejection, a replan), and `unknown` is a past or
+# reverse-synced answer whose author the record cannot tell. Attribution, not
+# authentication: the caller states its kind.
+RESPONDER_KINDS = ("human", "session", "policy", "script", "pipeline", "unknown")
+CALLER_RESPONDER_KINDS = ("human", "session", "policy", "script")
+ResponderKind = Literal["human", "session", "policy", "script", "pipeline", "unknown"]
+
+
+class Responder(BaseModel):
+    kind: ResponderKind
+    name: str = Field(min_length=1, max_length=200)
+
+
 class ReviewGate(_Base):
     id: str
     spec_id: str
@@ -264,6 +279,8 @@ class ReviewGate(_Base):
     status: GateStatus
     reviewer_decision: Optional[str] = None
     reviewer_notes: Optional[str] = None
+    responded_by_kind: Optional[str] = None
+    responded_by_name: Optional[str] = None
     jira_issue_key: Optional[str] = None
     created_at: datetime
     responded_at: Optional[datetime] = None
@@ -316,6 +333,7 @@ class GateRespondRequest(BaseModel):
     """POST /v1/autonomous/gates/{id}/respond body."""
     decision: str  # 'approved' or 'rejected'
     notes: Optional[str] = None
+    responded_by: Responder  # required (DEV-977); kind in CALLER_RESPONDER_KINDS
 
 
 class CancelSpecRequest(BaseModel):

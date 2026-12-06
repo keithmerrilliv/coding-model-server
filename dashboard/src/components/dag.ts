@@ -76,8 +76,12 @@ function gateNode(g: Gate): { id: string; def: string } {
     : g.status === "pending"
     ? "⏸"
     : "?";
+  // Who answered (DEV-977), under the gate type once it is decided.
+  const by = g.reviewer_decision && g.responded_by_kind
+    ? `<br/>${g.responded_by_kind}${g.responded_by_name ? `: ${g.responded_by_name}` : ""}`
+    : "";
   const label = escapeLabel(
-    `${decisionIcon} ${GATE_TYPE_LABEL[g.gate_type] || g.gate_type}`,
+    `${decisionIcon} ${GATE_TYPE_LABEL[g.gate_type] || g.gate_type}${by}`,
   );
   // Diamond shape for decision points.
   return { id, def: `${id}{"${label}"}` };

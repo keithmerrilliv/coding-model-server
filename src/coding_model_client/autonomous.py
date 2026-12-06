@@ -16,8 +16,10 @@ Subcommands:
 from __future__ import annotations
 
 import argparse
+import getpass
 import json
 import os
+import socket
 import sys
 from pathlib import Path
 from typing import Optional
@@ -151,6 +153,15 @@ def _status_one(spec_id: str) -> int:
         for g in open_gates:
             print(f"  {g['id']}  {g['gate_type']}")
             print(f"    coding-model-autonomous review {g['id']} --approve")
+    answered = [g for g in summary.get("all_gates") or [] if g.get("reviewer_decision")]
+    if answered:
+        print()
+        print(_color(f"answered gates ({len(answered)}):", _C.DIM))
+        for g in answered:
+            by = (f"{g.get('responded_by_kind')}:{g.get('responded_by_name')}"
+                  if g.get("responded_by_kind") else "not recorded")
+            when = (g.get("responded_at") or "")[:19].replace("T", " ")
+            print(f"  {g['id']}  {g['gate_type']:18} {g['reviewer_decision']:9} {when}  by {by}")
     events = summary["recent_events"]
     if events:
         print()
@@ -188,12 +199,16 @@ def cmd_review(args: argparse.Namespace) -> int:
     if not (args.approve or args.reject):
         _die("must specify --approve or --reject")
     decision = "approved" if args.approve else "rejected"
-    body = {"decision": decision}
+    # Who answered (DEV-977): a person at the CLI unless told otherwise; a
+    # coding-agent session or a script passes --as session / --as script.
+    by_name = args.by_name or f"{getpass.getuser()}@{socket.gethostname()}"
+    body = {"decision": decision,
+            "responded_by": {"kind": args.by_kind, "name": by_name}}
     if args.notes:
         body["notes"] = args.notes
     resp = _request("POST", f"/v1/autonomous/gates/{args.gate_id}/respond", json=body)
     color = _C.GREEN if decision == "approved" else _C.YELLOW
-    print(_color(f"✓ gate {resp['id']} {decision}", color))
+    print(_color(f"✓ gate {resp['id']} {decision} by {args.by_kind}:{by_name}", color))
     if args.notes:
         print(f"  notes: {args.notes}")
     return 0
@@ -302,6 +317,11 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--approve", action="store_true")
     p.add_argument("--reject", action="store_true")
     p.add_argument("--notes", help="markdown notes to attach")
+    p.add_argument("--as", dest="by_kind", default="human",
+                   choices=["human", "session", "policy", "script"],
+                   help="who is answering (recorded on the gate; default human)")
+    p.add_argument("--by", dest="by_name",
+                   help="name within that kind (default: user@host)")
     p.set_defaults(func=cmd_review)
 
     p = sub.add_parser("events", help="tail the event log for a spec")

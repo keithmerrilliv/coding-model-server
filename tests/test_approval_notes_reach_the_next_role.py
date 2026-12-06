@@ -38,7 +38,7 @@ def spec(db):
 def _gate(db, spec, gate_type, decision, notes):
     g = db.create_gate(spec_id=spec.id, task_id=None, gate_type=gate_type,
                        prompt_md="review me")
-    db.respond_to_gate(g.id, decision, notes=notes)
+    db.respond_to_gate(g.id, decision, notes=notes, responded_by=("human", "test"))
     return g
 
 

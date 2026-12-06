@@ -19,7 +19,11 @@ const GateActions: React.FC<GateActionsProps> = ({ gate, onAction }) => {
     setLoading(true);
     setError(null);
     try {
-      const res = await respondToGate(gate.id, { decision, notes: notes.trim() || undefined });
+      const res = await respondToGate(gate.id, {
+        decision,
+        notes: notes.trim() || undefined,
+        responded_by: { kind: 'human', name: 'dashboard' },
+      });
       if (res.error) throw new Error(res.error);
       setShowNotes(false);
       setNotes('');

@@ -65,6 +65,8 @@ CREATE TABLE IF NOT EXISTS review_gates (
     status              TEXT NOT NULL,        -- GateStatus enum value
     reviewer_decision   TEXT,                 -- 'approved' / 'rejected' / NULL
     reviewer_notes      TEXT,                 -- markdown reply
+    responded_by_kind   TEXT,                 -- models.RESPONDER_KINDS (DEV-977)
+    responded_by_name   TEXT,                 -- who, within the kind
     jira_issue_key      TEXT,
     created_at          TEXT NOT NULL,
     responded_at        TEXT

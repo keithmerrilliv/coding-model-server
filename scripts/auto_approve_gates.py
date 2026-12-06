@@ -65,7 +65,8 @@ def _open_gates(spec_id: str) -> list[dict]:
 
 def _approve(gate_id: str, notes: str = "auto-approved by test runner"):
     return _post(f"/v1/autonomous/gates/{gate_id}/respond",
-                 {"decision": "approved", "notes": notes})
+                 {"decision": "approved", "notes": notes,
+                  "responded_by": {"kind": "script", "name": "auto_approve_gates.py"}})
 
 
 def main() -> int:
