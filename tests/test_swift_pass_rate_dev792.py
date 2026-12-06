@@ -1,6 +1,7 @@
 """DEV-792: Swift runner summaries yield a pass rate, so a near-miss synthesis gets its repair round."""
 import pytest
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import reviewer_stage
 
 SWIFT_TESTING = """\
 \x1b[32m✔\x1b[0m Test run with 7 tests in 2 suites passed after 0.065 seconds.
@@ -39,7 +40,7 @@ def test_non_swift_shapes_unchanged():
 
 
 def test_actionable_swift_output_leads_with_the_failure():
-    out = d._extract_actionable_test_output(SWIFT_TESTING, "swift_test")
+    out = reviewer_stage._extract_actionable_test_output(SWIFT_TESTING, "swift_test")
     assert out.splitlines()[0].startswith("✘ Test precedenceSpiderOverMushroom() recorded an issue")
     assert "Expectation failed" in out and "Test run with 24 tests" in out
     assert "Suite BoardSnapshotTests" not in out

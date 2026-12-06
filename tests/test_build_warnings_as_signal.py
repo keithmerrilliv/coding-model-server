@@ -17,6 +17,8 @@ from unittest import mock
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import build_check
+from coding_model_server.daemon import reviewer_stage
 from coding_model_autonomous import _http
 from coding_model_autonomous import test_runner
 from coding_model_server.daemon import core
@@ -197,7 +199,7 @@ def _run(db, spec, task, spec_dir, *, build_passed, build_output,
     with mock.patch.object(d, "_generate_implementation", return_value=result), \
          mock.patch.object(core, "_load_plan", return_value={"test_strategy": strategy}), \
          mock.patch.object(d.test_runner, "fetch_repo_files", return_value=([], [])), \
-         mock.patch.object(d, "_run_tests_with_guard",
+         mock.patch.object(reviewer_stage, "_run_tests_with_guard",
                            return_value=(build_passed, build_output)):
         d._run_implementer(db, spec, task, spec_dir)
 
@@ -287,7 +289,7 @@ def test_protected_path_warning_does_not_rotate(db, impl_spec):
 def test_kill_switch_restores_the_old_behaviour(db, impl_spec, monkeypatch):
     """First check that can reject an attempt whose build succeeded, so it
     needs a way off without a deploy."""
-    monkeypatch.setattr(d, "BLOCK_ON_BUILD_WARNINGS", False)
+    monkeypatch.setattr(build_check, "BLOCK_ON_BUILD_WARNINGS", False)
     spec, task, spec_dir = impl_spec
     _run(db, spec, task, spec_dir, build_passed=True,
          build_output=RUN9_WARNING_BUILD)
@@ -377,7 +379,7 @@ def test_run9_output_now_takes_the_warning_path(db, synth_spec):
     """
     spec, impl, spec_dir = synth_spec
     assert d._attributed_diagnostics(RUN9_TRAP_BUILD) == []
-    assert d._detect_test_process_crash(RUN9_TRAP_BUILD) is not None
+    assert reviewer_stage._detect_test_process_crash(RUN9_TRAP_BUILD) is not None
     repaired, kwargs = _synth(db, spec, impl, spec_dir, RUN9_TRAP_BUILD)
     assert repaired is True
     assert kwargs["build_diagnostic"] is None, "it compiled — do not claim otherwise"
@@ -424,7 +426,7 @@ def test_protected_path_warning_does_not_trigger_a_repair(db, synth_spec):
 
 
 def test_kill_switch_also_covers_synthesis(db, synth_spec, monkeypatch):
-    monkeypatch.setattr(d, "BLOCK_ON_BUILD_WARNINGS", False)
+    monkeypatch.setattr(build_check, "BLOCK_ON_BUILD_WARNINGS", False)
     spec, impl, spec_dir = synth_spec
     repaired, _ = _synth(db, spec, impl, spec_dir, COMPILED_NO_SUMMARY)
     assert repaired is False

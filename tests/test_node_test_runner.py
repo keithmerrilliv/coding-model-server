@@ -16,7 +16,7 @@ from pathlib import Path
 import pytest
 
 from coding_model_autonomous import test_runner
-from coding_model_server import orchestrator_daemon as od
+from coding_model_server.daemon import reviewer_stage
 
 
 # ── 1. dispatch ──────────────────────────────────────────────────────────────
@@ -245,18 +245,18 @@ _NODE_TAP = (
 
 
 def test_validator_accepts_node_test_summary():
-    ok, reason = od._validate_test_output_structure(_NODE_TAP, "node_test")
+    ok, reason = reviewer_stage._validate_test_output_structure(_NODE_TAP, "node_test")
     assert ok, reason
 
 
 def test_validator_rejects_node_test_without_summary():
     # A sandbox/collection error that exits without the TAP footer must not be
     # trusted as a real run.
-    ok, reason = od._validate_test_output_structure("node: command not found", "node_test")
+    ok, reason = reviewer_stage._validate_test_output_structure("node: command not found", "node_test")
     assert not ok
     assert "node:test summary" in reason
 
 
 def test_validator_rejects_empty_node_test_output():
-    ok, reason = od._validate_test_output_structure("   ", "node_test")
+    ok, reason = reviewer_stage._validate_test_output_structure("   ", "node_test")
     assert not ok

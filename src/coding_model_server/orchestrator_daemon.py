@@ -41,11 +41,9 @@ import signal
 import threading
 import sys
 import time
-import weakref
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
-from typing import Any
 
 import requests
 from dotenv import load_dotenv
@@ -103,7 +101,6 @@ from coding_model_autonomous.parsers import (
     parse_design_review,
     parse_implementer_response,
     parse_manifest_response,
-    parse_reviewer_response,
     ParseError,
 )
 from coding_model_autonomous.messages import (
@@ -112,7 +109,6 @@ from coding_model_autonomous.messages import (
     build_implementer_message,
     build_manifest_message,
     build_per_file_message,
-    build_reviewer_message,
     build_synthesis_message,
     build_synthesis_repair_message,
     estimate_design_file_count,
@@ -122,10 +118,6 @@ from coding_model_autonomous.messages import (
     summarize_written_files,
     use_manifest_mode,
     whole_file_emission_tokens,
-)
-from coding_model_autonomous.normalize import (
-    normalize_boilerplate,
-    protected_type_collisions,
 )
 from coding_model_autonomous._http import (
     accumulate_agent_fields,
@@ -137,6 +129,9 @@ from coding_model_server.daemon import core
 from coding_model_server.daemon import budgeting
 from coding_model_server.daemon import build_feedback
 from coding_model_server.daemon import planning
+from coding_model_server.daemon import delivery_stage
+from coding_model_server.daemon import reviewer_stage
+from coding_model_server.daemon import build_check
 from coding_model_autonomous.workspace import (
     ATTEMPT_ROLES, REFUSALS, ArtifactLedger,
     artifact_path, read_bytes_nofollow, symlink_in_path, write_text_nofollow,
@@ -356,7 +351,7 @@ def tick(db: Database, scheduler: "SpecScheduler | None" = None) -> None:
     # After the passes, so a spec that just finished inline has its outcome
     # on record before anyone asks whether its delivery is still owed.
     try:
-        _deliver_owed(db, scheduler)
+        delivery_stage._deliver_owed(db, scheduler)
     except Exception:
         logger.exception("owed-delivery check failed; continuing")
 
@@ -388,11 +383,6 @@ _ROLE_TO_GATE_TYPE = {
     "implementer": GateType.CODE_REVIEW,
     "reviewer": GateType.RELEASE_APPROVAL,
 }
-
-# Worker roles in pipeline order. Used to reset downstream tasks when an earlier
-# role is retried — e.g. an implementer retry must also re-run the reviewer,
-# else the reviewer judges code that has since been replaced.
-_ROLE_ORDER = {"architect": 0, "implementer": 1, "reviewer": 2}
 
 
 def _crash_recoveries_used(db: Database, spec_id: str, task_id: str) -> int:
@@ -475,7 +465,7 @@ def _process_executing(db: Database, spec: Spec) -> None:
                              "retried", spec.id)
         db.update_spec_status(spec.id, SpecStatus.DONE)
         try:
-            _attempt_delivery(db, spec)
+            delivery_stage._attempt_delivery(db, spec)
         except Exception:
             logger.exception("spec %s: delivery step crashed (spec stays "
                              "DONE; artifacts remain in the workspace)",
@@ -540,202 +530,6 @@ def _recover_task(db: Database, spec: Spec, task, why: str) -> None:
                    "%d/%d, retry_count now %d)", spec.id, task.id, why,
                    recoveries + 1, settings.MAX_RETRIES, task.retry_count + 1)
     db.update_task_status(task.id, TaskStatus.PENDING)
-
-
-def _deliver_completed_spec(db: Database, spec: Spec) -> None:
-    """Push a DONE spec's code artifacts to a pipeline branch (DEV-535).
-
-    Every outcome — pushed, skipped, failed — is written to
-    delivery_report.md and recorded as an AGENT_RAN event with
-    `model_call: False` (the anomaly-record convention), so an operator can
-    always answer "did the change actually leave the workspace?" from the
-    run itself. The old failure mode was silence.
-    """
-    spec_dir = db.spec_dir(spec.id)
-    strategy = core._load_plan(spec).get("test_strategy")
-    if not isinstance(strategy, dict):
-        strategy = {}
-    code_paths = [a.path for a in
-                  db.list_artifacts(spec.id, kind=ArtifactKind.CODE)]
-    result = delivery.deliver_spec(
-        spec.id, spec.title, spec_dir, code_paths,
-        repo_name=strategy.get("repo"),
-        protected_paths=strategy.get("protected_paths") or [],
-        tested_hashes=_recorded_artifact_hashes(db, spec.id),
-    )
-    _record_delivery_outcome(db, spec, result, code_paths)
-
-
-def _record_delivery_outcome(db: Database, spec: Spec,
-                             result: "delivery.DeliveryResult",
-                             code_paths: "list[str]") -> None:
-    """Write a delivery's outcome where an operator looks for it: the log,
-    delivery_report.md, and the `delivery` event — which is also what settles
-    the debt (see delivery.delivery_debt), so every path that ends a delivery
-    ends here."""
-    log = logger.info if result.status == "pushed" else logger.warning
-    log("spec %s: delivery %s — %s", spec.id, result.status, result.detail)
-    try:
-        ledger = ArtifactLedger.open(db, spec, db.spec_dir(spec.id))
-        sizes = ledger.size_block(code_paths,
-                                  "Delivered files vs the repository version")
-        ledger.note("delivery_report.md",
-                    f"# Delivery — {result.status}\n\n{result.detail}\n{sizes}")
-    except OSError as e:
-        logger.warning("spec %s: could not write delivery_report.md: %s",
-                       spec.id, e)
-    common._anomaly(db, spec, None, delivery.OUTCOME_ROLE, status=result.status,
-             branch=result.branch, detail=result.detail[:500])
-
-
-def _attempt_delivery(db: Database, spec: Spec) -> None:
-    """Start one delivery of a DONE spec and see it to a recorded outcome.
-
-    The attempt is recorded before anything slow happens, so a process that
-    dies mid-push leaves an attempt with no outcome — which is how the next
-    start knows to try again, and how many times it already has. At the cap
-    the interruption itself becomes the outcome: something about this
-    delivery keeps outliving the daemon, and the operator is told instead of
-    the daemon trying on every start forever.
-
-    An exception is an outcome too (failed, with the exception as the
-    report), not an interruption: retrying a deterministic crash is the loop
-    the cap exists to prevent, and the operator can redeliver once it is
-    understood.
-    """
-    cap = settings.DELIVERY_MAX_ATTEMPTS
-    attempts = delivery.delivery_debt(db, spec.id).attempts
-    if attempts >= cap:
-        _record_delivery_outcome(db, spec, delivery.DeliveryResult(
-            "failed",
-            f"delivery was started {attempts} time(s) and interrupted each "
-            f"time before reaching an outcome "
-            f"(AUTONOMOUS_DELIVERY_MAX_ATTEMPTS={cap}) — not retried again. "
-            f"The artifacts remain in "
-            f"{db.spec_dir(spec.id)}; once the cause is understood, run "
-            f"`coding-model-autonomous redeliver {spec.id}`."), [])
-        return
-    common._anomaly(db, spec, None, delivery.ATTEMPT_ROLE, attempt=attempts + 1,
-             max_attempts=cap)
-    try:
-        _deliver_completed_spec(db, spec)
-    except Exception as exc:
-        logger.exception("spec %s: delivery step crashed", spec.id)
-        _record_delivery_outcome(db, spec, delivery.DeliveryResult(
-            "failed",
-            f"delivery step crashed: {type(exc).__name__}: {exc}. The "
-            f"artifacts remain in {db.spec_dir(spec.id)}; run "
-            f"`coding-model-autonomous redeliver {spec.id}` to try again."), [])
-
-
-class _DeliveryWatch:
-    """Which specs might owe a delivery, as far as one Database's events have
-    been read. Tick-thread only, like the scheduler."""
-
-    def __init__(self) -> None:
-        self.cursor: "int | None" = None      # last event id examined
-        self.pending: set[str] = set()
-
-
-# Keyed by Database so the bookkeeping dies with it and two databases in one
-# process (the test suite) never read each other's cursor.
-_delivery_watches: "weakref.WeakKeyDictionary[Database, _DeliveryWatch]" = (
-    weakref.WeakKeyDictionary())
-
-_EVENT_BATCH = 500
-
-
-def _deliver_owed(db: Database, scheduler: "SpecScheduler | None" = None) -> None:
-    """Deliver every DONE spec whose delivery is owed (see delivery.py).
-
-    Two things leave a debt nothing else would collect: a restart that cut a
-    delivery off, and an operator's `redeliver`, which the API server records
-    in the database for this process to act on.
-
-    Finding them must cost nothing on an ordinary tick, so the DONE specs are
-    scanned once per process — the interrupted ones can only predate it — and
-    after that only events newer than the cursor are read. A candidate is
-    just a spec worth asking about: _run_owed_delivery asks the events again
-    before doing anything. With a scheduler the delivery goes through it
-    under the spec's id, so it can never overlap the pass that is delivering
-    the same spec right now; a refused submit simply stays pending.
-    """
-    watch = _delivery_watches.setdefault(db, _DeliveryWatch())
-    if watch.cursor is None:
-        newest = db.list_recent_events(limit=1)
-        watch.cursor = (newest[0].id or 0) if newest else 0
-        # list_specs' default window (the 100 newest): an interrupted
-        # delivery belongs to a spec that had only just finished.
-        for spec in db.list_specs(status=SpecStatus.DONE):
-            if delivery.delivery_debt(db, spec.id).owed:
-                watch.pending.add(spec.id)
-    else:
-        cursor: int = watch.cursor
-        while True:
-            batch = db.events_after(cursor, limit=_EVENT_BATCH)
-            for ev in batch:
-                if ev.id is not None:
-                    cursor = watch.cursor = ev.id
-                if (ev.kind == EventKind.AGENT_RAN and ev.spec_id
-                        and (ev.payload or {}).get("role") in (
-                            delivery.REQUESTED_ROLE, delivery.ATTEMPT_ROLE)):
-                    watch.pending.add(ev.spec_id)
-            if len(batch) < _EVENT_BATCH:
-                break
-    for spec_id in sorted(watch.pending):
-        if scheduler is None:
-            watch.pending.discard(spec_id)
-            _run_owed_delivery(db, spec_id)
-        elif scheduler.submit(spec_id, "delivery", _run_owed_delivery,
-                              db, spec_id):
-            watch.pending.discard(spec_id)
-
-
-def _run_owed_delivery(db: Database, spec_id: str) -> None:
-    """Deliver *spec_id* if it is DONE and still owes a delivery. Never
-    raises: this runs beside the state machine, not in it."""
-    try:
-        spec = db.get_spec(spec_id)
-        if spec is None or spec.status != SpecStatus.DONE:
-            return
-        if not delivery.delivery_debt(db, spec_id).owed:
-            return
-        logger.warning("spec %s: delivery is owed with no recorded outcome "
-                       "(interrupted, or redelivery requested) — delivering",
-                       spec_id)
-        _attempt_delivery(db, spec)
-    except Exception:
-        logger.exception("spec %s: owed delivery crashed (spec stays DONE; "
-                         "artifacts remain in the workspace)", spec_id)
-
-
-# TEST_RAN phases that record what a passing run verified: an attempt's
-# pre-gate build check, and a passing synthesis, which replaces the
-# workspace every earlier check saw.
-_TESTED_MANIFEST_PHASES = ("pre_gate_build_check", "synthesis")
-
-
-def _recorded_artifact_hashes(db: Database, spec_id: str) -> "dict | None":
-    """What the spec's most recent passing build check or synthesis verified
-    (path → sha256), read from that run's event; None when none recorded one.
-
-    The same map is written to tested_manifest.json in the workspace, but the
-    workspace is writable by the code the check runs and the events table is
-    not, so this is the copy delivery compares against. A read error
-    propagates: delivering unverified because the record could not be read
-    would be the silent pass this record exists to prevent.
-    """
-    for ev in db.list_events_by_kind(spec_id=spec_id, kind=EventKind.TEST_RAN,
-                                     limit=-1):
-        try:
-            payload = json.loads(ev.payload_json or "{}")
-        except (TypeError, ValueError):
-            continue
-        if (isinstance(payload, dict)
-                and payload.get("phase") in _TESTED_MANIFEST_PHASES
-                and isinstance(payload.get("artifact_hashes"), dict)):
-            return payload["artifact_hashes"]
-    return None
 
 
 def _bootstrap_tasks(db: Database, spec: Spec) -> None:
@@ -850,7 +644,7 @@ def _start_task(db: Database, spec: Spec, task) -> None:
         elif task.role == "implementer":
             _run_implementer(db, spec, task, spec_dir)
         elif task.role == "reviewer":
-            _run_reviewer(db, spec, task, spec_dir)
+            reviewer_stage._run_reviewer(db, spec, task, spec_dir)
         else:
             logger.error("spec %s: unknown role %r for task %s",
                          spec.id, task.role, task.id)
@@ -942,7 +736,7 @@ def _run_architect(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa: C
         ctx = planning._spec_context(db, spec, spec_md, role="architect")
         view = ctx.select("architect")
     except RunnerOutage as e:
-        _requeue_implement_for_runner_outage(db, spec, task, str(e))
+        build_check._requeue_implement_for_runner_outage(db, spec, task, str(e))
         return
     # DEV-714: the architect may read files for itself. The selection above is
     # made from the plan before anyone reads the spec, and when it is short a
@@ -954,7 +748,7 @@ def _run_architect(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa: C
     # DEV-698: symbols the editable files call that the whole served set never
     # defines. Computed once from the full context, not from the budget-trimmed
     # render, so a file dropped for size is not reported as undefined.
-    unresolved = _unresolved_for(view)
+    unresolved = reviewer_stage._unresolved_for(view)
     # DEV-730: the files the spec says it MODIFIES that this context cannot
     # show. Until now this was a warning in the journal and nothing in the
     # prompt, so the architect could not tell an empty editable section from
@@ -970,7 +764,7 @@ def _run_architect(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa: C
                        ", ".join(p for p, _, _ in unreadable))
 
     standing_rules = languages.render_target_rules(
-        _operator_test_strategy(spec))   # DEV-784
+        build_check._operator_test_strategy(spec))   # DEV-784
 
     def _architect_prompt(existing, reference, omitted_e=None, omitted_r=None):
         return build_architect_message(
@@ -1499,10 +1293,10 @@ def _generate_implementation(
     # DEV-698: the implementer writes the stubs and meets the compiler, so it
     # needs this more than the architect did. Computed from the full context,
     # not the budget-trimmed render.
-    unresolved = _unresolved_for(view)
+    unresolved = reviewer_stage._unresolved_for(view)
 
     standing_rules = languages.render_target_rules(
-        _operator_test_strategy(spec))   # DEV-784
+        build_check._operator_test_strategy(spec))   # DEV-784
 
     def _implementer_prompt(existing, reference, omitted_e=None, omitted_r=None):
         return build_implementer_message(
@@ -1701,14 +1495,10 @@ _BUILD_COMPLETE_RES = _diagnostics.BUILD_COMPLETE_RES
 _LINE_ATTRIBUTED_RE = _diagnostics.LINE_ATTRIBUTED_RE
 _COMPILE_STAGE_ERROR_RE = _diagnostics.COMPILE_STAGE_ERROR_RE
 _TEST_PROCESS_CRASH_RE = _diagnostics.TEST_PROCESS_CRASH_RE
-_detect_test_process_crash = _diagnostics.detect_test_process_crash
-_detect_build_failure = _diagnostics.detect_build_failure
 _PYTEST_SUMMARY_RE = _diagnostics.PYTEST_SUMMARY_RE
 _NODE_TEST_SUMMARY_RE = _diagnostics.NODE_TEST_SUMMARY_RE
 _VITEST_SUMMARY_RE = _diagnostics.VITEST_SUMMARY_RE
-_validate_test_output_structure = _diagnostics.validate_test_output_structure
 _SWIFT_SUMMARY_RE = _diagnostics.SWIFT_SUMMARY_RE
-_observed_a_test_run = _diagnostics.observed_a_test_run
 # Pass rates (DEV-406, DEV-792).
 _XCODEBUILD_CASE_RE = _diagnostics.XCODEBUILD_CASE_RE
 _SWIFT_TESTING_RUN_RE = _diagnostics.SWIFT_TESTING_RUN_COUNT_RE
@@ -1716,12 +1506,6 @@ _SWIFT_TESTING_FAILED_RE = _diagnostics.SWIFT_TESTING_FAILED_RE
 _XCTEST_EXECUTED_RE = _diagnostics.XCTEST_EXECUTED_RE
 _swift_pass_rate = _diagnostics.swift_pass_rate
 _test_pass_rate = _diagnostics.pass_rate
-
-
-# Kept switchable: this is the first check in the pipeline that can reject an
-# attempt whose build *succeeded*, so it needs a way off without a deploy.
-BLOCK_ON_BUILD_WARNINGS = os.getenv(
-    "AUTONOMOUS_BLOCK_ON_BUILD_WARNINGS", "1").lower() not in ("0", "false", "no")
 
 
 def _build_from_manifest(
@@ -2328,427 +2112,6 @@ def _generate_one_file(
     return None
 
 
-# How many consecutive requeues to allow before admitting the runner is not
-# coming back on its own. Each requeue costs one implementer generation, so
-# this is not free: three covers a sleeping Mac or a link re-enumeration
-# (DEV-518, which clears in seconds to minutes) without regenerating all night
-# against a Mac that is simply switched off.
-def _requeue_for_unreachable_runner(db: Database, spec: Spec, task) -> bool:
-    """Put the task back in the queue after a transport-only build check.
-
-    Returns True when the caller should return without opening a gate — which
-    is always: past the cap ``dispose`` parks behind an infrastructure gate
-    itself, which is the gate this path wanted anyway.
-
-    DEV-652: this used to count its own requeues by re-scanning TEST_RAN
-    events and cap them against a local _MAX_UNREACHABLE_REQUEUES = 3. That
-    is precisely dispose's no-verdict branch — consecutive_no_verdicts and
-    Failure.cap — written a second time, and _CAPS already carries
-    (RUNNER_OUTAGE, "build_check") = 3 for it. A requeue re-runs the
-    implementer and that is a whole generation, so the bound stays; it is
-    now the same bound everything else uses, and the requeue finally appears
-    in the failure_classified stream instead of only in TEST_RAN.
-    """
-    core._dispose(db, spec, task, _outcome.Failure(
-        _outcome.FailureClass.RUNNER_OUTAGE, task.role, "runner",
-        "mac-runner unreachable during the pre-gate build check",
-        phase="build_check"))
-    return True
-
-
-def _requeue_implement_for_runner_outage(
-    db: Database, spec: Spec, task, detail: str,
-    phase: str = "existing_fetch",
-) -> None:
-    """Park a task whose existing-file fetch hit a dead runner (DEV-620).
-
-    PATIENT by design: _CAPS gives (RUNNER_OUTAGE, "existing_fetch") no cap,
-    because nothing has been spent here and this outage class lasts hours (a
-    powered-off Mac). The build-check sibling above is capped because it ages
-    an already-generated attempt. The stale-phase watchdog keeps a parked
-    spec visible.
-
-    DEV-652: collapsed onto dispose. The role on the Failure is what
-    distinguishes a design-time fetch from an implement-time one — the two
-    callers pass their own task — so the descriptive phase strings this used
-    to invent ("design_existing_fetch", "implement_existing_fetch") are gone;
-    they missed the _CAPS key and would have been charged the default cap of
-    five, turning an uncapped park into a premature gate.
-
-    Note the anti-spam this replaces never worked: it counted only the events
-    it had itself written, so ``prior`` went 0 -> 1 and stuck, and the
-    "first park and every 20th thereafter" its docstring promised wrote
-    exactly one event ever. Every requeue is now recorded. That is the
-    behaviour the ticket's acceptance asks for -- every advanced attempt has
-    a classified event -- but it does mean a multi-hour outage writes one row
-    per re-probe where it used to write one in total; if that volume bites,
-    throttle it in one place in dispose rather than here.
-    """
-    core._dispose(db, spec, task, _outcome.Failure(
-        _outcome.FailureClass.RUNNER_OUTAGE, task.role, "runner", detail,
-        phase=phase))
-
-
-def _drop_protected_type_collisions(db: Database, spec: Spec, task, files,
-                                    role: str, protected_files):
-    """Discard generated files that redeclare a type a protected file owns.
-
-    DEV-552. Prompting is not enough on its own: run 10's repair invented
-    `Field.swift` declaring a type the protected `GameState.swift` already
-    declared, and every diagnostic in that final build came from that one file.
-    Worse, no later attempt could have recovered — the file it collides with is
-    one the pipeline is forbidden to edit, so the error is unreachable from
-    anything the model is allowed to change.
-
-    Conservative on purpose. A file is dropped only when EVERY top-level type
-    it declares collides, which is the pure-duplicate case and loses nothing.
-    A file that also declares wanted types is left alone and merely logged:
-    the build will fail either way, and deleting real work to avoid a
-    diagnostic would be the worse trade.
-    """
-    if not protected_files:
-        return files
-    try:
-        collisions = protected_type_collisions(files, protected_files)
-    except Exception as e:  # never let a lint step break a generation
-        logger.warning("spec %s: protected-type check errored (%s) — skipping",
-                       spec.id, e)
-        return files
-    if not collisions:
-        return files
-
-    dropped = {path for path, _, total in collisions if total}
-    for path, names, total in collisions:
-        logger.warning(
-            "spec %s: generated %s redeclares protected type(s) %s — %s",
-            spec.id, path, ", ".join(names),
-            "dropping the file" if total else
-            "KEEPING it (it declares other types too); the build will fail")
-    db.record_event(EventKind.AGENT_RAN, spec_id=spec.id, task_id=task.id,
-                    payload={"role": role, "model_call": False,
-                             "anomaly": "protected_type_collision",
-                             "dropped": sorted(dropped),
-                             "collisions": [
-                                 {"path": p, "types": n, "dropped": t}
-                                 for p, n, t in collisions]})
-    return [(p, c) for p, c in files if p not in dropped]
-
-
-def _normalize_generated_files(db: Database, spec: Spec, task, files, role: str,
-                               protected_files=None):
-    """Apply deterministic boilerplate fixes and record what changed.
-
-    Every path that writes model-generated files must go through this. DEV-540
-    was reachable precisely because only the implementer did: the synthesis and
-    repair outputs were written raw, and the repair is where run 8 actually
-    died — it emitted eight Swift files with no `import Foundation` and nothing
-    stood between that and the compiler.
-
-    DEV-552 hangs the protected-type check here for the same reason: this is
-    the one choke point every generated file already passes through.
-    """
-    files = _drop_protected_type_collisions(
-        db, spec, task, files, role, protected_files)
-    normalized, notes = normalize_boilerplate(files)
-    if not notes:
-        return files
-    for note in notes:
-        logger.info("spec %s: boilerplate normalized — %s", spec.id, note)
-    common._anomaly(db, spec, task, role, normalized=notes)
-    return normalized
-
-
-def _operator_test_strategy(spec: Spec) -> dict:
-    """The plan's test_strategy, or {} when it is absent or unreadable.
-
-    The operator's keys in it describe the target in ways no served file
-    does (DEV-784: Electric Sheep's app target is default-isolated to the
-    main actor), and the language packs read the ones they own.
-    """
-    try:
-        ts = core._load_plan(spec).get("test_strategy")
-    except Exception:
-        return {}
-    return ts if isinstance(ts, dict) else {}
-
-
-def _local_precheck(db: Database, spec: Spec, task, files,
-                    protected_files, framework: str) -> "tuple[str | None, str]":
-    """Statically-decidable build errors, caught before the build dispatch.
-
-    DEV-512. Two of the pipeline's largest Swift error signatures — `invalid
-    redeclaration of 'X'` and `'mutating' is not valid on instance methods in
-    classes` — need no toolchain to see, and a Mac dispatch costs ~300s. The
-    language pack that owns *framework* checks the generated files (plus the
-    protected scaffold as read-only collision context) and, on a hit, this
-    returns `(reason, report)` shaped exactly like a compiler failure, so the
-    caller routes it back to the implementer on the same `build_reason` path a
-    real build failure takes, skipping the dispatch entirely. `(None, "")`
-    means clean, or that the pack has no prechecks: dispatch as usual.
-
-    Runs AFTER `_drop_protected_type_collisions`, which has already removed the
-    pure-duplicate-of-protected files; what remains for the duplicate check is
-    generated-vs-generated clashes and the partial protected collisions that
-    would otherwise only surface after the build.
-
-    Never raises: a static lint must not be able to stall a spec.
-    """
-    pack = languages.pack_for_framework(framework)
-    if pack is None:
-        return None, ""
-    try:
-        result = pack.run_prechecks(files, protected_files or [],
-                                    _operator_test_strategy(spec))
-    except Exception as e:  # never let the check itself break a generation
-        logger.warning("spec %s: local %s pre-check errored (%s) — "
-                       "falling through to the build check", spec.id,
-                       pack.name, e)
-        return None, ""
-    if result is None or not result.failed():
-        return None, ""
-
-    for v in result.violations:
-        logger.warning("spec %s: local %s pre-check — %s:%d: %s",
-                       spec.id, pack.name, v.path, v.line, v.message)
-    db.record_event(EventKind.TEST_RAN, spec_id=spec.id, task_id=task.id,
-                    payload={"phase": "pre_gate_build_check",
-                             "passed": False,
-                             "build_failed": True,
-                             "local_precheck": True,
-                             "precheck_violations": result.event_payload(),
-                             "retry": task.retry_count})
-    return result.summary(), result.report()
-
-
-def _record_tested_manifest(spec_dir: Path, files: "list[tuple[str, str]]",
-                            payload: dict) -> None:
-    """Record SHA-256 hashes of the artifacts a passing build check verified.
-
-    DEV-602 split B: run 17 delivered files that were not the files the build
-    check had tested, and nothing recorded what WAS tested. On a passing
-    pre-gate check this writes `tested_manifest.json` (flat map of
-    workspace-relative path → sha256 hex) into the spec workspace as the
-    operative copy a delivery verifier reads, and mirrors the same map into
-    the pre_gate_build_check event payload under ``artifact_hashes``.
-
-    Hashes are computed from the bytes ON DISK — the manifest must describe
-    what the check actually verified, not the strings the implementer
-    intended to write. Files listed but absent on disk are skipped. Never
-    raises out of the daemon loop; failures are logged loudly.
-
-    Nothing here follows a symlink. The check that just passed ran with the
-    workspace writable, so the code under test may have left a link where an
-    artifact or the manifest itself was: hashing through one would vouch for
-    a file outside the workspace, and writing through one would overwrite it.
-    A linked artifact is left out of the record, which delivery then refuses
-    as unverified.
-
-    Authored by run 21 (spec_04658e97, synthesis from deep_implementer
-    attempts); hand-landed after the run failed on unappliable edits.
-    """
-    try:
-        artifact_hashes: dict = {}
-        for rel_path, _ in files:
-            link = symlink_in_path(spec_dir, rel_path)
-            if link is not None:
-                logger.error("spec dir %s: %s is a symbolic link after the "
-                             "build check — %s is not recorded as tested",
-                             spec_dir, link, rel_path)
-                continue
-            file_path = spec_dir / rel_path
-            if file_path.is_file():
-                artifact_hashes[rel_path] = hashlib.sha256(
-                    read_bytes_nofollow(file_path)).hexdigest()
-        manifest_path = spec_dir / delivery.TESTED_MANIFEST
-        if manifest_path.is_symlink():
-            manifest_path.unlink()
-        fd = os.open(manifest_path,
-                     os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW,
-                     0o644)
-        with os.fdopen(fd, "w") as fh:
-            fh.write(json.dumps(artifact_hashes, indent=2))
-        payload["artifact_hashes"] = artifact_hashes
-    except Exception:
-        logger.error("spec dir %s: tested-manifest recording failed",
-                     spec_dir, exc_info=True)
-
-
-@dataclasses.dataclass
-class BuildCheck:
-    """What the pre-gate build check found (DEV-429). ``requeued`` means the
-    check already put the task down because the runner is unreachable
-    (DEV-538), and the caller has nothing left to do."""
-    reason: "str | None" = None       # a compiler diagnostic, or None
-    output: str = ""
-    passed: "bool | None" = None      # None: no check ran
-    framework: str = ""
-    blocking_warnings: list = dataclasses.field(default_factory=list)
-    split: Any = None                 # test_runner.parse_test_split's reading
-    strategy: Any = None              # the plan's test_strategy
-    requeued: bool = False
-
-
-def _pre_gate_build_check(db: Database, spec: Spec, task, spec_dir: Path,
-                          files: list, protected_files) -> BuildCheck:
-    # DEV-429: build the code before asking a human to review it. A gate that
-    # opens on code which cannot compile spends the expensive resource (the
-    # reviewer) on something the free one (the compiler) already decided. The
-    # reviewer/test task that would have caught it sits PENDING *behind* this
-    # gate, so without this the ordering is inverted.
-    #
-    # A dispatch that errors out (Mac asleep, key missing, network) must not
-    # burn a retry: _detect_build_failure only fires on a recognised compiler
-    # diagnostic, and everything else falls through to the normal gate.
-    build_reason = None
-    build_output = ""
-    build_passed = None
-    build_framework = ""
-    build_warnings: list = []
-    blocking_warnings: list = []
-    test_split = None
-    ts_for_build = core._load_plan(spec).get("test_strategy")
-    if isinstance(ts_for_build, dict) and ts_for_build.get("framework"):
-        fw = build_framework = ts_for_build["framework"]
-        # DEV-512: statically-decidable build errors are caught here, before
-        # the dispatch. A hit takes the SAME build_reason path a real compiler
-        # diagnostic would (its report is compiler-shaped), so the whole
-        # routing/retry machinery below is unchanged — we just skip the runner.
-        # The framework's language pack decides whether it has checks.
-        precheck_failed = False
-        build_reason, build_output = _local_precheck(
-            db, spec, task, files, protected_files, fw)
-        if build_reason is not None:
-            build_passed = False
-            precheck_failed = True  # its own event is recorded in the helper
-
-        # Only dispatch — and only record the dispatch's own TEST_RAN event —
-        # when the local pre-check let the code through.
-        if not precheck_failed:
-            try:
-                build_passed, build_output = _run_tests_with_guard(
-                    spec.id, spec_dir, fw, ts_for_build,
-                    output_label="Pre-gate build check output:",
-                    fail_log=("spec %s: pre-gate build check failed structural "
-                              "validation (%s)"),
-                )
-                report = _diagnostics.read(
-                    build_output, fw, passed=build_passed,
-                    protected_paths=ts_for_build.get("protected_paths"))
-                build_reason = report.build_failure
-                # DEV-547: warnings are only consulted when nothing failed to
-                # compile. A real diagnostic is strictly better feedback, and
-                # stacking the two would bury it.
-                build_warnings = list(report.warnings)
-                if build_reason is None and BLOCK_ON_BUILD_WARNINGS:
-                    blocking_warnings = [w for w in build_warnings if w.blocking]
-            except Exception as e:  # never let the check itself stall the spec
-                logger.warning("spec %s: pre-gate build check errored (%s) — "
-                               "falling through to the review gate", spec.id, e)
-                build_reason = None
-                blocking_warnings = []
-
-            build_payload = {"phase": "pre_gate_build_check",
-                             "passed": build_passed if not build_reason else False,
-                             # DEV-536 (via DEV-630): the runner's overwrite
-                             # detector was produced and never consumed. It now
-                             # heads the output (see test_runner) and is
-                             # queryable here, so a silent regression of the
-                             # read path is detectable after the fact.
-                             "suspected_reconstruction":
-                                 test_runner.RECONSTRUCTION_MARKER
-                                 in (build_output or "")[:2000],
-                             "build_failed": build_reason is not None,
-                             # DEV-547/DEV-529: warnings become queryable
-                             # rather than living only in the raw log.
-                             "warnings": len(build_warnings),
-                             "blocking_warnings": [
-                                 {"path": w.path, "line": w.line,
-                                  "diag_id": w.diag_id,
-                                  "message": w.message}
-                                 for w in blocking_warnings],
-                             # DEV-548: "compiled then crashed" is its own
-                             # outcome and DEV-529's taxonomy will want it
-                             # separated from a build failure.
-                             "test_process_crashed":
-                                 _detect_test_process_crash(build_output),
-                             "retry": task.retry_count}
-            # DEV-675: which results were the spec's own tests and which
-            # were the repository's, so "the suite passed" is a count the
-            # gate and the event both carry.
-            test_split = test_runner.parse_test_split(build_output)
-            if test_split is not None:
-                build_payload.update(test_split.payload())
-            # DEV-681: which repository state the overlay was built from, on the
-            # event a later query reads — not only in a journal line.
-            overlay_ref = test_runner.parse_overlay_ref(build_output)
-            if overlay_ref is not None:
-                build_payload.update(overlay_ref.payload())
-            # DEV-602 split B: a passing check records exactly what it
-            # verified, into the same payload this event carries. A failing
-            # check records nothing and leaves any prior manifest untouched.
-            if build_passed and not build_reason:
-                _record_tested_manifest(spec_dir, files, build_payload)
-            db.record_event(EventKind.TEST_RAN, spec_id=spec.id, task_id=task.id,
-                            payload=build_payload)
-
-        # DEV-478: keep the runner's own words whatever the outcome. Previously
-        # this was written only on the diagnostic path below, so the one case
-        # where the reviewer most needs it — the check ran, something failed,
-        # and it was not a recognised compiler diagnostic — kept nothing. The
-        # reviewer's own test_output.txt is written by _run_reviewer_tests,
-        # which sits *behind* this gate and has not run.
-        if build_output:
-            ArtifactLedger.open(db, spec, spec_dir).note(
-                "build_check_output.txt", build_output)
-            db.create_artifact(spec_id=spec.id, task_id=task.id,
-                               kind=ArtifactKind.TEST_REPORT,
-                               path="build_check_output.txt")
-
-        # DEV-477: neither a summary nor a diagnostic means the check told us
-        # nothing — an infrastructure fault, not a verdict on the code.
-        #
-        # DEV-548 carves out the case where it told us plenty: a build that
-        # completed and then took a signal. That is a runtime defect with a
-        # clean compile behind it, so it is neither inconclusive nor an
-        # infrastructure fault, and it must not be requeued as one.
-        if (build_passed is False and build_reason is None
-                and _detect_test_process_crash(build_output)):
-            logger.warning(
-                "spec %s: pre-gate build check compiled and then crashed — %s; "
-                "this is a runtime defect, not a build failure",
-                spec.id, _detect_test_process_crash(build_output))
-        elif (build_passed is False and build_reason is None
-                and not _observed_a_test_run(build_output, fw)):
-            logger.warning(
-                "spec %s: pre-gate build check is inconclusive — no test "
-                "summary and no compiler diagnostic in %d chars of output; "
-                "the build is unverified, not confirmed",
-                spec.id, len(build_output))
-            # DEV-538: and now act on it. Opening a code_review gate here asks
-            # the most expensive, slowest resource in the system to adjudicate
-            # a question no one has the evidence to answer, and then waits
-            # forever — run 8 sat on exactly this for 3930 minutes across three
-            # reboots. The runner comes back on its own, so the right move is
-            # to put the work down and pick it up again.
-            if test_runner.is_runner_unreachable(build_output):
-                if _requeue_for_unreachable_runner(db, spec, task):
-                    return BuildCheck(requeued=True)
-            # DEV-921: the runner can answer while its VM layer never ran the
-            # code — a guest that did not come up, a failed sync. That output
-            # is a no-verdict here exactly as it is on the build-failure path
-            # and the reviewer's (DEV-705, DEV-816): nothing was compiled, so
-            # it must not reach a code_review gate.
-            vm_failure = classify_test_run(
-                build_output, role="implementer", passed=False,
-                build_reason=None, unreachable=False)
-            if (vm_failure is not None
-                    and vm_failure.cls is FailureClass.SANDBOX_PROVISIONING):
-                core._dispose(db, spec, task, vm_failure)
-                return BuildCheck(requeued=True)
-    return BuildCheck(build_reason, build_output, build_passed, build_framework,
-                      blocking_warnings, test_split, ts_for_build)
-
-
 def _run_implementer(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa: C901
     # Wipe artifacts from earlier retries so the new implementer starts
     # from a clean slate. No-op on retry-0.
@@ -2845,7 +2208,7 @@ def _run_implementer(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa:
     except RunnerOutageAtImplement as e:
         # DEV-620: fetch failed transport-level before any model call —
         # park at zero cost instead of implementing blind.
-        _requeue_implement_for_runner_outage(db, spec, task, str(e))
+        build_check._requeue_implement_for_runner_outage(db, spec, task, str(e))
         return
     except requests.HTTPError as e:
         # DEV-624 / DEV-629: the server refusing the request is transport
@@ -2940,7 +2303,7 @@ def _run_implementer(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa:
     # and the DEV-512 Swift pre-check both need the protected scaffold, and it
     # costs a runner-side git read.
     protected_files = planning._protected_files_soft(db, spec, spec_md, role="implementer")
-    result.files = _normalize_generated_files(
+    result.files = build_check._normalize_generated_files(
         db, spec, task, result.files, "implementer",
         protected_files=protected_files)
 
@@ -3009,7 +2372,7 @@ def _run_implementer(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa:
                                        result.marker_anomalies)
         return
 
-    check = _pre_gate_build_check(db, spec, task, spec_dir, result.files,
+    check = build_check._pre_gate_build_check(db, spec, task, spec_dir, result.files,
                                   protected_files)
     if check.requeued:
         return
@@ -3140,7 +2503,7 @@ def _run_implementer(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa:
     if build_passed is False and build_output:
         build_excerpt = (
             "\n<details><summary>Build check output</summary>\n\n"
-            f"```\n{_extract_actionable_test_output(build_output, build_framework)}\n```\n"
+            f"```\n{reviewer_stage._extract_actionable_test_output(build_output, build_framework)}\n```\n"
             "\n</details>\n"
         )
     # DEV-638: a fuzzy or indent-relative apply landed an edit the model did
@@ -3168,8 +2531,8 @@ def _run_implementer(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa:
             f"## Code review: {spec.title}\n\n"
             f"Spec ID: `{spec.id}`\n"
             f"Retry: {task.retry_count}\n"
-            f"{_build_check_line(build_passed, build_output, build_framework)}"
-            f"{_test_delta_line(spec_dir, result.files, build_framework, spec_md)}\n"
+            f"{reviewer_stage._build_check_line(build_passed, build_output, build_framework)}"
+            f"{reviewer_stage._test_delta_line(spec_dir, result.files, build_framework, spec_md)}\n"
             f"The implementer produced the following files:\n\n{file_list}\n"
             f"{missing_block}{protected_block}{tolerant_block}{ledger_block}{build_excerpt}\n"
             f"Approve to proceed to testing, or reject with notes.\n"
@@ -3197,7 +2560,7 @@ def _build_failure_feedback(build_output: str, build_reason: str,
     cited = _diagnostics.located_diagnostics(clean, artifact_paths)
     headline = (f"{cited[0].located()}: error: {cited[0].message}"
                 if cited else build_reason)
-    actionable = _extract_actionable_test_output(clean, framework)
+    actionable = reviewer_stage._extract_actionable_test_output(clean, framework)
     return (
         f"## The code does not compile\n\n"
         f"No review was performed — the build failed, so there is nothing "
@@ -3597,7 +2960,7 @@ def _route_existing_test_regression(db: Database, spec: Spec, task, spec_dir,
         f"Restore that behaviour while keeping the planned change. Do NOT edit "
         f"or delete the failing tests — they are not yours to change.\n\n"
         f"{listed}\n\n"
-        f"```\n{_extract_actionable_test_output(build_output, framework)}\n```\n"
+        f"```\n{reviewer_stage._extract_actionable_test_output(build_output, framework)}\n```\n"
     )
     logger.error("spec %s: attempt broke %d existing repository test(s) — %s; "
                  "charging the implementer (DEV-675)", spec.id, len(ids),
@@ -3692,947 +3055,6 @@ def _route_build_failure_to_architect(db: Database, spec: Spec, task, spec_dir,
                    architect.retry_count + 1, settings.MAX_RETRIES,
                    sorted(persistent)[0][:90])
     return True
-
-
-def _test_split_suffix(build_output: str) -> str:
-    """" — N new + M existing tests (…)" for a self-target run (DEV-675), so
-    the gate says how many of each set the check actually ran; "" otherwise."""
-    split = test_runner.parse_test_split(build_output or "")
-    if split is None:
-        return ""
-    what = {"imports": "repository tests importing the edited modules",
-            "all": "the whole repository suite",
-            "off": "existing tests off"}.get(split.mode, split.mode)
-    return (f" — {split.new_total} new + {split.existing_total} existing "
-            f"test(s) ({what})")
-
-
-# DEV-700: an explicit new-test count in the spec's acceptance criteria.
-# "at least 5 new tests covering criteria 1-5" is the shape run 39 used.
-_REQUIRED_TESTS_RE = re.compile(
-    r"\b(?:at\s+least\s+|minimum\s+of\s+|>=\s*)?(\d{1,3})\s+new\s+tests?\b",
-    re.IGNORECASE)
-
-
-def required_new_test_count(spec_md: str) -> int | None:
-    """The new-test count the spec demands, or None when it names none."""
-    counts = [int(m) for m in _REQUIRED_TESTS_RE.findall(spec_md or "")]
-    return max(counts) if counts else None
-
-
-def attempt_test_delta(spec_dir: Path, produced: list[tuple[str, str]],
-                           framework: str) -> dict[str, int] | None:
-    """Per-file change in test declarations against base_ref, or None.
-
-    None means "could not tell" — no context.json, so no base_ref snapshot to
-    compare against. DEV-630's rule: that is not the same as "nothing was
-    added", and the caller must not report a zero it did not measure.
-    """
-    ctx = _context.SpecContext.load(spec_dir)
-    if ctx is None:
-        return None
-    before = {**ctx.protected, **ctx.editable}
-    after = dict(before)
-    after.update({path: content for path, content in produced})
-    return test_runner.declaration_delta(before, after, framework)
-
-
-def _test_delta_line(spec_dir: Path, produced: list[tuple[str, str]],
-                     framework: str | None, spec_md: str) -> str:
-    """One line on the gate saying how many tests the attempt actually added.
-
-    DEV-700: run 39's implementer produced all three planned files, correctly
-    implemented the feature, and wrote ZERO new tests — 26 test functions
-    before, 26 after. The gate said "compiled and the suite passed", which was
-    true of the 26 pre-existing tests and told a reviewer nothing about the
-    slice. DEV-645's planned-output check is satisfied (every declared file
-    exists); the missing deliverable is INSIDE a file that does exist.
-    """
-    if not framework:
-        return ""
-    delta = attempt_test_delta(spec_dir, produced, framework)
-    if delta is None:
-        return ""                      # could not tell; say nothing
-    added = sum(v for v in delta.values() if v > 0)
-    removed = -sum(v for v in delta.values() if v < 0)
-    required = required_new_test_count(spec_md)
-
-    if added == 0:
-        line = ("\n⚠ **Tests added: 0.** No test function was added anywhere "
-                "in this attempt. A green suite here is the pre-existing tests "
-                "passing — nothing verified the behaviour this spec asks for")
-        if required:
-            line += f", and the spec requires at least {required}"
-        return line + " (DEV-700).\n"
-
-    line = f"\nTests added: **{added}**"
-    if removed:
-        line += f" (and {removed} removed)"
-    if required and added < required:
-        line += (f" — the spec requires at least {required}, so this attempt "
-                 f"is {required - added} short (DEV-700)")
-        return "⚠ " + line + ".\n"
-    return line + ".\n"
-
-
-def _unresolved_for(view: "_context.RoleContext") -> list[str]:
-    """DEV-698: what the architect's own files call and nothing served defines.
-
-    Uses the role's whole served set — editable plus read-only references — so
-    a symbol defined in a protected file resolves correctly and is not
-    reported. Logged when non-empty: the operator wants to know their spec's
-    modification set was short before a model does.
-    """
-    editable = dict(view.existing_files)
-    served = {**dict(view.reference_files), **editable}
-    names = _context.unresolved_symbols(editable, served)
-    if names:
-        # States what was observed, not a cause (DEV-698): a name can also come
-        # from a framework this scan does not know. If one of them is a
-        # repository symbol, THAT is when the modification set is short a file.
-        logger.warning(
-            "context: %d symbol(s) the editable files call are declared nowhere "
-            "in the served set — %s. Any that are repository symbols mean the "
-            "spec's modification set is short their file (DEV-698)",
-            len(names), ", ".join(names[:10]))
-    return names
-
-
-def _build_check_line(build_passed: bool | None, build_output: str = "",
-                      framework: str = "") -> str:
-    """One-line build status for the code_review gate prompt (DEV-429).
-
-    Tells the reviewer what the compiler already established, so a gate is
-    never mistaken for "nobody has run this yet".
-
-    DEV-477: a failed check is *not* evidence of a successful compile. It means
-    only that the run did not pass and _detect_build_failure recognised no
-    diagnostic — which is equally true of a runner dispatch error, a worktree
-    that failed to materialise, a timeout, or a sandbox refusal. None of those
-    built anything. Claiming "compiled" there is worse than saying nothing: it
-    tells the reviewer not to look for build errors. On spec_8dac1142 that put
-    five Swift errors in front of a human under an assurance they could not be
-    there. So the "tests failed on behaviour" wording is only used when the
-    output actually parses as a test run; otherwise say it is unverified.
-    """
-    if build_passed is None:
-        return "Build check: not run (no test framework in the plan).\n"
-    if build_passed:
-        return ("Build check: **compiled and the suite passed"
-                f"{_test_split_suffix(build_output)}.**\n")
-    if _observed_a_test_run(build_output, framework):
-        return ("Build check: **compiled**, but the suite has failing tests — "
-                "the failures are behaviour, not a build error"
-                f"{_test_split_suffix(build_output)}.\n")
-    # DEV-538: a gate reached this way has already been requeued to the cap, so
-    # say what is actually wrong. Naming it a code review invites someone to
-    # review the code, when the code is not the thing that failed and no
-    # reading of it can settle the question.
-    if test_runner.is_runner_unreachable(build_output):
-        return ("Build check: **could not run — the Mac runner was "
-                "unreachable.** This is an infrastructure fault, not a verdict "
-                "on the code, and it was retried to the requeue cap before "
-                "reaching you. Nothing here has been compiled. Bring the "
-                "runner back and reject this gate to retry; do not approve it "
-                "on a reading of the diff.\n")
-    # DEV-548: "no summary" is not automatically "we learned nothing". A build
-    # that completed and then took a signal tells us a great deal — the code
-    # compiles and traps at runtime — and calling that inconclusive would send
-    # a reviewer looking for a build problem that does not exist.
-    crash = _detect_test_process_crash(build_output)
-    if crash:
-        return (f"Build check: **compiled, then crashed** — {crash}. The build "
-                f"succeeded, so this is a runtime defect, not a build error. "
-                f"No test reported a result, so the suite proves nothing "
-                f"either way: under a parallel runner a single trap "
-                f"(out-of-range index, force-unwrapped nil, failed "
-                f"precondition) takes every test down with it.\n")
-    return ("Build check: **inconclusive** — the runner returned neither a test "
-            "summary nor a recognised compiler diagnostic, so nothing here "
-            "confirms the code builds. Treat the build as unverified.\n")
-
-
-def _extract_actionable_test_output(output: str, framework: str, max_chars: int = 8000) -> str:
-    """Trim test output to the actionable parts for implementer retry feedback.
-
-    Verbose pytest output is mostly noise (collection, plugin versions, progress
-    markers) and the actionable bits (assertion tracebacks + the short summary)
-    are at the bottom. The previous 3000-char truncation often cut OFF the
-    failures and left the implementer with only the preamble — leading to
-    repeated retries that converged on the same wrong implementation. Drop the
-    preamble; keep the failures and the final summary.
-
-    For unrecognized frameworks, fall back to a tail-biased truncation.
-    """
-    if not output:
-        return output
-    fw = framework.lower()
-    if fw in ("pytest", "python"):
-        # Pytest's failure section starts with `=========== FAILURES ===========`.
-        # Anything before that is collection/progress noise.
-        marker = output.find("FAILURES")
-        if marker != -1:
-            # Step back to the start of the line to keep the banner intact.
-            line_start = output.rfind("\n", 0, marker) + 1
-            extracted = output[line_start:]
-            if len(extracted) <= max_chars:
-                return extracted
-            # Keep the head (first failures) + the tail (summary) — the middle
-            # is just more failures of the same kind in most cases.
-            head = extracted[: max_chars - 1200]
-            tail = extracted[-1200:]
-            return head + "\n\n[... output truncated ...]\n\n" + tail
-    elif fw in ("jest", "vitest"):
-        # Both label a failing suite with a line starting `FAIL <path>`, and
-        # both put the per-assertion diagnostics after it. The preamble before
-        # the first FAIL is transform/config chatter the implementer cannot act
-        # on, and on a large suite it is big enough to push the real failures
-        # past a tail-only truncation (DEV-104) — the same trap the pytest
-        # branch above exists to avoid.
-        marker = output.find("\nFAIL ")
-        if marker != -1:
-            extracted = output[marker + 1:]
-            if len(extracted) <= max_chars:
-                return extracted
-            head = extracted[: max_chars - 1200]
-            tail = extracted[-1200:]
-            return head + "\n\n[... output truncated ...]\n\n" + tail
-    elif fw in ("swift_test", "xcodebuild_test"):
-        # DEV-792: the failing expectations and the verdict lines, in order,
-        # ahead of anything else — a near-miss repair needs the named test and
-        # its line, not 8,000 chars of passed-case noise.
-        clean = _diagnostics.ANSI_SGR_RE.sub("", output)
-        lines = clean.splitlines()
-        failures = [ln for ln in lines
-                    if ("recorded an issue" in ln or "Expectation failed" in ln
-                        or "' failed on " in ln or ": error: " in ln
-                        or ": note: " in ln or "XCTAssert" in ln)]
-        verdicts = [ln for ln in lines
-                    if ("Test run with" in ln or "TEST FAILED" in ln
-                        or "TEST SUCCEEDED" in ln or "Executed " in ln)]
-        keep = failures + verdicts
-        if keep:
-            extracted = "\n".join(keep)
-            if len(extracted) <= max_chars:
-                return extracted
-            return extracted[:max_chars]
-    elif fw == "node_test":
-        # node:test emits TAP: failures are `not ok N - name` lines followed by
-        # a YAML diagnostic block; passes (`ok N`) before them are just noise
-        # for retry feedback. Anchor on the first failure, keep the summary tail.
-        marker = output.find("\nnot ok ")
-        if marker != -1:
-            extracted = output[marker + 1:]
-            if len(extracted) <= max_chars:
-                return extracted
-            head = extracted[: max_chars - 1200]
-            tail = extracted[-1200:]
-            return head + "\n\n[... output truncated ...]\n\n" + tail
-    # Default: tail-biased — the summary is at the end and matters most.
-    if len(output) <= max_chars:
-        return output
-    return "[... output truncated ...]\n\n" + output[-max_chars:]
-
-
-# Paths that carry tests, across the frameworks this pipeline dispatches:
-# a tests/ or Tests/ directory component, pytest's test_*.py, Swift's
-# *Tests.swift, and the JS *.test.* / *.spec.* conventions.
-_TEST_PATH_RE = re.compile(
-    r"(^|/)[Tt]ests?/|(^|/)test_[^/]+\.py$|[Tt]ests\.swift$|\.(test|spec)\.[jt]sx?$"
-)
-
-
-def _workspace_has_test_files(
-    code_files: "list[tuple[str, str]]",
-    reviewer_test_files: "list[tuple[str, str]]",
-) -> bool:
-    """Whether any test file exists to run — from EITHER role (DEV-513).
-
-    The invariant this protects is "never report PASS on a suite that does not
-    exist". The original form asked whether the *reviewer* emitted tests, which
-    is a different question: when the implementer has already written them and
-    the reviewer correctly judges coverage complete, that reads a correct
-    judgement as an unrun suite. It fired twice in production and discarded a
-    verified-green run both times — the second time on a reviewer that declined
-    to add tests by explicit reference to the spec's own artifact-hygiene
-    criterion.
-
-    `_run_reviewer_tests` runs whatever is in the spec dir, and the
-    implementer's tests are in the spec dir, so the reviewer adding nothing is
-    no obstacle to running them.
-    """
-    if reviewer_test_files:
-        return True
-    return any(_TEST_PATH_RE.search(path) for path, _ in code_files)
-
-
-def _collect_reviewer_code_files(db: Database, spec_id: str,
-                                 spec_dir) -> list[tuple[str, str]]:
-    """The reviewer's section of the context stage (DEV-632): the code
-    artifacts on disk, latest row per path."""
-    return _context.prior_artifacts(db, spec_id, spec_dir)
-
-
-_HARNESS_ERROR_RE = re.compile(
-    r"is not a function|is not defined|Cannot find module"
-    r"|ERR_MODULE_NOT_FOUND|ModuleNotFoundError|ImportError while importing"
-    r"|error(?:s)? during collection")
-
-
-def _detect_harness_defect(test_output: str, framework: str) -> "str | None":
-    """A zero-pass run whose every failure is a harness-class error.
-
-    spec_96d7e07f's reviewer tests did `import { assert } from 'node:test'`
-    (no such export), so all 19 tests died on TypeError before exercising a
-    line of implementation — and the retry loop burned implementer attempts
-    on it. Such a run proves nothing about the code under test, so it must
-    not be treated as a logic failure.
-
-    Deliberately conservative: only fires when NOTHING passed and every
-    captured error matches the harness pattern (bad import, missing module,
-    undefined function). Genuine assertion failures never match. Returns a
-    one-line reason, or None.
-    """
-    if framework in ("node_test", "jest", "vitest"):
-        # A test FILE that fails to PARSE proves nothing about the code under
-        # test, even when sibling files passed — so it fires regardless of the
-        # all-failures rule below (DEV-563: run 13's reviewer wrote `await` in
-        # a sync context and the final implementer attempt was charged for
-        # it). Node attributes a parse failure to the TEST file's own path; an
-        # implementation syntax error surfaces at the imported module's path
-        # instead, so this cannot misroute a genuine core.js defect.
-        parse_fail = re.search(
-            r"^# file://\S*?/([^/\s]+\.test\.[cm]?js):\d+\n(?:#[^\n]*\n)*?"
-            r"# (SyntaxError: [^\n]+)", test_output, re.MULTILINE)
-        if parse_fail:
-            return (f"test file {parse_fail.group(1)} failed to parse "
-                    f"({parse_fail.group(2)}) — it exercised no "
-                    f"implementation at all")
-        summary = re.search(r"^# pass (\d+)$", test_output, re.MULTILINE)
-        fails = re.search(r"^# fail (\d+)$", test_output, re.MULTILINE)
-        if not summary or not fails:
-            return None
-        if int(summary.group(1)) != 0 or int(fails.group(1)) == 0:
-            return None
-        errors = re.findall(r"error: '([^']+)'", test_output)
-        # Suite-level wrappers report their children's count, not a defect.
-        errors = [e for e in errors if "subtests failed" not in e]
-        if not errors or not all(_HARNESS_ERROR_RE.search(e) for e in errors):
-            return None
-        distinct = sorted(set(errors))[:3]
-        return ("every test failed with a harness-class error, none of the "
-                "implementation was exercised: " + "; ".join(distinct))
-    if framework in ("pytest", "python"):
-        if re.search(r"\b[1-9]\d* passed", test_output):
-            return None
-        collect = re.search(
-            r"(ModuleNotFoundError|ImportError while importing|"
-            r"error(?:s)? during collection)", test_output)
-        if collect:
-            return f"test collection failed before any test ran: {collect.group(1)}"
-    return None
-
-
-def _run_tests_with_guard(spec_id, spec_dir, framework, test_strategy, *,
-                          output_label, fail_log):
-    """Run the suite and apply the Layer-1 anti-hallucination structural guard.
-
-    A runner that exits 0 with no parseable summary line short-circuited
-    (sandbox error, no tests collected, output truncation); trusting the
-    subprocess returncode alone let a hallucinated PASS propagate while the
-    tests never executed (the bwrap/AppArmor case). An output that doesn't match
-    the framework's summary shape is forced to FAIL.
-
-    Returns (passed, output). No DB/artifact side effects — callers persist with
-    phase-specific payloads. ``output_label`` / ``fail_log`` keep the persisted
-    text and log line identical to each call site's original wording.
-    """
-    # Pass through framework-specific options from the planner's test_strategy
-    # (repo, scheme, destination, etc. for Swift/Xcode via the mac-runner).
-    framework_opts = {
-        k: v for k, v in test_strategy.items()
-        if k not in ("framework", "required")
-    }
-    passed, output = test_runner.run_tests(spec_dir, framework=framework, **framework_opts)
-    if passed:
-        ok, reason = _validate_test_output_structure(output, framework)
-        if not ok:
-            logger.warning(fail_log, spec_id, reason)
-            passed = False
-            output = (
-                f"[orchestrator guard] {reason}\n\n"
-                f"{output_label}\n{output}"
-            )
-    return passed, output
-
-
-def _arbitrate_reviewer_only_failures(spec, spec_dir, framework,
-                                      test_strategy, result, full_output):
-    """The design-derived suite is canonical (DEV-563, Keith's call).
-
-    The reviewer COMPOSES tests from its own reading of the design, and a
-    failure in them is a contract disagreement with the design, not proof the
-    implementation is wrong — run 13's reviewer failed a workspace whose own
-    suite was 16/16 green and the rotation destroyed a verified
-    implementation over it. So when the aggregate run fails, re-run with the
-    reviewer's files set aside: if the suite the implementer shipped passes in
-    isolation, report the reviewer-only failures as ADVISORY on the gate and
-    treat the run as green for routing. Every downstream path then ends at a
-    human gate (release approval on a PASS verdict, DEV-560 adjudication on a
-    FAIL verdict) instead of a silent retry.
-
-    Degrades to today's behavior whenever the base suite is not cleanly
-    separable: no reviewer files on disk, no implementer test files left once
-    they are set aside (reviewer-only suites stay canonical), or a base run
-    that also fails.
-
-    Returns (tests_passed, test_output).
-    """
-    reviewer_files = []
-    for rel_path, _ in result.test_files:
-        normalized = rel_path
-        if "/" not in rel_path and re.match(r"^test_.*\.py$", rel_path):
-            normalized = f"tests/{rel_path}"
-        p = spec_dir / normalized
-        if p.exists():
-            reviewer_files.append((p, normalized))
-    if not reviewer_files:
-        return False, full_output
-
-    reviewer_paths = {p for p, _ in reviewer_files}
-    base_suite_exists = any(
-        f.is_file() and f not in reviewer_paths
-        and _TEST_PATH_RE.search(str(f.relative_to(spec_dir)))
-        for f in spec_dir.rglob("*")
-    )
-    if not base_suite_exists:
-        return False, full_output
-
-    import tempfile
-    with tempfile.TemporaryDirectory(prefix="dev563-") as holding:
-        held = []
-        try:
-            for p, rel in reviewer_files:
-                target = Path(holding) / rel.replace("/", "__")
-                shutil.move(str(p), str(target))
-                held.append((p, target))
-            base_passed, base_output = _run_tests_with_guard(
-                spec.id, spec_dir, framework, test_strategy,
-                output_label="Design-suite (base) output:",
-                fail_log="spec %s: base-suite structural guard: %s",
-            )
-        finally:
-            for p, target in held:
-                if target.exists():
-                    p.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.move(str(target), str(p))
-
-    if not base_passed:
-        return False, full_output
-
-    names = ", ".join(rel for _, rel in reviewer_files)
-    logger.warning(
-        "spec %s: aggregate suite failed but the implementer's own suite "
-        "passes without the reviewer-composed files (%s) — reviewer-only "
-        "failures are ADVISORY, not grounds for rotation (DEV-563)",
-        spec.id, names)
-    annotated = (
-        "[DEV-563 arbitration] The implementer's design-derived suite PASSED "
-        "in isolation; every failure below comes only from reviewer-composed "
-        f"test files ({names}) and is ADVISORY — a contract disagreement "
-        "with the design, not an implementation failure. Judge the findings "
-        "on their merits.\n\n"
-        f"{base_output}\n\n"
-        "Full-suite output (reviewer files included):\n"
-        f"{full_output}"
-    )
-    return True, annotated
-
-
-def _run_reviewer_tests(db: Database, spec: Spec, task, spec_dir,
-                        framework, test_strategy):
-    """Run the reviewer's tests, apply the structural guard, and persist.
-
-    Returns (tests_passed, test_output); writes test_output.txt and a TEST_RAN
-    event as side effects.
-    """
-    tests_passed, test_output = _run_tests_with_guard(
-        spec.id, spec_dir, framework, test_strategy,
-        output_label="Original test runner output:",
-        fail_log=("spec %s: test_output failed structural validation (%s); "
-                  "forcing tests_passed=False to block hallucinated PASS"),
-    )
-    ledger = ArtifactLedger.open(db, spec, spec_dir)
-    ledger.note("test_output.txt", test_output)
-    db.record_event(EventKind.TEST_RAN, spec_id=spec.id, task_id=task.id,
-                    payload={"passed": tests_passed,
-                             "output_chars": len(test_output)})
-    device_destination = test_strategy.get("device_destination")
-    if tests_passed and device_destination:
-        tests_passed, test_output = _run_device_leg(
-            db, spec, task, spec_dir, framework, test_strategy,
-            str(device_destination), test_output)
-        ledger.note("test_output.txt", test_output)
-    return tests_passed, test_output
-
-
-# Heads a reviewer test output whose red came from the device leg (DEV-850).
-_DEVICE_LEG_FAILED = "Device leg ({destination}) failed — Metal API validation on:"
-
-
-def _is_device_leg_failure(test_output: str) -> bool:
-    return test_output.startswith("Device leg (")
-
-
-def _run_device_leg(db: Database, spec: Spec, task, spec_dir, framework,
-                    test_strategy: dict, destination: str,
-                    macos_output: str) -> "tuple[bool, str]":
-    """Re-run the passing suite on the attached device (DEV-850).
-
-    The runner executes this unsandboxed, which is acceptable only for code a
-    human approved at the code-review gate. The reviewer's own files are
-    written after that gate, so they are not sent: the device runs what was
-    approved, and the reviewer's tests run only on the sandboxed macOS leg.
-    Metal API validation is on for the run, so misuse the macOS leg tolerates
-    (the simulator and the Mac's driver are lenient) fails here.
-
-    A leg that did not run (refused, device locked, runner too old) leaves the
-    macOS verdict standing and charges nobody; the human at the release gate
-    sees a note saying so. A leg that ran and failed is a test failure like
-    any other.
-    """
-    device_strategy = {k: v for k, v in test_strategy.items()
-                       if k != "device_destination"}
-    ledger = ArtifactLedger.open(db, spec, spec_dir)
-    unapproved = sorted(
-        p for p in ledger.landed_paths(roles=("reviewer",))
-        if (e := ledger.producer(p)) is not None and e.role == "reviewer")
-    device_strategy.update(destination=destination, on_device=True,
-                           unapproved_paths=unapproved)
-    passed, output = _run_tests_with_guard(
-        spec.id, spec_dir, framework, device_strategy,
-        output_label="Device leg test runner output:",
-        fail_log=("spec %s: device-leg output failed structural validation "
-                  "(%s); forcing it to FAIL"),
-    )
-    if test_runner.is_device_unavailable(output):
-        reason = output[len(test_runner.DEVICE_UNAVAILABLE_MARKER):]
-        reason = (reason.splitlines() or [""])[0].strip()
-        logger.warning("spec %s: device leg (%s) did not run: %s — the macOS "
-                       "verdict stands", spec.id, destination, reason)
-        common._anomaly(db, spec, task, "reviewer", anomaly="device_leg_unavailable",
-                 reason=reason, destination=destination)
-        return True, (f"{macos_output}\n\n[device leg] {destination} did NOT "
-                      f"run: {reason}. Only the macOS result above was tested.")
-
-    ArtifactLedger.open(db, spec, spec_dir).note("device_test_output.txt", output)
-    db.record_event(EventKind.TEST_RAN, spec_id=spec.id, task_id=task.id,
-                    payload={"phase": "device", "passed": passed,
-                             "destination": destination,
-                             "output_chars": len(output)})
-    if not passed:
-        logger.warning("spec %s: device leg (%s) failed after a macOS pass",
-                       spec.id, destination)
-        return False, (_DEVICE_LEG_FAILED.format(destination=destination)
-                       + "\n\n" + output)
-    return True, (f"{macos_output}\n\n[device leg] {destination} PASSED with "
-                  f"Metal API validation on.")
-
-
-def _reviewer_run_had_no_verdict(db: Database, spec: Spec, task,
-                                 test_output: str) -> bool:
-    """Dispose a red reviewer run that never ran the code; True if it did.
-
-    DEV-816: DEV-705's classifier guarded only the implementer's build check.
-    Run 60's reviewer dispatch died at VM setup ("[vm] worktree sync failed:
-    ... Permission denied") and the red run was charged to the implementer as
-    TESTS_FAILED — a byte-perfect retry 0 discarded, two attempts spent. An
-    unreachable runner took the same road. Both are no-verdicts here: the
-    reviewer task is requeued uncharged and dispose parks it past the cap.
-    """
-    failure = classify_test_run(
-        test_output, role="reviewer", passed=False, build_reason=None,
-        unreachable=test_runner.is_runner_unreachable(test_output),
-        phase="review")
-    if failure is None or failure.outcome is not _outcome.Outcome.NO_VERDICT:
-        return False
-    logger.warning("spec %s: reviewer test run produced no verdict (%s: %s) — "
-                   "requeued, nobody charged (DEV-816)", spec.id,
-                   failure.cls.value, failure.detail)
-    core._dispose(db, spec, task, failure)
-    return True
-
-
-def _run_reviewer(db: Database, spec: Spec, task, spec_dir) -> None:
-    spec_md = (spec_dir / spec.source_md_path).read_text()
-    design_path = spec_dir / "design.md"
-    design_md = design_path.read_text() if design_path.exists() else ""
-
-    code_files = _collect_reviewer_code_files(db, spec.id, spec_dir)
-
-    # Detect test framework from the plan. A plan that is not a mapping, or a
-    # test_strategy that came back as a scalar, used to raise here and fail the
-    # reviewer task outright; degrade to the pytest default instead.
-    test_strategy = core._load_plan(spec).get("test_strategy")
-    if not isinstance(test_strategy, dict):
-        test_strategy = {}
-    framework = test_strategy.get("framework", "pytest")
-    tests_required = test_strategy.get("required", True)
-
-    def _reviewer_prompt(files, omitted=None):
-        return build_reviewer_message(spec_md, design_md, files,
-                                      test_framework=framework,
-                                      omitted_code=omitted)
-
-    # DEV-633: the reviewer's implementation section had no budget of any kind,
-    # and it is the section that GROWS — artifacts accumulate across retries.
-    # No candidates: deep_reviewer is a different model with its own eval
-    # history, so an oversized review prompt sheds the lowest-priority files
-    # rather than silently changing which reviewer judged the code.
-    alloc = budgeting._prompt_budget(
-        spec.id, "reviewer",
-        fixed_chars=budgeting._message_chars(_reviewer_prompt([])),
-        completion_tokens=settings.REVIEWER_MAX_TOKENS,
-        agent=settings.role_to_agent("reviewer"),
-        sections=[_context.Section("code", code_files,
-                                   settings.PRIOR_ARTIFACTS_MAX_CHARS)])
-    messages = _reviewer_prompt(alloc.files("code"), alloc.dropped("code"))
-    meta: dict = {}
-    raw = _http.call_agent("reviewer", messages, meta=meta,
-                     memory_query=spec_memory_query(spec_md),  # DEV-497
-                     language=core._spec_language(spec))
-    common._note_truncation(db, spec, task, "reviewer", meta, settings.REVIEWER_MAX_TOKENS)
-    result = parse_reviewer_response(raw)
-
-    db.record_event(EventKind.AGENT_RAN, spec_id=spec.id, task_id=task.id,
-                    payload={"role": "reviewer",
-                             "result_kind": type(result).__name__,
-                             **agent_event_fields(meta)})
-
-    if isinstance(result, ParseError):
-        logger.error("spec %s: reviewer response unparseable%s: %s", spec.id,
-                     " (truncated)" if meta.get("truncated") else "", result.reason)
-        # Persist the raw response so the operator can post-mortem the
-        # parse failure. Without this, ~10 minutes of reviewer compute
-        # is opaque after the fact.
-        try:
-            (spec_dir / "reviewer_failed_response.txt").write_text(
-                f"# parse error: {result.reason}\n\n{result.raw}"
-            )
-        except OSError as e:
-            logger.warning("spec %s: could not persist failed reviewer "
-                           "response: %s", spec.id, e)
-        # DEV-629: a truncated or empty review judged nothing — re-run without
-        # charging anyone. Real output that does not parse is charged to the
-        # reviewer's own small budget of re-runs, then to the implementer as
-        # a soft FAIL (the implementation was NOT actually reviewed).
-        failure = classify_model_output(
-            raw, meta, role="reviewer", parse_reason=result.reason,
-            strip_thinking=_strip_thinking)
-        assert failure is not None
-        # DEV-807: this used to assert "likely truncation" whatever the
-        # reason, which is a guess presented as a finding and is simply false
-        # for a reviewer that answered in full but skipped a required heading.
-        # Name the cause we actually observed.
-        cause = ("the response was cut off at the token limit"
-                 if meta.get("truncated")
-                 else "the response did not follow the output contract")
-        failure.feedback = (
-            f"The reviewer could not produce a parseable review after "
-            f"{task.retry_count + 1} attempt(s): {cause}. {result.reason} "
-            f"The implementation was NOT actually reviewed, so nothing here "
-            f"says it is wrong — re-examine the code against the acceptance "
-            f"criteria, or revise the design if the spec is hard to satisfy.")
-        core._dispose(db, spec, task, failure)
-        return
-
-    if result.duplicate_paths:
-        common._anomaly(db, spec, task, "reviewer", anomaly="duplicate_test_paths",
-                 paths=result.duplicate_paths, retry=task.retry_count)
-
-    # Write test files. Defensive normalization: a bare `test_*.py` at
-    # spec_dir root gets rewritten to `tests/test_*.py` so reviewer
-    # output doesn't clutter the deliverable. Pytest discovers tests
-    # recursively from spec_dir so this is purely a hygiene step. The
-    # REVIEWER_SYSTEM_PROMPT also asks for `tests/` directly; this is
-    # the belt-and-braces against the same training-prior bypass that
-    # has been observed dropping explicit prompt rules across today's
-    # autonomous runs.
-    normalized_tests = []
-    for rel_path, content in result.test_files:
-        normalized = rel_path
-        if "/" not in rel_path and re.match(r"^test_.*\.py$", rel_path):
-            normalized = f"tests/{rel_path}"
-            logger.info(
-                "spec %s: normalizing reviewer test path %r -> %r",
-                spec.id, rel_path, normalized,
-            )
-        normalized_tests.append((normalized, content))
-    # DEV-602 / DEV-642: the ledger is what stops a reviewer file at an
-    # implementer path from replacing the artifact the build check certified
-    # (run 17's 6-line stub over a 419-line suite). result.test_files becomes
-    # the FINAL paths so the arbitration and the vacuous-suite check see what
-    # is actually on disk.
-    result.test_files, review_outcomes = core._write_role_files(
-        db, spec, task, spec_dir, normalized_tests, role="reviewer",
-        kind=ArtifactKind.TEST_REPORT)
-
-    # Anti-hallucination cite-check: verify each `path:line` reference in
-    # the review body against the actual spec dir. Bogus cites are
-    # annotated inline; the verdict is left intact (some hallucinations
-    # are typos on real bugs, so silent veto is too aggressive). Logs
-    # the rate so we can track reviewer reliability over time.
-    annotated_md, n_checked, n_unverified = core._verify_review_citations(
-        result.review_md, spec_dir
-    )
-    if n_checked > 0:
-        logger.info(
-            "spec %s: reviewer cite-check %d/%d unverified (%.0f%%)",
-            spec.id, n_unverified, n_checked,
-            100.0 * n_unverified / n_checked,
-        )
-    if n_unverified > 0:
-        result.review_md = annotated_md
-
-    # Write review report
-    ArtifactLedger.open(db, spec, spec_dir).write(
-        "review_report.md", result.review_md, role="reviewer",
-        kind=ArtifactKind.REVIEW_REPORT, task_id=task.id,
-        retry=task.retry_count)
-    ledger_block = ArtifactLedger.outcomes_block(
-        review_outcomes, "REVIEWER WRITES REDIRECTED OR REFUSED")
-
-    # Run tests if required.
-    #
-    # tests_passed starts FALSE (DEV-513). It used to start True and survive
-    # untouched whenever the suite was skipped, so a reviewer that returned a
-    # well-formed PASS verdict with ZERO <<<FILE:>>> blocks reported
-    # "Tests **PASSED**" at the release gate having executed nothing. That made
-    # `tests_required` unenforceable: it gated whether the suite RAN, never
-    # whether the verdict was allowed to be PASS.
-    #
-    # The invariant is now: PASS requires positive evidence that tests ran.
-    # Absence of evidence is a failure, not a pass. This is the same defect
-    # class as DEV-502 (a test file outside its build target compiled as
-    # nothing and the suite went green) — a success signal that means nothing.
-    tests_passed = False
-    test_output = ""
-    tests_skipped_reason = ""
-    if not tests_required:
-        # The plan explicitly waived tests. Trusting the verdict alone is a
-        # deliberate operator choice here, not an accident of control flow.
-        tests_passed = True
-        tests_skipped_reason = "the plan set test_strategy.required = false"
-    elif not _workspace_has_test_files(code_files, result.test_files):
-        tests_skipped_reason = (
-            "no test file exists anywhere in the workspace, so the suite "
-            "would be vacuous"
-        )
-        logger.error(
-            "spec %s: tests are required but no test file exists in the "
-            "workspace — refusing to report PASS on a vacuous suite (DEV-513)",
-            spec.id,
-        )
-    else:
-        tests_passed, test_output = _run_reviewer_tests(
-            db, spec, task, spec_dir, framework, test_strategy,
-        )
-        if not tests_passed and _reviewer_run_had_no_verdict(
-                db, spec, task, test_output):
-            return
-        # Not for a device-leg failure: arbitration re-runs the base suite on
-        # macOS, which already passed, and would call a device failure
-        # reviewer-only advice (DEV-850).
-        if (not tests_passed and result.test_files
-                and not _is_device_leg_failure(test_output)):
-            tests_passed, test_output = _arbitrate_reviewer_only_failures(
-                spec, spec_dir, framework, test_strategy, result, test_output,
-            )
-
-    # Tests are canonical: a reviewer PASS over a red test run must be
-    # unrepresentable (DEV-405 — spec_96d7e07f's attempt-5 failure_report
-    # opened "Reviewer verdict: PASS" above failing output). Overridden, not
-    # re-asked: the reviewer never sees execution output by design, so
-    # re-asking can't change what it knows.
-    if not tests_passed and result.verdict == "PASS":
-        logger.warning(
-            "spec %s: reviewer said PASS but the test run failed — "
-            "overriding verdict to FAIL", spec.id)
-        result.verdict = "FAIL"
-        result.review_md = (
-            "**Verdict overridden to FAIL: the reviewer's static review said "
-            "PASS, but the test run failed — test results are canonical "
-            "(DEV-405).**\n\n" + result.review_md)
-
-    # DEV-638: the implementer's non-exact edit applies, if any, belong on the
-    # gate that ships the result as much as on the one that reviewed it.
-    tolerant_block = core._tolerant_apply_summary_from_events(db, spec.id)
-    if tests_passed and result.verdict == "PASS":
-        # Everything looks good — create release_approval gate
-        db.block_task_on_gate(
-            spec_id=spec.id,
-            task_id=task.id,
-            gate_type=GateType.RELEASE_APPROVAL,
-            prompt_md=(
-                f"## Release approval: {spec.title}\n\n"
-                f"Spec ID: `{spec.id}`\n\n"
-                f"Tests **PASSED**. Reviewer verdict: **PASS**.{tolerant_block}"
-                f"{ledger_block}\n\n"
-                f"### Review Report\n\n{result.review_md}\n\n"
-                f"{gate_output.render_for_gate(test_output, log_path=planning._test_log_path(db, spec))}\n\n"
-                f"Approve to mark this spec as DONE, or reject to send "
-                f"back to the implementer.\n"
-            ),
-        )
-        logger.info("spec %s: reviewer done, tests passed, "
-                    "release_approval gate created", spec.id)
-    else:
-        # A FAIL verdict over a suite that was required, ran, and passed is a
-        # judgment call, not a test failure — and it can be hallucinated
-        # (DEV-560: run 12's reviewer cited a line past the end of the file
-        # and the rotation discarded a 20/20-green implementation for it).
-        # DEV-405 made red tests override a PASS verdict; this is the other
-        # direction: green tests stop a FAIL verdict from silently burning an
-        # implementer attempt. The verdict is not overridden — the suite can
-        # miss what the reviewer saw — the human on the release gate decides.
-        if tests_passed and tests_required and not tests_skipped_reason:
-            db.block_task_on_gate(
-                spec_id=spec.id,
-                task_id=task.id,
-                gate_type=GateType.RELEASE_APPROVAL,
-                prompt_md=(
-                    f"## Release approval (adjudication): {spec.title}\n\n"
-                    f"Spec ID: `{spec.id}`\n\n"
-                    f"Tests **PASSED**, but the reviewer's static verdict is "
-                    f"**FAIL**. The findings below are UNCONFIRMED by the "
-                    f"test run (DEV-560) — judge them on their merits before "
-                    f"trusting them.{tolerant_block}{ledger_block}\n\n"
-                    f"### Review Report\n\n{result.review_md}\n\n"
-                    f"{gate_output.render_for_gate(test_output, log_path=planning._test_log_path(db, spec))}\n\n"
-                    f"Approve to mark this spec as DONE, or reject to send "
-                    f"back to the implementer with your notes.\n"
-                ),
-            )
-            logger.warning(
-                "spec %s: tests passed but reviewer verdict is FAIL — "
-                "opening release_approval for human adjudication instead of "
-                "burning an implementer retry (DEV-560)", spec.id)
-            return
-        # A run where the test harness itself is broken proves nothing about
-        # the implementation — route it to a free, pointed harness-fix retry
-        # instead of burning a logic attempt (DEV-404).
-        harness_reason = _detect_harness_defect(test_output, framework)
-        if harness_reason and _harness_retry(
-                db, spec, task, spec_dir, harness_reason,
-                test_output, framework):
-            return
-        # Tests failed or reviewer said FAIL — attempt retry. Send the
-        # actionable slice of test output (failures + summary) rather than
-        # the verbose head, so the implementer's retry sees the real
-        # AssertionError lines instead of pytest's collection preamble.
-        actionable = _extract_actionable_test_output(test_output, framework)
-        # Say WHY when the suite never ran (DEV-513). Without this the report
-        # carries an empty output fence, which reads as "the tests ran and
-        # printed nothing" — the implementer then hunts a phantom failure
-        # instead of the reviewer's missing test files.
-        if tests_skipped_reason:
-            failure_detail = (
-                f"Reviewer verdict: {result.verdict}\n\n"
-                f"**No tests were executed** — {tests_skipped_reason}.\n\n"
-                f"The plan requires tests, so this cannot be approved on the "
-                f"reviewer's verdict alone. Emit the test files the spec's "
-                f"acceptance criteria call for, using the framework named in "
-                f"the plan.\n\n"
-                f"Review:\n{result.review_md}\n"
-            )
-        else:
-            failure_detail = (
-                f"Reviewer verdict: {result.verdict}\n\n"
-                f"Test output (failures + summary, full output in test_output.txt):\n"
-                f"```\n{actionable}\n```\n\n"
-                f"Review:\n{result.review_md}\n"
-            )
-        ArtifactLedger.open(db, spec, spec_dir).note(
-            "failure_report.md", failure_detail)
-        _attempt_retry(db, spec, task, failure_detail)
-
-
-# Free (non-budget) harness-fix retries per spec. Capped so a model that
-# keeps emitting a broken harness still converges onto the normal retry
-# budget instead of looping forever.
-_HARNESS_FREE_RETRIES = 2
-
-
-def _harness_retry(db: Database, spec: Spec, task, spec_dir: Path,
-                   reason: str, test_output: str, framework: str) -> bool:
-    """Re-run the implementer with a pointed harness-fix instruction WITHOUT
-    burning a logic retry (DEV-404). Returns False when the free-retry
-    budget for this spec is spent — the caller then falls through to the
-    normal (budgeted) retry path.
-    """
-    # Counted from the guard's own events: a file in spec_dir was deleted by
-    # every post-retry wipe, so the cap never bound after one charged retry.
-    used = _outcome.count_own_records(
-        db, spec.id, EventKind.AGENT_RAN,
-        lambda p: p.get("role") == "harness_guard", what="free harness-retry cap")
-    if used >= _HARNESS_FREE_RETRIES:
-        logger.warning("spec %s: harness defect again but free harness "
-                       "retries exhausted (%d) — counting against the "
-                       "normal budget", spec.id, used)
-        return False
-
-    impl_tasks = db.list_tasks_for_spec_by_role(spec.id, "implementer")
-    impl_task = impl_tasks[0] if impl_tasks else None
-    if impl_task is None:
-        return False
-
-    failure_detail = (
-        "TEST HARNESS DEFECT — the test files themselves are broken, so the "
-        "implementation was never actually exercised:\n\n"
-        f"{reason}\n\n"
-        "Fix ONLY the test harness; do not rewrite implementation files. "
-        "For node:test suites, assertions come from "
-        "`import assert from 'node:assert/strict'` — the `node:test` module "
-        "does not export `assert`.\n\n"
-        f"Test output (failures + summary):\n"
-        f"```\n{_extract_actionable_test_output(test_output, framework)}\n```\n"
-    )
-    ArtifactLedger.open(db, spec, spec_dir).note(
-        "failure_report.md", failure_detail)
-
-    # Same feedback channel a charged implementer retry uses — a rejected
-    # CODE_REVIEW gate — minus the budget increment.
-    gate = db.create_gate(
-        spec_id=spec.id, task_id=impl_task.id,
-        gate_type=GateType.CODE_REVIEW,
-        prompt_md="## Harness-defect retry (does not count against the budget)",
-    )
-    db.respond_to_gate(gate.id, "rejected", notes=failure_detail,
-                       responded_by=("pipeline", "harness_defect_retry"))
-    db.update_task_status(impl_task.id, TaskStatus.PENDING)
-    impl_rank = _ROLE_ORDER.get("implementer", 0)
-    for t in db.list_tasks_for_spec(spec.id):
-        if (t.id != impl_task.id
-                and _ROLE_ORDER.get(t.role, 99) > impl_rank
-                and t.status not in (TaskStatus.PENDING, TaskStatus.SKIPPED)):
-            db.update_task_status(t.id, TaskStatus.PENDING)
-    common._anomaly(db, spec, task, "harness_guard", free_retry=used + 1, reason=reason[:300])
-    logger.info("spec %s: harness defect — free retry %d/%d issued (%s)",
-                spec.id, used + 1, _HARNESS_FREE_RETRIES, reason[:120])
-    return True
-
-
-def _attempt_retry(db: Database, spec: Spec, task, failure_detail: str) -> None:
-    """A test-failure / reviewer-FAIL outcome at the reviewer stage: a
-    verdict against the implementer's budget (DEV-629)."""
-    core._dispose(db, spec, task, _test_failure(failure_detail))
-
-
-def _test_failure(failure_detail: str) -> Failure:
-    first = (failure_detail or "").strip().splitlines()
-    return Failure(FailureClass.TESTS_FAILED, "reviewer", "tests",
-                   first[0] if first else "tests failed",
-                   feedback=failure_detail, charge_role="implementer")
 
 
 # Synthesis has its own roster entry (DEV-900), today on the same model as
@@ -4884,7 +3306,7 @@ def _run_synthesis(db: Database, spec: Spec, impl_task, spec_dir: Path,  # noqa:
         except OSError:
             pass
 
-    result.files = _normalize_generated_files(
+    result.files = build_check._normalize_generated_files(
         db, spec, impl_task, result.files, "synthesizer",
         protected_files=protected_files)
     # DEV-636 / DEV-642: judged against the repository baselines the ledger
@@ -4895,7 +3317,7 @@ def _run_synthesis(db: Database, spec: Spec, impl_task, spec_dir: Path,  # noqa:
         retry=impl_task.retry_count)
     logger.info("spec %s: synthesis wrote %d files", spec.id, len(result.files))
 
-    tests_passed, test_output = _run_tests_with_guard(
+    tests_passed, test_output = reviewer_stage._run_tests_with_guard(
         spec.id, spec_dir, framework, framework_opts,
         output_label="Original test runner output:",
         fail_log=("spec %s: synthesis test_output failed structural "
@@ -4941,7 +3363,7 @@ def _run_synthesis(db: Database, spec: Spec, impl_task, spec_dir: Path,  # noqa:
     # the defect as a warning on the exact line. Consulted only when nothing
     # failed to compile, since a real diagnostic is better feedback.
     warning_blocking: list = []
-    if not build_failed and BLOCK_ON_BUILD_WARNINGS:
+    if not build_failed and build_check.BLOCK_ON_BUILD_WARNINGS:
         warning_blocking = [w for w in report.warnings if w.blocking]
     if rate is None and build_failed:
         logger.info("spec %s: synthesis failed to build (%s) — one targeted "
@@ -4983,7 +3405,7 @@ def _run_synthesis(db: Database, spec: Spec, impl_task, spec_dir: Path,  # noqa:
              if rate is None and build_failed else [])
     repair_messages = build_synthesis_repair_message(
         spec_md, design_md, result.files,
-        _extract_actionable_test_output(test_output, framework),
+        reviewer_stage._extract_actionable_test_output(test_output, framework),
         build_diagnostic=build_failed if rate is None else None,
         warning_diagnostic=(build_feedback._format_build_warnings(warning_blocking)
                             if rate is None and not build_failed
@@ -5097,7 +3519,7 @@ def _run_synthesis(db: Database, spec: Spec, impl_task, spec_dir: Path,  # noqa:
     pre_repair_diags = _attributed_diagnostics(test_output)
 
     # Overlay only the files the repair emitted; everything else stays.
-    repair.files = _normalize_generated_files(
+    repair.files = build_check._normalize_generated_files(
         db, spec, impl_task, repair.files, "synthesis_repair",
         protected_files=protected_files)
     repair.files, _repair_outcomes = core._write_role_files(
@@ -5130,7 +3552,7 @@ def _run_synthesis(db: Database, spec: Spec, impl_task, spec_dir: Path,  # noqa:
                              "changed_paths": [p for p, _ in repair.files]})
     # `test_output` still holds the PRE-repair failure; the repair's own result
     # goes to a separate name so the rollback below has something to return.
-    repair_passed, repair_output = _run_tests_with_guard(
+    repair_passed, repair_output = reviewer_stage._run_tests_with_guard(
         spec.id, spec_dir, framework, framework_opts,
         output_label="Post-repair test runner output:",
         fail_log=("spec %s: post-repair test_output failed structural "
@@ -5373,7 +3795,7 @@ def _synthesize_or_fail(db: Database, spec: Spec, impl_task, reviewer_task,
         # against that older attempt's hashes and refuses the release.
         tested_payload = {"phase": "synthesis", "passed": True,
                           "retry": impl_task.retry_count}
-        _record_tested_manifest(db.spec_dir(spec.id),
+        build_check._record_tested_manifest(db.spec_dir(spec.id),
                                 [(p, "") for p in synth_paths], tested_payload)
         db.record_event(EventKind.TEST_RAN, spec_id=spec.id,
                         task_id=impl_task.id, payload=tested_payload)

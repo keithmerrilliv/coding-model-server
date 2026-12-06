@@ -14,6 +14,7 @@ from unittest import mock
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import reviewer_stage
 from coding_model_server.daemon import core
 from coding_model_autonomous import settings
 from coding_model_autonomous.executor import ImplementerResult
@@ -46,40 +47,40 @@ Test Suite 'All tests' failed at 2026-08-03.
 # ── the discriminator ────────────────────────────────────────────────────────
 
 def test_swift_compiler_diagnostic_is_a_build_failure():
-    reason = d._detect_build_failure(SWIFT_BUILD_FAILURE, "swift_test", passed=False)
+    reason = reviewer_stage._detect_build_failure(SWIFT_BUILD_FAILURE, "swift_test", passed=False)
     assert reason is not None
     assert "DeterministicRNG" in reason
 
 
 def test_swift_assertion_failure_is_not_a_build_failure():
     """The build succeeded and a test failed — that needs a human, not a retry."""
-    assert d._detect_build_failure(SWIFT_TEST_FAILURE, "swift_test", passed=False) is None
+    assert reviewer_stage._detect_build_failure(SWIFT_TEST_FAILURE, "swift_test", passed=False) is None
 
 
 def test_passing_run_is_never_a_build_failure():
     """Some suites legitimately print 'error:' in their own output. A green
     suite proves the build was fine, so the text never gets consulted."""
     noisy = SWIFT_TEST_FAILURE + "\n/tmp/x.swift:1:1: error: printed by a test\n"
-    assert d._detect_build_failure(noisy, "swift_test", passed=True) is None
+    assert reviewer_stage._detect_build_failure(noisy, "swift_test", passed=True) is None
 
 
 def test_pytest_collection_error_is_a_build_failure():
     out = "ERROR collecting tests/test_x.py\nE   ModuleNotFoundError: No module named 'app'\n"
-    assert d._detect_build_failure(out, "pytest", passed=False) is not None
+    assert reviewer_stage._detect_build_failure(out, "pytest", passed=False) is not None
 
 
 def test_pytest_assertion_failure_is_not_a_build_failure():
     out = "E   AssertionError: assert 1 == 2\n1 failed in 0.02s\n"
-    assert d._detect_build_failure(out, "pytest", passed=False) is None
+    assert reviewer_stage._detect_build_failure(out, "pytest", passed=False) is None
 
 
 def test_unknown_framework_never_short_circuits():
     """No signature for the framework means we cannot tell — keep the gate."""
-    assert d._detect_build_failure(SWIFT_BUILD_FAILURE, "cargo_test", passed=False) is None
+    assert reviewer_stage._detect_build_failure(SWIFT_BUILD_FAILURE, "cargo_test", passed=False) is None
 
 
 def test_empty_output_is_not_a_build_failure():
-    assert d._detect_build_failure("", "swift_test", passed=False) is None
+    assert reviewer_stage._detect_build_failure("", "swift_test", passed=False) is None
 
 
 # ── the transition ───────────────────────────────────────────────────────────
@@ -104,7 +105,7 @@ def _run(db, spec, task, spec_dir, *, build_passed, build_output):
          mock.patch.object(core, "_load_plan",
                            return_value={"test_strategy": {"framework": "swift_test",
                                                            "repo": "centipede"}}), \
-         mock.patch.object(d, "_run_tests_with_guard",
+         mock.patch.object(reviewer_stage, "_run_tests_with_guard",
                            return_value=(build_passed, build_output)) as run_tests:
         d._run_implementer(db, spec, task, spec_dir)
     return run_tests
@@ -165,7 +166,7 @@ def test_dispatch_error_does_not_burn_a_retry(db, impl_spec):
          mock.patch.object(core, "_load_plan",
                            return_value={"test_strategy": {"framework": "swift_test",
                                                            "repo": "centipede"}}), \
-         mock.patch.object(d, "_run_tests_with_guard",
+         mock.patch.object(reviewer_stage, "_run_tests_with_guard",
                            side_effect=OSError("connection refused")):
         d._run_implementer(db, spec, task, spec_dir)
 
@@ -215,7 +216,7 @@ def test_no_test_strategy_skips_the_check_entirely(db, impl_spec):
     result = ImplementerResult(files=[("a.py", "x = 1")], raw="")
     with mock.patch.object(d, "_generate_implementation", return_value=result), \
          mock.patch.object(core, "_load_plan", return_value={}), \
-         mock.patch.object(d, "_run_tests_with_guard") as run_tests:
+         mock.patch.object(reviewer_stage, "_run_tests_with_guard") as run_tests:
         d._run_implementer(db, spec, task, spec_dir)
 
     run_tests.assert_not_called()

@@ -3,6 +3,7 @@ pollers, artifact-row accumulation, and unbounded event growth."""
 from unittest import mock
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import reviewer_stage
 from coding_model_autonomous.models import (
     ArtifactKind,
     EventKind,
@@ -76,7 +77,7 @@ def test_reviewer_sees_each_path_once_after_retries(db):
         db.create_artifact(spec_id=spec.id, task_id=task.id,
                            kind=ArtifactKind.CODE, path="app.py")
 
-    files = d._collect_reviewer_code_files(db, spec.id, spec_dir)
+    files = reviewer_stage._collect_reviewer_code_files(db, spec.id, spec_dir)
 
     assert files == [("app.py", "final version")], (
         "each on-disk file must appear exactly once in the reviewer prompt"

@@ -9,6 +9,7 @@ produced. Seven attempts rewrote test files while the actual defect sat
 untouched in the sources.
 """
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import reviewer_stage
 from coding_model_server.daemon import core
 
 # Trimmed from retry_history/retry_6/build_failure.txt of spec_ead8f7fc.
@@ -91,7 +92,7 @@ def test_note_is_prepended_to_the_retry_feedback(tmp_path, monkeypatch):
              mock.patch.object(core, "_load_plan",
                                return_value={"test_strategy": {"framework": "swift_test",
                                                                "repo": "centipede"}}), \
-             mock.patch.object(d, "_run_tests_with_guard",
+             mock.patch.object(reviewer_stage, "_run_tests_with_guard",
                                return_value=(False, REAL_OUTPUT)):
             d._run_implementer(db, db.get_spec(spec.id), db.get_task(task.id), spec_dir)
 

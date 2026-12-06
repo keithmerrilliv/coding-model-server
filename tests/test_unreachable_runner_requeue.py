@@ -8,7 +8,7 @@ import pytest
 import requests
 
 from coding_model_autonomous import test_runner
-from coding_model_server import orchestrator_daemon as od
+from coding_model_server.daemon import reviewer_stage
 
 
 # ── the transport signal ────────────────────────────────────────────────────
@@ -106,7 +106,7 @@ def test_read_timeout_is_retried_only_once(monkeypatch):
 # ── gate wording, for the case that does reach a human ──────────────────────
 
 def test_gate_says_the_runner_was_unreachable_not_review_this_code():
-    line = od._build_check_line(
+    line = reviewer_stage._build_check_line(
         False,
         "mac-runner unreachable at http://127.0.0.1:5050/v1/run_tests: "
         "Read timed out.",
@@ -117,7 +117,7 @@ def test_gate_says_the_runner_was_unreachable_not_review_this_code():
 
 
 def test_a_genuinely_inconclusive_output_keeps_the_dev_477_wording():
-    line = od._build_check_line(False, "some unrecognised runner noise",
+    line = reviewer_stage._build_check_line(False, "some unrecognised runner noise",
                                 "swift_test")
     assert "inconclusive" in line
     assert "unreachable" not in line

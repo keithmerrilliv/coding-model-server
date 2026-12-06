@@ -17,6 +17,7 @@ from unittest import mock
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import reviewer_stage
 from coding_model_autonomous import _http
 from coding_model_autonomous import test_runner
 from coding_model_autonomous import settings
@@ -60,7 +61,7 @@ def _run_retry(db, spec, reviewer_task, *, tests_pass, test_output):
                               return_value=synth_result), \
             mock.patch.object(test_runner, "run_tests",
                               return_value=(tests_pass, test_output)):
-        d._attempt_retry(db, spec, reviewer_task, "tests kept failing")
+        reviewer_stage._attempt_retry(db, spec, reviewer_task, "tests kept failing")
 
 
 def test_synthesis_pass_creates_release_gate_not_done(db, exhausted_spec):

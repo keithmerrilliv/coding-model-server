@@ -10,6 +10,7 @@ import pytest
 
 from coding_model_autonomous import executor
 from coding_model_server import orchestrator_daemon as od
+from coding_model_server.daemon import reviewer_stage
 from coding_model_server.daemon import build_feedback
 
 
@@ -111,7 +112,7 @@ def _run_repair_tail(tmp_path, monkeypatch, repair_output, files_before,
         calls["n"] += 1
         return False, repair_output
 
-    monkeypatch.setattr(od, "_run_tests_with_guard", fake_guard)
+    monkeypatch.setattr(reviewer_stage, "_run_tests_with_guard", fake_guard)
 
     db = _Recorder()
     pre_state = {}

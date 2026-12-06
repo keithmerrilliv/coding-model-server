@@ -17,6 +17,7 @@ from unittest import mock
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import reviewer_stage
 from coding_model_server.daemon import build_feedback
 from coding_model_server.daemon import core
 from coding_model_autonomous.languages.swift import prechecks as sp
@@ -220,7 +221,7 @@ def test_report_is_recognised_by_the_orchestrators_build_failure_detector():
     report = sp.run_swift_prechecks(
         [("A.swift", "struct Foo {}\n"), ("B.swift", "struct Foo {}\n")]).report()
     # _detect_build_failure treats it as a genuine build failure...
-    reason = d._detect_build_failure(report, "swift_test", passed=False)
+    reason = reviewer_stage._detect_build_failure(report, "swift_test", passed=False)
     assert reason is not None and "invalid redeclaration of 'Foo'" in reason
     # ...and the persistence detector can extract the location-stripped message,
     # so a repeated pre-check failure escalates to the architect just like a
@@ -252,7 +253,7 @@ def _run_implementer_with(db, spec, task, spec_dir, files):
          mock.patch.object(core, "_load_plan",
                            return_value={"test_strategy": {"framework": "swift_test",
                                                            "repo": "centipede"}}), \
-         mock.patch.object(d, "_run_tests_with_guard",
+         mock.patch.object(reviewer_stage, "_run_tests_with_guard",
                            return_value=(True, "Executed 3 tests")) as run_tests:
         d._run_implementer(db, spec, task, spec_dir)
     return run_tests

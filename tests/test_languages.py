@@ -19,6 +19,7 @@ from coding_model_autonomous.languages import (
     LanguagePack,
 )
 from coding_model_autonomous.models import EventKind, SpecStatus
+from coding_model_server.daemon import build_check
 
 _SRC = Path(__file__).resolve().parent.parent / "src"
 
@@ -190,7 +191,6 @@ def test_a_registered_pack_is_served_by_the_shared_hooks(fake_pack):
 def test_the_daemon_prechecks_a_registered_pack_unchanged(fake_pack, db):
     """The pre-dispatch check reaches a new language's prechecks through the
     framework alone: no daemon edit, and the same event a Swift hit records."""
-    from coding_model_server import orchestrator_daemon as d
 
     spec = db.create_spec(title="fake", source_md_path="spec.md",
                           status=SpecStatus.EXECUTING)
@@ -200,7 +200,7 @@ def test_the_daemon_prechecks_a_registered_pack_unchanged(fake_pack, db):
                           role="implementer", title="impl")
     spec, task = db.get_spec(spec.id), db.get_task(task.id)
 
-    reason, report = d._local_precheck(
+    reason, report = build_check._local_precheck(
         db, spec, task, [("src/a.fake", "q\n")], [], "fake_test")
     assert reason == "fake: undefined name 'q'"
     assert report.startswith("src/a.fake:3:1: error:")
@@ -209,7 +209,7 @@ def test_the_daemon_prechecks_a_registered_pack_unchanged(fake_pack, db):
     assert ev.payload["precheck_violations"][0]["kind"] == "fake"
 
     # A framework whose pack has no prechecks dispatches as before.
-    assert d._local_precheck(db, spec, task, [("a.py", "")], [], "pytest") == (None, "")
+    assert build_check._local_precheck(db, spec, task, [("a.py", "")], [], "pytest") == (None, "")
 
 
 # ── the boundary ─────────────────────────────────────────────────────────────

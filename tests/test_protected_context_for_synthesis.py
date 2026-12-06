@@ -20,7 +20,7 @@ from unittest import mock
 
 import pytest
 
-import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import build_check
 from coding_model_autonomous import executor
 from coding_model_autonomous.models import SpecStatus
 
@@ -171,7 +171,7 @@ def test_write_path_drops_the_pure_duplicate(db, spec_task):
         ("Sources/CentipedeCore/World.swift", "public struct World {}\n"),
         ("Sources/CentipedeCore/Field.swift", INVENTED_FIELD),
     ]
-    kept = d._normalize_generated_files(db, spec, task, files, "synthesis_repair",
+    kept = build_check._normalize_generated_files(db, spec, task, files, "synthesis_repair",
                                         protected_files=PROTECTED)
     paths = [p for p, _ in kept]
     assert "Sources/CentipedeCore/Field.swift" not in paths
@@ -184,7 +184,7 @@ def test_write_path_keeps_a_file_that_also_declares_wanted_types(db, spec_task):
     spec, task = spec_task
     files = [("Sources/CentipedeCore/World.swift",
               "public struct World {}\npublic struct Field {}\n")]
-    kept = d._normalize_generated_files(db, spec, task, files, "synthesizer",
+    kept = build_check._normalize_generated_files(db, spec, task, files, "synthesizer",
                                         protected_files=PROTECTED)
     assert [p for p, _ in kept] == ["Sources/CentipedeCore/World.swift"]
 
@@ -192,7 +192,7 @@ def test_write_path_keeps_a_file_that_also_declares_wanted_types(db, spec_task):
 def test_no_protected_files_means_no_behaviour_change(db, spec_task):
     spec, task = spec_task
     files = [("Sources/CentipedeCore/Field.swift", INVENTED_FIELD)]
-    assert d._normalize_generated_files(
+    assert build_check._normalize_generated_files(
         db, spec, task, files, "implementer", protected_files=None) == files
 
 
@@ -200,8 +200,8 @@ def test_a_broken_detector_never_breaks_a_generation(db, spec_task):
     """Fail open: a lint step must not be able to lose a whole generation."""
     spec, task = spec_task
     files = [("Sources/CentipedeCore/Field.swift", INVENTED_FIELD)]
-    with mock.patch.object(d, "protected_type_collisions",
+    with mock.patch.object(build_check, "protected_type_collisions",
                            side_effect=RuntimeError("boom")):
-        assert d._normalize_generated_files(
+        assert build_check._normalize_generated_files(
             db, spec, task, files, "synthesizer",
             protected_files=PROTECTED) == files

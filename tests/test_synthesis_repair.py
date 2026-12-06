@@ -13,6 +13,7 @@ from unittest import mock
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import reviewer_stage
 from coding_model_autonomous import _http
 from coding_model_autonomous.db import Database
 from coding_model_autonomous.models import SpecStatus
@@ -77,7 +78,7 @@ def _run_synthesis(db, spec, impl_task, spec_dir, *, guard_results,
                               return_value=1000), \
             mock.patch.object(d, "parse_implementer_response",
                               side_effect=[synth, repair]), \
-            mock.patch.object(d, "_run_tests_with_guard",
+            mock.patch.object(reviewer_stage, "_run_tests_with_guard",
                               side_effect=guard_results):
         passed, output = d._run_synthesis(
             db, spec, impl_task, spec_dir, "node_test", {})

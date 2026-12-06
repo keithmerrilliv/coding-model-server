@@ -19,6 +19,7 @@ from daemon_sources import DAEMON_SOURCES
 from coding_model_autonomous import diagnostics as dg
 from fixture_files import load_fixture
 from coding_model_server.daemon import build_feedback
+from coding_model_server.daemon import reviewer_stage
 
 _SRC = Path(__file__).resolve().parent.parent / "src"
 
@@ -121,8 +122,8 @@ def test_old_names_are_aliases_of_the_moved_code():
     assert outcome._diagnostic_identity is dg.diagnostic_identity
     assert outcome.ANSI_SGR_RE is dg.ANSI_SGR_RE
     assert gate_output.summarize_test_output is dg.summarize_test_output
-    assert d._detect_build_failure is dg.detect_build_failure
-    assert d._observed_a_test_run is dg.observed_a_test_run
+    assert reviewer_stage._detect_build_failure is dg.detect_build_failure
+    assert reviewer_stage._observed_a_test_run is dg.observed_a_test_run
     assert d._parse_build_warnings is dg.parse_build_warnings
     assert d._test_pass_rate is dg.pass_rate
     assert build_feedback.BuildWarning is dg.BuildWarning

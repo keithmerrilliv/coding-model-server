@@ -18,6 +18,7 @@ from unittest import mock
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import reviewer_stage
 from coding_model_server.daemon import core
 from coding_model_autonomous.executor import ImplementerResult
 from coding_model_autonomous.models import GateStatus, SpecStatus, TaskStatus
@@ -58,12 +59,12 @@ error: fatalError
 
 def test_compiled_then_crashed_is_not_a_build_failure():
     """The acceptance criterion: run 9's output stops claiming a build error."""
-    assert d._detect_build_failure(
+    assert reviewer_stage._detect_build_failure(
         COMPILED_THEN_CRASHED, "swift_test", passed=False) is None
 
 
 def test_compiled_then_crashed_is_recognised_as_its_own_outcome():
-    reason = d._detect_test_process_crash(COMPILED_THEN_CRASHED)
+    reason = reviewer_stage._detect_test_process_crash(COMPILED_THEN_CRASHED)
     assert reason is not None
     assert "signal 5" in reason
 
@@ -71,14 +72,14 @@ def test_compiled_then_crashed_is_recognised_as_its_own_outcome():
 def test_emit_module_failure_is_still_a_build_failure():
     """DEV-435 regression guard. This is why the bare `error:` alternative
     exists and it must keep working — there is no completion marker here."""
-    reason = d._detect_build_failure(EMIT_MODULE_FAILURE, "swift_test",
+    reason = reviewer_stage._detect_build_failure(EMIT_MODULE_FAILURE, "swift_test",
                                      passed=False)
     assert reason is not None
     assert "emit-module" in reason
 
 
 def test_attributed_diagnostic_is_unchanged():
-    reason = d._detect_build_failure(ATTRIBUTED_FAILURE, "swift_test",
+    reason = reviewer_stage._detect_build_failure(ATTRIBUTED_FAILURE, "swift_test",
                                      passed=False)
     assert reason is not None
     assert "DeterministicRNG" in reason
@@ -88,7 +89,7 @@ def test_bare_error_before_a_completed_build_still_counts():
     """Without a completion marker the ordering rule cannot fire, so the old
     behaviour is preserved exactly."""
     out = "Building for debugging...\nerror: fatalError\n"
-    assert d._detect_build_failure(out, "swift_test", passed=False) is not None
+    assert reviewer_stage._detect_build_failure(out, "swift_test", passed=False) is not None
 
 
 def test_fatal_error_after_a_completed_build_still_counts():
@@ -96,7 +97,7 @@ def test_fatal_error_after_a_completed_build_still_counts():
     Demoting it on ordering alone would change behaviour on real failures, so
     it is listed as a compile-stage error and wins wherever it appears."""
     out = "Build complete! (1.00s)\nerror: fatalError\n"
-    assert d._detect_build_failure(out, "swift_test", passed=False) is not None
+    assert reviewer_stage._detect_build_failure(out, "swift_test", passed=False) is not None
 
 
 def test_attributed_error_after_a_completed_build_still_counts():
@@ -104,7 +105,7 @@ def test_attributed_error_after_a_completed_build_still_counts():
     a file is the compiler talking, whenever it appears."""
     out = ("Build complete! (1.00s)\n"
            "/wt/worktrees/s-1/Sources/A.swift:3:4: error: cannot find 'x'\n")
-    reason = d._detect_build_failure(out, "swift_test", passed=False)
+    reason = reviewer_stage._detect_build_failure(out, "swift_test", passed=False)
     assert reason is not None
     assert "cannot find 'x'" in reason
 
@@ -112,30 +113,30 @@ def test_attributed_error_after_a_completed_build_still_counts():
 def test_an_earlier_real_error_is_not_masked_by_a_later_crash():
     """The scan keeps looking past a post-build process error."""
     combined = ATTRIBUTED_FAILURE + COMPILED_THEN_CRASHED
-    reason = d._detect_build_failure(combined, "swift_test", passed=False)
+    reason = reviewer_stage._detect_build_failure(combined, "swift_test", passed=False)
     assert reason is not None
     assert "DeterministicRNG" in reason
 
 
 def test_xcodebuild_build_commands_failed_still_counts():
     out = "** BUILD SUCCEEDED **\nThe following build commands failed:\n"
-    assert d._detect_build_failure(
+    assert reviewer_stage._detect_build_failure(
         out, "xcodebuild_test", passed=False) is not None
 
 
 def test_pytest_is_untouched():
     out = "ERROR collecting tests/test_x.py\nE   ModuleNotFoundError: no app\n"
-    assert d._detect_build_failure(out, "pytest", passed=False) is not None
+    assert reviewer_stage._detect_build_failure(out, "pytest", passed=False) is not None
 
 
 def test_passing_run_is_still_never_a_build_failure():
-    assert d._detect_build_failure(
+    assert reviewer_stage._detect_build_failure(
         COMPILED_THEN_CRASHED, "swift_test", passed=True) is None
 
 
 def test_normal_output_is_not_a_crash():
-    assert d._detect_test_process_crash("Executed 17 tests, 0 failures") is None
-    assert d._detect_test_process_crash("") is None
+    assert reviewer_stage._detect_test_process_crash("Executed 17 tests, 0 failures") is None
+    assert reviewer_stage._detect_test_process_crash("") is None
 
 
 # ── what the reviewer is told ────────────────────────────────────────────────
@@ -144,14 +145,14 @@ def test_gate_says_compiled_then_crashed_not_inconclusive():
     """"No summary" is not "we learned nothing" — this output says the code
     compiles and traps, and a reviewer sent hunting a build problem is being
     sent to the wrong place."""
-    line = d._build_check_line(False, COMPILED_THEN_CRASHED, "swift_test")
+    line = reviewer_stage._build_check_line(False, COMPILED_THEN_CRASHED, "swift_test")
     assert "compiled, then crashed" in line
     assert "inconclusive" not in line
     assert "signal 5" in line
 
 
 def test_gate_still_says_inconclusive_when_nothing_is_known():
-    line = d._build_check_line(False, "the runner said nothing useful\n",
+    line = reviewer_stage._build_check_line(False, "the runner said nothing useful\n",
                                "swift_test")
     assert "inconclusive" in line
 
@@ -178,7 +179,7 @@ def _run(db, spec, task, spec_dir, *, build_passed, build_output):
          mock.patch.object(core, "_load_plan",
                            return_value={"test_strategy": {"framework": "swift_test",
                                                            "repo": "centipede"}}), \
-         mock.patch.object(d, "_run_tests_with_guard",
+         mock.patch.object(reviewer_stage, "_run_tests_with_guard",
                            return_value=(build_passed, build_output)):
         d._run_implementer(db, spec, task, spec_dir)
 

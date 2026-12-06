@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import build_check
 from coding_model_server.daemon import planning
 from coding_model_server.daemon import core
 from coding_model_autonomous import test_runner
@@ -104,7 +105,7 @@ class TestPark:
         db.update_task_status(task.id, TaskStatus.RUNNING)
         before = db.get_task(task.id).retry_count
 
-        d._requeue_implement_for_runner_outage(
+        build_check._requeue_implement_for_runner_outage(
             db, db.get_spec(spec.id), db.get_task(task.id), TRANSPORT_PROBLEM)
 
         after = db.get_task(task.id)
@@ -135,7 +136,7 @@ class TestPark:
         task = db.create_task(spec_id=spec.id, agent="implementer",
                               role="implementer", title="impl")
         for _ in range(5):
-            d._requeue_implement_for_runner_outage(
+            build_check._requeue_implement_for_runner_outage(
                 db, db.get_spec(spec.id), db.get_task(task.id), "down")
 
         ev = [e.payload for e in db.list_events_by_kind(

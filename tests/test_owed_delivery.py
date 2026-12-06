@@ -13,6 +13,7 @@ from coding_model_autonomous import delivery
 from coding_model_autonomous.db import Database
 from coding_model_autonomous.models import EventKind, SpecStatus
 from coding_model_server import orchestrator_daemon as daemon
+from coding_model_server.daemon import delivery_stage
 from coding_model_server.daemon import common
 from coding_model_server.routes import autonomous as routes
 
@@ -60,14 +61,14 @@ class FakeDelivery:
             return  # the process died here: attempt recorded, no outcome
         if self.mode == "crash":
             raise RuntimeError("remote hung up")
-        daemon._record_delivery_outcome(
+        delivery_stage._record_delivery_outcome(
             db, spec, delivery.DeliveryResult("pushed", "ok", "pipeline/x"), [])
 
 
 @pytest.fixture
 def fake(monkeypatch):
     f = FakeDelivery()
-    monkeypatch.setattr(daemon, "_deliver_completed_spec", f)
+    monkeypatch.setattr(delivery_stage, "_deliver_completed_spec", f)
     monkeypatch.setattr(daemon.settings, "DELIVERY_MAX_ATTEMPTS", 3)
     return f
 
@@ -81,7 +82,7 @@ class TestDebt:
         _attempt(db, spec)
         _attempt(db, spec, 2)
         assert delivery.delivery_debt(db, spec.id) == delivery.DeliveryDebt(True, 2)
-        daemon._record_delivery_outcome(
+        delivery_stage._record_delivery_outcome(
             db, spec, delivery.DeliveryResult("failed", "rejected"), [])
         # An outcome settles the debt, a failure included: it has a report.
         assert delivery.delivery_debt(db, spec.id) == delivery.DeliveryDebt(False, 0)
@@ -110,14 +111,14 @@ class TestInterruptedDelivery:
         delivery.request_delivery(db, spec.id, "release")
         _attempt(db, spec)
 
-        daemon._deliver_owed(db)          # a fresh process: first tick
+        delivery_stage._deliver_owed(db)          # a fresh process: first tick
 
         assert fake.calls == [spec.id]
         assert _roles(db, spec.id) == [
             "delivery_requested", "delivery_attempt", "delivery_attempt", "delivery"]
         assert _last_outcome(db, spec.id)["status"] == "pushed"
         assert not delivery.delivery_debt(db, spec.id).owed
-        daemon._deliver_owed(db)
+        delivery_stage._deliver_owed(db)
         assert fake.calls == [spec.id], "settled debt is not delivered twice"
 
     def test_the_cap_turns_the_interruption_into_an_outcome(self, db, fake):
@@ -126,7 +127,7 @@ class TestInterruptedDelivery:
         for n in (1, 2, 3):
             _attempt(db, spec, n)
 
-        daemon._deliver_owed(db)
+        delivery_stage._deliver_owed(db)
 
         assert fake.calls == [], "at the cap the daemon stops starting it"
         outcome = _last_outcome(db, spec.id)
@@ -139,10 +140,10 @@ class TestInterruptedDelivery:
         spec = _done_spec(db)
         delivery.request_delivery(db, spec.id, "release")
         _attempt(db, spec)
-        daemon._record_delivery_outcome(
+        delivery_stage._record_delivery_outcome(
             db, spec, delivery.DeliveryResult("failed", "push rejected"), [])
 
-        daemon._deliver_owed(db)
+        delivery_stage._deliver_owed(db)
         assert fake.calls == []
 
     def test_a_crash_is_a_failed_outcome_not_an_interruption(self, db, fake):
@@ -151,8 +152,8 @@ class TestInterruptedDelivery:
         spec = _done_spec(db)
         delivery.request_delivery(db, spec.id, "release")
 
-        daemon._deliver_owed(db)
-        daemon._deliver_owed(db)
+        delivery_stage._deliver_owed(db)
+        delivery_stage._deliver_owed(db)
 
         assert fake.calls == [spec.id]
         outcome = _last_outcome(db, spec.id)
@@ -164,7 +165,7 @@ class TestInterruptedDelivery:
         spec = db.create_spec(title="demo", source_md_path="spec.md")
         db.update_spec_status(spec.id, SpecStatus.EXECUTING)
         delivery.request_delivery(db, spec.id, "release")
-        daemon._deliver_owed(db)
+        delivery_stage._deliver_owed(db)
         assert fake.calls == []
 
 
@@ -173,21 +174,21 @@ class TestOperatorRequest:
         """After the one-time scan only new events are read; a redeliver
         request is one of them."""
         spec = _done_spec(db)
-        daemon._deliver_owed(db)              # scan: nothing owed
+        delivery_stage._deliver_owed(db)              # scan: nothing owed
         assert fake.calls == []
         delivery.request_delivery(db, spec.id, "operator")
-        daemon._deliver_owed(db)
+        delivery_stage._deliver_owed(db)
         assert fake.calls == [spec.id]
         assert _last_outcome(db, spec.id)["status"] == "pushed"
 
     def test_cursor_walks_more_than_one_batch(self, db, fake, monkeypatch):
-        monkeypatch.setattr(daemon, "_EVENT_BATCH", 5)
+        monkeypatch.setattr(delivery_stage, "_EVENT_BATCH", 5)
         spec = _done_spec(db)
-        daemon._deliver_owed(db)
+        delivery_stage._deliver_owed(db)
         for _ in range(12):
             common._anomaly(db, spec, None, "noise")
         delivery.request_delivery(db, spec.id, "operator")
-        daemon._deliver_owed(db)
+        delivery_stage._deliver_owed(db)
         assert fake.calls == [spec.id]
 
 
@@ -211,14 +212,14 @@ class TestScheduler:
         delivery.request_delivery(db, spec.id, "release")
         _attempt(db, spec)
         sched = FakeScheduler(accept=False)
-        daemon._deliver_owed(db, sched)
+        delivery_stage._deliver_owed(db, sched)
         assert sched.submitted == [(spec.id, "delivery")]
         assert fake.calls == []
-        assert spec.id in daemon._delivery_watches[db].pending
+        assert spec.id in delivery_stage._delivery_watches[db].pending
         sched.accept = True
-        daemon._deliver_owed(db, sched)
+        delivery_stage._deliver_owed(db, sched)
         assert fake.calls == [spec.id]
-        assert spec.id not in daemon._delivery_watches[db].pending
+        assert spec.id not in delivery_stage._delivery_watches[db].pending
 
     def test_tick_runs_the_owed_check(self, db, fake, monkeypatch):
         """It is part of tick(), after the passes, so nobody has to call it."""
@@ -285,7 +286,7 @@ class TestReleasePath:
         # The next process: same database file, nothing in memory.
         db2 = Database(tmp_path / "t.db", workspace_root=tmp_path)
         fake.mode = "pushed"
-        daemon._deliver_owed(db2)
+        delivery_stage._deliver_owed(db2)
         assert fake.calls == [spec.id, spec.id]
         assert _last_outcome(db2, spec.id)["status"] == "pushed"
         assert not delivery.delivery_debt(db2, spec.id).owed

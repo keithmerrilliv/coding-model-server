@@ -7,7 +7,7 @@ hatch is pinned separately in test_synthesis_gate.py.
 """
 import pytest
 
-import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import reviewer_stage
 from coding_model_autonomous import retry_policy
 from coding_model_autonomous.models import GateStatus, GateType, SpecStatus, TaskStatus
 
@@ -27,7 +27,7 @@ def spec_with_tasks(db):
 
 def test_retry_creates_rejected_gate_and_resets_tasks(db, spec_with_tasks):
     spec, impl_task, reviewer_task = spec_with_tasks
-    d._attempt_retry(db, spec, reviewer_task, "AssertionError: boom")
+    reviewer_stage._attempt_retry(db, spec, reviewer_task, "AssertionError: boom")
 
     # The failure detail travels as a synthetic rejected code_review gate,
     # which _run_implementer reads back as rejection_notes on its next run.
@@ -49,7 +49,7 @@ def test_no_implementer_task_fails_spec(db):
     reviewer_task = db.create_task(
         spec_id=spec.id, agent="reviewer", role="reviewer", title="review",
     )
-    d._attempt_retry(db, db.get_spec(spec.id), reviewer_task, "boom")
+    reviewer_stage._attempt_retry(db, db.get_spec(spec.id), reviewer_task, "boom")
 
     assert db.get_task(reviewer_task.id).status is TaskStatus.FAILED
     assert db.get_spec(spec.id).status is SpecStatus.FAILED

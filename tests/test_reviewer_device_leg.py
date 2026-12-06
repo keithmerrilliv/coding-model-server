@@ -14,7 +14,7 @@ from unittest import mock
 import pytest
 import yaml
 
-import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import reviewer_stage
 from coding_model_autonomous import _http
 from coding_model_autonomous import test_runner as tr
 from coding_model_autonomous.executor import ReviewerResult
@@ -67,11 +67,11 @@ def _run(db, spec, task, spec_dir, results, verdict="PASS"):
                      "import XCTest\nfinal class ThingTests: XCTestCase {}\n")],
         review_md="No issues found.", verdict=verdict, raw="<<<REVIEW>>>")
     with mock.patch.object(_http, "call_agent", return_value="raw"), \
-            mock.patch.object(d, "parse_reviewer_response", return_value=reviewer), \
-            mock.patch.object(d, "build_reviewer_message", return_value=[]), \
-            mock.patch.object(d, "_attempt_retry") as retry, \
+            mock.patch.object(reviewer_stage, "parse_reviewer_response", return_value=reviewer), \
+            mock.patch.object(reviewer_stage, "build_reviewer_message", return_value=[]), \
+            mock.patch.object(reviewer_stage, "_attempt_retry") as retry, \
             mock.patch.object(tr, "run_tests", side_effect=results) as rt:
-        d._run_reviewer(db, spec, task, spec_dir)
+        reviewer_stage._run_reviewer(db, spec, task, spec_dir)
     return rt, retry
 
 
@@ -177,7 +177,7 @@ def test_direct_call_returns_the_header(db, with_device):
     ts = yaml.safe_load(_plan())["test_strategy"]
     with mock.patch.object(tr, "run_tests",
                            side_effect=[(True, MAC_PASS), (False, "boom")]):
-        passed, out = d._run_reviewer_tests(db, spec, task, spec_dir,
+        passed, out = reviewer_stage._run_reviewer_tests(db, spec, task, spec_dir,
                                             "xcodebuild_test", ts)
     assert passed is False
     assert out.startswith(f"Device leg ({DEVICE}) failed — Metal API validation on:")
@@ -188,7 +188,7 @@ def test_macos_failure_sends_nothing_to_the_device(db, with_device):
     ts = yaml.safe_load(_plan())["test_strategy"]
     with mock.patch.object(tr, "run_tests",
                            side_effect=[(False, "** TEST FAILED **")]) as rt:
-        passed, _ = d._run_reviewer_tests(db, spec, task, spec_dir,
+        passed, _ = reviewer_stage._run_reviewer_tests(db, spec, task, spec_dir,
                                           "xcodebuild_test", ts)
     assert passed is False
     assert rt.call_count == 1

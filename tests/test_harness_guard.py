@@ -10,7 +10,7 @@ import json
 
 import pytest
 
-import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import reviewer_stage
 from coding_model_autonomous.db import Database
 from coding_model_autonomous.models import EventKind, SpecStatus, TaskStatus
 
@@ -79,25 +79,25 @@ not ok 1 - tests/core.test.js
 
 
 def test_detects_the_dogfood_signature():
-    reason = d._detect_harness_defect(BROKEN_HARNESS_TAP, "node_test")
+    reason = reviewer_stage._detect_harness_defect(BROKEN_HARNESS_TAP, "node_test")
     assert reason is not None
     assert "assert.ok is not a function" in reason
 
 
 def test_genuine_assertion_failures_are_not_harness_defects():
-    assert d._detect_harness_defect(GENUINE_FAILURES_TAP, "node_test") is None
+    assert reviewer_stage._detect_harness_defect(GENUINE_FAILURES_TAP, "node_test") is None
 
 
 def test_any_passing_test_disqualifies():
     """If anything passed, the harness demonstrably works — the failures
     are logic failures and must cost budget as usual."""
-    assert d._detect_harness_defect(MIXED_RESULTS_TAP, "node_test") is None
+    assert reviewer_stage._detect_harness_defect(MIXED_RESULTS_TAP, "node_test") is None
 
 
 def test_a_test_file_parse_failure_is_a_harness_defect_despite_passes():
     """DEV-563: an unparseable test file exercised nothing — it must not be
     charged as a logic failure just because sibling files passed."""
-    reason = d._detect_harness_defect(PARSE_FAILURE_MIXED_TAP, "node_test")
+    reason = reviewer_stage._detect_harness_defect(PARSE_FAILURE_MIXED_TAP, "node_test")
     assert reason is not None
     assert "test_renderer_input.test.js" in reason
     assert "SyntaxError: Unexpected reserved word" in reason
@@ -106,21 +106,21 @@ def test_a_test_file_parse_failure_is_a_harness_defect_despite_passes():
 def test_an_implementation_syntax_error_is_not_claimed_by_the_parse_rule():
     """The SyntaxError surfaces at core.js's path, not a *.test.js path —
     this is a genuine implementation failure and must cost budget."""
-    assert d._detect_harness_defect(IMPL_SYNTAX_ERROR_TAP, "node_test") is None
+    assert reviewer_stage._detect_harness_defect(IMPL_SYNTAX_ERROR_TAP, "node_test") is None
 
 
 def test_pytest_collection_error_is_a_harness_defect():
     out = "ImportError while importing test module 'tests/test_x.py'\n1 error"
-    assert d._detect_harness_defect(out, "pytest") is not None
+    assert reviewer_stage._detect_harness_defect(out, "pytest") is not None
 
 
 def test_pytest_with_passes_is_not():
     out = "ModuleNotFoundError mentioned in a docstring\n3 passed in 0.1s"
-    assert d._detect_harness_defect(out, "pytest") is None
+    assert reviewer_stage._detect_harness_defect(out, "pytest") is None
 
 
 def test_unparseable_output_is_not_a_harness_defect():
-    assert d._detect_harness_defect("garbage", "node_test") is None
+    assert reviewer_stage._detect_harness_defect("garbage", "node_test") is None
 
 
 # ── the free-retry mechanics ─────────────────────────────────────────────
@@ -145,7 +145,7 @@ def env(tmp_path):
 
 def test_harness_retry_costs_no_budget(env):
     db, spec, impl, rev, spec_dir = env
-    ok = d._harness_retry(db, spec, rev, spec_dir, "broken assert import",
+    ok = reviewer_stage._harness_retry(db, spec, rev, spec_dir, "broken assert import",
                           BROKEN_HARNESS_TAP, "node_test")
     assert ok is True
     fresh = db.get_task(impl.id)
@@ -160,14 +160,14 @@ def test_harness_retry_costs_no_budget(env):
 
 def test_free_retries_are_capped(env):
     db, spec, impl, rev, spec_dir = env
-    for i in range(d._HARNESS_FREE_RETRIES):
-        assert d._harness_retry(db, spec, rev, spec_dir, "r",
+    for i in range(reviewer_stage._HARNESS_FREE_RETRIES):
+        assert reviewer_stage._harness_retry(db, spec, rev, spec_dir, "r",
                                 BROKEN_HARNESS_TAP, "node_test") is True
-    assert d._harness_retry(db, spec, rev, spec_dir, "r",
+    assert reviewer_stage._harness_retry(db, spec, rev, spec_dir, "r",
                             BROKEN_HARNESS_TAP, "node_test") is False, \
         "past the cap the normal budgeted path must take over"
     guard_events = [
         p for p in (json.loads(e.payload_json) for e in db.list_events_by_kind(
             spec_id=spec.id, kind=EventKind.AGENT_RAN, limit=-1))
         if p.get("role") == "harness_guard"]
-    assert len(guard_events) == d._HARNESS_FREE_RETRIES
+    assert len(guard_events) == reviewer_stage._HARNESS_FREE_RETRIES

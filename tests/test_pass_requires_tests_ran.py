@@ -21,15 +21,14 @@ character off its target directory compiled as nothing and the suite went
 green. The unifying rule: absence of evidence is not a pass.
 """
 import re
-from pathlib import Path
 
-SRC = (Path(__file__).resolve().parents[1]
-       / "src/coding_model_server/orchestrator_daemon.py")
+from daemon_sources import daemon_text
+
 
 
 def _reviewer_gate_source() -> str:
     """The reviewer-completion block, from the test-run setup to the gate."""
-    body = SRC.read_text()
+    body = daemon_text()
     start = body.index("# Run tests if required")
     end = body.index("# Free (non-budget) harness-fix retries", start)
     return body[start:end]
@@ -65,7 +64,7 @@ class TestTheInvariant:
 
     def test_the_no_tests_check_considers_both_roles(self):
         """Implementer-written tests are just as real as reviewer-written ones."""
-        from coding_model_server.orchestrator_daemon import _workspace_has_test_files
+        from coding_model_server.daemon.reviewer_stage import _workspace_has_test_files
         assert _workspace_has_test_files([("a/bTests.swift", "")], []) is True
         assert _workspace_has_test_files([], [("tests/test_a.py", "")]) is True
         assert _workspace_has_test_files([("a/b.swift", "")], []) is False
