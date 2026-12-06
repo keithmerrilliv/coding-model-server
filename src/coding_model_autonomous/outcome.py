@@ -596,7 +596,8 @@ def persistent_diagnostics(db: Any, spec_id: str, current: set, *,
 
 def count_own_records(db: Any, spec_id: str, kind: EventKind,
                       match: Callable[[dict], bool], *, what: str,
-                      task_id: Optional[str] = None) -> int:
+                      task_id: Optional[str] = None,
+                      stop: Optional[Callable[[dict], bool]] = None) -> int:
     """How many of its own rows a self-bounded loop has already recorded.
 
     The one counter behind every cap that lives outside :func:`dispose`
@@ -606,6 +607,9 @@ def count_own_records(db: Any, spec_id: str, kind: EventKind,
     crash recovery all share (DEV-558, DEV-545). Every row is read: a
     newest-N window let a late pass lose its early records, and a counter
     kept in the workspace was deleted by the retry wipe.
+
+    ``stop`` ends the count at the newest row it matches, for a loop whose
+    count restarts at a known point, such as an approved park (DEV-1005).
 
     A count that cannot be read is 0 and says so (DEV-630). Failing closed
     would park every spec on a transient read error; failing silently is how
@@ -626,6 +630,8 @@ def count_own_records(db: Any, spec_id: str, kind: EventKind,
             payload = json.loads(ev.payload_json or "{}")
         except (TypeError, ValueError):
             continue
+        if stop is not None and stop(payload):
+            break  # events are newest first: nothing older counts
         if match(payload):
             n += 1
     return n
