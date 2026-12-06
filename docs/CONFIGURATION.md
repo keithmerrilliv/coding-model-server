@@ -345,6 +345,18 @@ writing `ignore-scripts=false` into an `.npmrc` beside its `package.json`
 (node-gyp); React, react-dom, vitest, jest, jsdom and Testing Library are all
 pure JS and unaffected.
 
+**A spec on an existing repository runs in that repository (DEV-1019).** When
+the `test_strategy` names a `repo` whose `AUTONOMOUS_DELIVERY_REMOTES` entry is
+a local git directory (e.g. `/srv/git/<repo>.git`), both phases run in
+`.repo_overlay/node_tree`: `git archive <base_ref>` of that repository, with
+every workspace file written over it (paths in `protected_paths` keep the
+base's content). The repository's own `package.json`, lockfile, test config and
+unchanged modules are therefore present, and the whole suite runs. The test
+output starts with a `[repo tree: <repo> at <ref> (<sha>)…]` line. Delivery is
+unaffected: it takes its files from the recorded code artifacts, never from the
+tree. A repo whose remote is a URL gets no tree, and its run sees only the
+workspace, as before.
+
 Prefer **vitest** for anything with JSX/TSX — its built-in esbuild transform
 needs no babel or ts-jest configuration. Pair it with `environment: 'jsdom'`
 in a `vitest.config.js` for component tests.

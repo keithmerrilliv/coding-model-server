@@ -679,6 +679,123 @@ def _provision_node_modules(spec_dir: Path) -> tuple[bool, str]:
 
 _SERVER_REPO_ROOT = Path(__file__).resolve().parents[2]
 
+# DEV-1019: where a jest/vitest run with a `repo` gets the whole repository.
+_NODE_TREE_DIR = "node_tree"
+# Workspace entries that are never written over the repository tree: the
+# pipeline's own bookkeeping directories, and any node_modules a run without
+# a tree installed into the workspace.
+_NODE_TREE_SKIP = frozenset({"retry_history", _REPO_OVERLAY_DIR, CONTAINED_DIR,
+                             "node_modules", ".pytest_cache", "__pycache__"})
+
+
+def _local_repo_source(repo: str) -> Optional[str]:
+    """The repository's local git directory, if its delivery remote is one.
+
+    The tree comes from the same place delivery pushes to, so the base a run
+    tests against is the base its delivery is judged against. A remote that
+    is a URL (GitHub over ssh) gives no tree: fetching one would need the
+    network, and the run keeps the workspace-only behaviour it had before.
+    """
+    from .delivery import delivery_remotes   # no cycle: delivery imports only models/workspace
+    remote = delivery_remotes().get(repo)
+    if not remote or ":" in remote.split("/", 1)[0]:
+        return None
+    path = Path(os.path.expanduser(remote))
+    return str(path) if path.is_dir() else None
+
+
+def _materialize_node_repo_tree(spec_dir: Path, repo: Optional[str],
+                                base_ref: Optional[str],
+                                protected_paths=None) -> tuple[Optional[Path], str]:
+    """The target repository at *base_ref* with the workspace written over it
+    (DEV-1019), for a jest/vitest run that names a `repo`.
+
+    The workspace holds only the files the implementer wrote, so a test that
+    imports an unchanged module, or a suite that needs the repository's own
+    package.json and config, could not run there. This builds
+    `.repo_overlay/node_tree`: `git archive <base_ref>` of the repository's
+    local delivery remote, then every workspace file copied over it, so the
+    workspace always wins (DEV-602: what is tested is what ships). Paths the
+    spec protects are not copied, so they keep the base's content, as on the
+    Mac runner (_drop_protected).
+
+    The tree is rebuilt for every run and lives in `.repo_overlay`, which no
+    collector, ledger or delivery reads. Delivery takes its files from the
+    recorded code artifacts, so nothing here can be pushed.
+
+    Returns (tree, header), or (None, "") when the repo has no local source:
+    the run then uses the workspace alone, as before.
+    """
+    if not repo:
+        return None, ""
+    source = _local_repo_source(repo)
+    if source is None:
+        logger.info("spec %s: no local source for repo %r; the %s run sees "
+                    "only the workspace (DEV-1019)", spec_dir.name, repo,
+                    "node")
+        return None, ""
+    ref = base_ref or "HEAD"
+    import io
+    import tarfile
+    try:
+        sha = subprocess.run(
+            ["git", "--git-dir", source, "rev-parse", "--short", f"{ref}^{{commit}}"],
+            capture_output=True, text=True, check=True, timeout=30).stdout.strip()
+        archive = subprocess.run(
+            ["git", "--git-dir", source, "archive", "--format=tar", sha],
+            capture_output=True, check=True, timeout=120).stdout
+    except (subprocess.SubprocessError, OSError) as exc:
+        logger.warning("spec %s: could not read %s at %s (%s); the run sees "
+                       "only the workspace (DEV-1019)", spec_dir.name, repo, ref, exc)
+        return None, ""
+
+    root = ensure_real_dir(spec_dir / _REPO_OVERLAY_DIR)
+    tree = root / _NODE_TREE_DIR
+    if tree.is_symlink():
+        tree.unlink()
+    elif tree.exists():
+        shutil.rmtree(tree)
+    tree.mkdir(parents=True)
+    with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+        tar.extractall(path=tree, filter="data")
+
+    protected = {p.strip().lstrip("./") for p in (protected_paths or []) if p and p.strip()}
+    written, kept_base, links = 0, [], []
+    for dirpath, dirnames, filenames in os.walk(spec_dir):
+        here = Path(dirpath)
+        rel_dir = here.relative_to(spec_dir)
+        if rel_dir == Path("."):
+            dirnames[:] = [d for d in dirnames if d not in _NODE_TREE_SKIP]
+        else:
+            dirnames[:] = [d for d in dirnames if d not in ("__pycache__", ".pytest_cache")]
+        for d in list(dirnames):
+            if (here / d).is_symlink():
+                links.append((rel_dir / d).as_posix())
+                dirnames.remove(d)
+        for name in filenames:
+            rel = (rel_dir / name).as_posix()
+            if rel_dir == Path(".") and name in _NODE_TREE_SKIP:
+                continue
+            if rel in protected:
+                kept_base.append(rel)
+                continue
+            src = here / name
+            if src.is_symlink() or not src.is_file():
+                links.append(rel)
+                continue
+            dst = tree / rel
+            ensure_real_dir(dst.parent)
+            copy_file_nofollow(src, dst)
+            written += 1
+    header = (f"[repo tree: {repo} at {ref} ({sha}); {written} workspace file(s) "
+              f"written over it (DEV-1019)]")
+    if kept_base:
+        header += f"\n[protected, kept at {ref}: {', '.join(sorted(kept_base))}]"
+    if links:
+        header += f"\n[not copied (symbolic links or special files): {', '.join(sorted(links))}]"
+    logger.info("spec %s: %s", spec_dir.name, header.splitlines()[0])
+    return tree, header
+
 
 def _extract_committed_src(repo_root: Path, into: Path) -> None:
     """`git archive HEAD src` extracted under *into* (yielding into/src).
@@ -1200,7 +1317,8 @@ def parse_test_split(output: str) -> Optional[TestSplit]:
 
 
 def _run_local_tests(spec_dir: Path, framework: str, timeout: int,
-                     repo: Optional[str] = None) -> tuple[bool, str]:
+                     repo: Optional[str] = None, base_ref: Optional[str] = None,
+                     protected_paths=None) -> tuple[bool, str]:
     """Run pytest/jest/vitest/node_test locally (bwrap sandbox on Linux).
 
     LLM-generated test code runs inside a bubblewrap sandbox by default. If
@@ -1210,10 +1328,19 @@ def _run_local_tests(spec_dir: Path, framework: str, timeout: int,
     jest/vitest specs get a network-gated dependency-install phase first
     (_provision_node_modules); the test run itself is always offline.
     """
+    # DEV-1019: a jest/vitest run that names a repo runs in the repository
+    # tree with the workspace written over it; everything below then treats
+    # that tree as the directory under test.
+    run_dir = spec_dir
+    tree_header = ""
     if framework in NODE_MODULES_FRAMEWORKS:
-        ok, install_output = _provision_node_modules(spec_dir)
+        tree, tree_header = _materialize_node_repo_tree(
+            spec_dir, repo, base_ref, protected_paths)
+        if tree is not None:
+            run_dir = tree
+        ok, install_output = _provision_node_modules(run_dir)
         if not ok:
-            return False, install_output
+            return False, "\n".join(h for h in (tree_header, install_output) if h)
 
     extra_env: Optional[dict[str, str]] = None
     existing_header = ""
@@ -1336,9 +1463,9 @@ def _run_local_tests(spec_dir: Path, framework: str, timeout: int,
 
     # No share_net: the test run itself is always offline, for every
     # framework. Only _provision_node_modules above opens the network.
-    passed, output = _run_confined(raw_cmd, spec_dir, timeout, what="tests",
+    passed, output = _run_confined(raw_cmd, run_dir, timeout, what="tests",
                                    extra_env=extra_env)
-    header = "\n".join(h for h in (existing_header, overlay_header) if h)
+    header = "\n".join(h for h in (tree_header, existing_header, overlay_header) if h)
     if header:
         output = header + "\n" + output
     return passed, output
@@ -1953,7 +2080,9 @@ def run_tests(
         )
     else:
         passed, output = _run_local_tests(spec_dir, framework, effective_timeout,
-                                          repo=framework_opts.get("repo"))
+                                          repo=framework_opts.get("repo"),
+                                          base_ref=framework_opts.get("base_ref"),
+                                          protected_paths=framework_opts.get("protected_paths"))
 
     logger.info("test result: %s (%d chars output)",
                 "PASS" if passed else "FAIL", len(output))
