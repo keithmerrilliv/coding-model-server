@@ -201,6 +201,16 @@ def _declared_tests(content: str) -> set[str]:
     return declared
 
 
+# A type a test can live in: swift-testing suites and XCTestCase subclasses
+# (struct / class / actor / enum / extension), and pytest's test classes.
+_TYPE_DECL_RE = re.compile(
+    r"\b(?:struct|class|actor|enum|extension)\s+(\w+)")
+
+
+def _declared_types(content: str) -> set[str]:
+    return set(_TYPE_DECL_RE.findall(content))
+
+
 def _names_a_declared_test(cited: str, declared: set[str]) -> bool:
     """Whether *cited* begins with a declared test's whole name.
 
@@ -237,10 +247,17 @@ def _unresolvable_citations(
         if path.endswith(_IDENTIFIER_NAMED):
             # An identifier, or nothing this can judge: `File.swift::@Suite(…)`
             # points at a suite, not a test, and is left alone (DEV-630).
-            ident = re.match(r"\w+", cited)
+            # `Suite.test` (swift-testing, XCTest) and pytest's `Class::test`
+            # name a test inside a type: the last part is the test and every
+            # part before it must be a type the file declares (DEV-1009).
+            ident = re.match(r"\w+(?:(?:\.|::)\w+)*", cited)
             if ident is None:
                 continue
-            cited = ident.group(0)
+            *owners, cited = re.split(r"\.|::", ident.group(0))
+            if owners and not set(owners) <= _declared_types(content):
+                shown = ident.group(0)
+                bad.append(f"{path}::{shown if len(shown) <= 80 else shown[:77] + '...'}")
+                continue
         else:
             # Titles are cited bare, quoted, or the way the file declares
             # them: `x.test.js::test('turns at the edge')`.

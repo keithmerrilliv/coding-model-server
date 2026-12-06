@@ -242,3 +242,58 @@ def test_the_prompt_forbids_a_placeholder():
 
 def test_the_prompt_says_to_extend_an_existing_test_file():
     assert "EXISTING test file" in REVIEWER_SYSTEM_PROMPT
+
+
+# ── DEV-1009: `Suite.test` and pytest `Class::test` citations ───────────────
+
+_SWIFT_SUITES = """\
+import Testing
+@testable import CentipedeHost
+
+@Suite struct GamepadMapTests {
+    @Test func insideTheDeadZoneIsRest() {}
+}
+
+@Suite struct GamepadInputTests {
+    @Test func aHeldStickMovesEveryTick() {}
+}
+"""
+_SWIFT_PATH = "Tests/CentipedeHostTests/GamepadTests.swift"
+
+
+def test_a_suite_dot_test_citation_resolves():
+    body = (f"- T1 → {_SWIFT_PATH}::GamepadMapTests.insideTheDeadZoneIsRest\n"
+            f"- T2 → {_SWIFT_PATH}::GamepadInputTests.aHeldStickMovesEveryTick\n"
+            f"- bare → {_SWIFT_PATH}::insideTheDeadZoneIsRest (still fine)\n")
+    assert _unresolvable_citations(body, [(_SWIFT_PATH, _SWIFT_SUITES)]) == []
+
+
+def test_a_dotted_citation_with_an_undeclared_test_or_suite_is_still_flagged():
+    body = (f"- {_SWIFT_PATH}::GamepadMapTests.noSuchTest\n"
+            f"- {_SWIFT_PATH}::NoSuchSuite.insideTheDeadZoneIsRest\n")
+    bad = _unresolvable_citations(body, [(_SWIFT_PATH, _SWIFT_SUITES)])
+    assert len(bad) == 2
+    assert any("noSuchTest" in b for b in bad) and any("NoSuchSuite" in b for b in bad)
+
+
+def test_a_pytest_class_citation_resolves():
+    src = "class TestGrid:\n    def test_edge(self):\n        pass\n"
+    path = "tests/test_grid.py"
+    assert _unresolvable_citations(f"- {path}::TestGrid::test_edge\n", [(path, src)]) == []
+    assert _unresolvable_citations(f"- {path}::TestGrid.test_edge\n", [(path, src)]) == []
+    assert len(_unresolvable_citations(f"- {path}::TestOther::test_edge\n", [(path, src)])) == 1
+
+
+def test_the_dev947_review_resolves():
+    """spec_e3c3979a's real evidence block: ten Suite.test citations, all real."""
+    from pathlib import Path
+    spec = Path(__file__).resolve().parents[1] / "var/tasks_db/specs/spec_e3c3979a"
+    report, tests = spec / "review_report.md", spec / _SWIFT_PATH
+    if not (report.exists() and tests.exists()):
+        import pytest
+        pytest.skip("spec_e3c3979a's archive is not on this machine")
+    # The saved report ends with the guard's own downgrade note, which quotes
+    # the truncated names; only the reviewer's evidence lines are judged.
+    body = report.read_text().split("### Verdict Evidence", 1)[1]
+    body = body.split("**[orchestrator guard]**", 1)[0]
+    assert _unresolvable_citations(body, [(_SWIFT_PATH, tests.read_text())]) == []
