@@ -228,7 +228,13 @@ PLANNER_SYSTEM_PROMPT = textwrap.dedent("""\
        — React/JSX component rendering being the main case — choose
        test_strategy.framework: vitest (preferred) or jest. These get a
        dependency-install phase that runs `npm ci`/`npm install` in a
-       network-gated sandbox before the offline test run. Rules for such a spec:
+       network-gated sandbox before the offline test run.
+       When test_strategy names a `repo` (an existing repository), the tests
+       run in that repository at `base_ref` with the written files on top
+       (DEV-1019): its own package.json, lockfile, config and unchanged
+       modules are already there. Do NOT author package.json, a lockfile or
+       the test config for such a spec — list them under protected_paths —
+       and the rules below do not apply. For a NEW project (no repo):
          - It MUST author a `package.json` listing every test dependency
            under `devDependencies` with explicit version ranges.
          - Do NOT author a `package-lock.json` by hand. A hand-written
