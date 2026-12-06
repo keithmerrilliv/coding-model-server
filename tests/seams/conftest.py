@@ -29,6 +29,7 @@ from coding_model_autonomous.db import Database  # noqa: E402
 
 from seam_fakes import FakeModelServer, FakeRunner  # noqa: E402
 from seam_harness import DAEMON_PATH, DAEMON_STUB  # noqa: E402
+from coding_model_server.daemon import planning
 
 ROTATION = ["implementer", "deep_implementer", "moe_implementer", "fast_implementer"]
 
@@ -64,7 +65,7 @@ def seam_env(monkeypatch):
     monkeypatch.setattr(settings, "ARCHITECT_PARSE_RETRIES", 2)
     monkeypatch.setattr(settings, "REVIEWER_PARSE_RETRIES", 1)
     monkeypatch.setattr(planner, "PLANNER_PARSE_RETRIES", 1)
-    monkeypatch.setattr(d, "PLAN_VALIDATION_MAX_ROUNDS", 2)
+    monkeypatch.setattr(planning, "PLAN_VALIDATION_MAX_ROUNDS", 2)
     monkeypatch.setattr(d, "BUILD_FAILURE_ARCHITECT_THRESHOLD", 1)
     # DEV-652: the runner-outage requeue is capped by outcome._CAPS now, not
     # by a local constant. NO_VERDICT_CAP is its env-derived fallback and the
@@ -75,7 +76,7 @@ def seam_env(monkeypatch):
     # explicitly, because truncating the walk is the whole point of it.
     monkeypatch.setattr(outcome, "INVARIANT_AGENTS", 2)
     monkeypatch.setattr(d, "BLOCK_ON_BUILD_WARNINGS", False)
-    monkeypatch.setattr(d, "ALLOW_UNREAD_FILE_MODIFICATION", False)
+    monkeypatch.setattr(planning, "ALLOW_UNREAD_FILE_MODIFICATION", False)
     # Agents, so assertions can name models.
     monkeypatch.setattr(settings, "ROLE_TO_AGENT", {
         "architect": "dense_architect", "implementer": "implementer",

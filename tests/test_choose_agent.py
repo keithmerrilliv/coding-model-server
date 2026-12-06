@@ -13,6 +13,7 @@ from daemon_sources import daemon_text
 from coding_model_autonomous import retry_policy
 from coding_model_autonomous.models import EventKind, SpecStatus
 from coding_model_autonomous.retry_policy import choose_agent
+from coding_model_server.daemon import budgeting
 
 CHAIN = ["implementer", "glimmer_implementer", "moe_implementer",
          "fast_implementer", "deep_implementer"]
@@ -159,13 +160,12 @@ def test_eligible_agents_and_the_allocator_agree_at_the_margin():
 
 
 def test_every_dispatch_records_what_it_needed():
-    import coding_model_server.orchestrator_daemon as d
     from coding_model_autonomous import context as ctx
     tally: dict = {}
     small = ctx.allocate([], fixed_chars=3_000, window_tokens=65_536,
                          completion_tokens=500)
     big = ctx.allocate([], fixed_chars=30_000, window_tokens=65_536,
                        completion_tokens=500)
-    d._note_budget(tally, big, 500)
-    d._note_budget(tally, small, 500)
+    budgeting._note_budget(tally, big, 500)
+    budgeting._note_budget(tally, small, 500)
     assert tally["budget_needed_tokens"] == big.prompt_tokens + 500

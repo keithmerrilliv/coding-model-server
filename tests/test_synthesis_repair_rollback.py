@@ -10,6 +10,7 @@ import pytest
 
 from coding_model_autonomous import executor
 from coding_model_server import orchestrator_daemon as od
+from coding_model_server.daemon import build_feedback
 
 
 def _diag(path: str, line: int, msg: str) -> str:
@@ -60,8 +61,8 @@ def test_counting_occurrences_not_classes_is_what_catches_run_8():
     """
     assert len(od._attributed_diagnostics(PRE)) == 3
     assert len(od._attributed_diagnostics(WORSE)) == 5   # more diagnostics
-    assert len(od._diagnostic_messages(WORSE)) == 2      # ...but fewer classes
-    assert len(od._diagnostic_messages(PRE)) == 3
+    assert len(build_feedback._diagnostic_messages(WORSE)) == 2      # ...but fewer classes
+    assert len(build_feedback._diagnostic_messages(PRE)) == 3
     assert len(od._attributed_diagnostics(BETTER)) == 1
 
 

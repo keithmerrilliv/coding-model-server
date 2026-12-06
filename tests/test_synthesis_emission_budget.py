@@ -15,6 +15,7 @@ import yaml
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import planning
 from coding_model_autonomous import settings
 from coding_model_autonomous import context as ctx
 from coding_model_autonomous import executor as ex
@@ -49,7 +50,7 @@ def spec(db):
 def _pin_context(monkeypatch, existing):
     """Pin the context stage so no runner is involved."""
     monkeypatch.setattr(
-        d, "_spec_context",
+        planning, "_spec_context",
         lambda *a, **k: ctx.SpecContext.from_files("spec_t", editable=existing))
 
 
@@ -116,5 +117,5 @@ def test_a_context_failure_does_not_block_the_merge(db, spec, monkeypatch):
     emission it must let the escape hatch run."""
     def _boom(*a, **k):
         raise RuntimeError("context unavailable")
-    monkeypatch.setattr(d, "_spec_context", _boom)
+    monkeypatch.setattr(planning, "_spec_context", _boom)
     assert d._synthesis_cannot_emit(db, spec, db.spec_dir(spec.id)) is None

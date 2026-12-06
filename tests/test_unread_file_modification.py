@@ -21,6 +21,7 @@ Two guards, at the only two points where the information exists:
 import pytest
 
 from coding_model_server import orchestrator_daemon as od
+from coding_model_server.daemon import planning
 
 
 class TestChangeSurfaceDetection:
@@ -50,12 +51,12 @@ existing SwiftPM package with the deterministic simulation core.
 """
 
     def test_modify_rows_are_found(self):
-        found = od._declared_file_modifications(self.MODIFY_SPEC)
+        found = planning._declared_file_modifications(self.MODIFY_SPEC)
         assert "ElectricSheep/HallucinationEngine.swift" in found
         assert "ElectricSheep/ContentView.swift" in found
 
     def test_create_rows_are_not_flagged(self):
-        found = od._declared_file_modifications(self.MODIFY_SPEC)
+        found = planning._declared_file_modifications(self.MODIFY_SPEC)
         assert not any("GenerationTaskController" in p for p in found)
         assert not any("GenerationCancellationTests" in p for p in found)
         assert len(found) == 2
@@ -64,25 +65,25 @@ existing SwiftPM package with the deterministic simulation core.
         """The false positive that would matter most: a naive search for
         "modify" blocks a working spec. Centipede has no change-surface table
         and its only "modify" is a negative constraint."""
-        assert od._declared_file_modifications(self.GREENFIELD_SPEC) == []
+        assert planning._declared_file_modifications(self.GREENFIELD_SPEC) == []
 
     def test_header_row_is_not_a_path(self):
-        assert "Path" not in od._declared_file_modifications(self.MODIFY_SPEC)
+        assert "Path" not in planning._declared_file_modifications(self.MODIFY_SPEC)
 
     def test_empty_spec(self):
-        assert od._declared_file_modifications("") == []
+        assert planning._declared_file_modifications("") == []
 
     @pytest.mark.parametrize("action", ["modify", "Modify", "modified", "**modify**"])
     def test_action_spellings(self, action):
         md = f"| Path | Action |\n|---|---|\n| `a/b.swift` | {action} (line 1) |\n"
-        assert od._declared_file_modifications(md) == ["a/b.swift"]
+        assert planning._declared_file_modifications(md) == ["a/b.swift"]
 
 
 class TestGuardIsWiredIntoTheGate:
     def test_the_override_exists_and_defaults_off(self):
         """Refusing by default is the point — the override is for after the
         read path lands, or a deliberate accepted risk."""
-        assert od.ALLOW_UNREAD_FILE_MODIFICATION is False
+        assert planning.ALLOW_UNREAD_FILE_MODIFICATION is False
 
     def test_block_marks_the_spec_failed_not_replanned(self, tmp_path):
         """Routing this back to the planner would loop: replanning cannot give
@@ -100,7 +101,7 @@ class TestGuardIsWiredIntoTheGate:
         db = Database(db_path=tmp_path / "t.sqlite", workspace_root=tmp_path / "ws")
         try:
             spec = db.create_spec(title="demo", source_md_path="spec.md")
-            od._block_plan_for_unreadable_modification(
+            planning._block_plan_for_unreadable_modification(
                 db, db.get_spec(spec.id), ["src/pkg/existing.py"])
             after = db.get_spec(spec.id)
             assert after.status is SpecStatus.FAILED
@@ -113,7 +114,7 @@ class TestGuardIsWiredIntoTheGate:
             db.close_all()
         # The call, not the name — the docstring explains why replanning is
         # wrong here, so a bare substring match would flag its own rationale.
-        src = inspect.getsource(od._block_plan_for_unreadable_modification)
+        src = inspect.getsource(planning._block_plan_for_unreadable_modification)
         assert "_reject_plan_for_validation(" not in src
 
     def test_accept_plan_checks_before_creating_the_human_gate(self):
@@ -126,7 +127,7 @@ class TestGuardIsWiredIntoTheGate:
         Its position relative to the gate is what this test protects.
         """
         import inspect
-        src = inspect.getsource(od._accept_plan)
+        src = inspect.getsource(planning._accept_plan)
         assert "_unreadable_declared_modifications" in src
         gate_at = src.index("GateType.PLAN_APPROVAL")
         check_at = src.index("_unreadable_declared_modifications")
@@ -145,7 +146,7 @@ class TestGuardIsWiredIntoTheGate:
             id = "spec_x"
 
         spec_md = "| path | change |\n| `A/B.swift` | modify (line 1) |\n"
-        assert od._unreadable_declared_modifications(
+        assert planning._unreadable_declared_modifications(
             _S(), "test_strategy:\n  repo: proj\n", spec_md) == []
 
 

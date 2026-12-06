@@ -10,6 +10,7 @@ fact they could not express.
 import logging
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import planning
 from coding_model_autonomous import test_strategy as ts
 from coding_model_autonomous.context import change_surface
 
@@ -55,7 +56,7 @@ class TestKind:
     def test_any_matches_the_pre_dev630_truthiness(self):
         for md in (PROSE, KEYWORD, RUN19, UNREAD):
             cs = change_surface(md)
-            assert cs.any == bool(d._declared_file_modifications(md)
+            assert cs.any == bool(planning._declared_file_modifications(md)
                                   or d._change_surface_path_rows(md))
 
 

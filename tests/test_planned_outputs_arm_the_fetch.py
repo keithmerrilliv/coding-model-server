@@ -18,6 +18,7 @@ path now does the same with the approved plan's implement.outputs.
 """
 from coding_model_autonomous import test_runner
 from coding_model_server.daemon import core
+from coding_model_server.daemon import planning
 
 
 class _Spec:
@@ -75,8 +76,7 @@ def test_a_malformed_or_absent_plan_yields_nothing():
 
 def _ctx_files(spec, spec_md, extra_paths=(), *, role="implementer"):
     """DEV-632: the fetch is the context stage's; a role selects from it."""
-    from coding_model_server import orchestrator_daemon as od
-    return od._spec_context(None, spec, spec_md, role=role,
+    return planning._spec_context(None, spec, spec_md, role=role,
                             extra_candidates=extra_paths).editable_files
 
 def test_a_bulleted_spec_still_fetches_the_files_the_plan_will_write(monkeypatch):

@@ -12,6 +12,7 @@ revisited. Seven generations, seven Mac dispatches, same error every time.
 """
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import build_feedback
 
 
 # ── the same failure again? ──────────────────────────────────────────────────
@@ -39,23 +40,23 @@ def test_same_defect_across_dispatches_has_one_identity():
          "error: cannot find 'World' in scope")
     b = ("/tmp/wt-2/Sources/World.swift:9:2: "
          "error: cannot find 'World' in scope")
-    assert d._diagnostic_messages(a) == d._diagnostic_messages(b)
+    assert build_feedback._diagnostic_messages(a) == build_feedback._diagnostic_messages(b)
 
 
 def test_ordering_does_not_change_the_identity():
     a = "x.swift:1:1: error: alpha\ny.swift:2:2: error: beta\n"
     b = "y.swift:9:9: error: beta\nx.swift:8:8: error: alpha\n"
-    assert d._diagnostic_messages(a) == d._diagnostic_messages(b)
+    assert build_feedback._diagnostic_messages(a) == build_feedback._diagnostic_messages(b)
 
 
 def test_different_defects_differ():
     a = "x.swift:1:1: error: cannot find 'World' in scope"
     b = "x.swift:1:1: error: cannot convert value of type 'Int'"
-    assert d._diagnostic_messages(a) != d._diagnostic_messages(b)
+    assert build_feedback._diagnostic_messages(a) != build_feedback._diagnostic_messages(b)
 
 
 def test_no_errors_gives_no_identity():
-    assert d._diagnostic_messages("all good") == set()
+    assert build_feedback._diagnostic_messages("all good") == set()
 
 
 ERR_A = "T.swift:7:17: error: cannot find 'World' in scope"
@@ -69,7 +70,7 @@ def test_counts_consecutive_identical_failures(db):
     current = ERR_A.replace("7:17", "11:4")
     _reject(db, spec.id, current)
 
-    assert d._consecutive_identical_failures(db, spec.id, current) == 2
+    assert build_feedback._consecutive_identical_failures(db, spec.id, current) == 2
 
 
 def test_a_different_failure_resets_the_streak(db):
@@ -79,13 +80,13 @@ def test_a_different_failure_resets_the_streak(db):
     current = ERR_A
     _reject(db, spec.id, current)
 
-    assert d._consecutive_identical_failures(db, spec.id, current) == 0
+    assert build_feedback._consecutive_identical_failures(db, spec.id, current) == 0
 
 
 def test_first_failure_has_no_prior(db):
     spec = db.create_spec(title="demo", source_md_path="spec.md")
     _reject(db, spec.id, ERR_A)
-    assert d._consecutive_identical_failures(db, spec.id, ERR_A) == 0
+    assert build_feedback._consecutive_identical_failures(db, spec.id, ERR_A) == 0
 
 
 def test_unparseable_notes_never_count_as_a_repeat(db):
@@ -93,7 +94,7 @@ def test_unparseable_notes_never_count_as_a_repeat(db):
     spec = db.create_spec(title="demo", source_md_path="spec.md")
     _reject(db, spec.id, "something went wrong")
     _reject(db, spec.id, "something went wrong")
-    assert d._consecutive_identical_failures(db, spec.id, "something went wrong") == 0
+    assert build_feedback._consecutive_identical_failures(db, spec.id, "something went wrong") == 0
 
 
 def test_no_verdicts_are_ignored(db):
@@ -106,7 +107,7 @@ def test_no_verdicts_are_ignored(db):
         _outcome.FailureClass.TRANSPORT, "implementer", "model_call",
         "ConnectionError", feedback=ERR_A), "requeue", 1)
     _reject(db, spec.id, ERR_A)
-    assert d._consecutive_identical_failures(db, spec.id, ERR_A) == 1
+    assert build_feedback._consecutive_identical_failures(db, spec.id, ERR_A) == 1
 
 
 def test_the_architects_verdicts_do_not_count(db):
@@ -116,7 +117,7 @@ def test_the_architects_verdicts_do_not_count(db):
         _outcome.FailureClass.REVIEW_REJECTED, "architect", "gate", "x",
         feedback=ERR_A), "charge", 0)
     _reject(db, spec.id, ERR_A)
-    assert d._consecutive_identical_failures(db, spec.id, ERR_A) == 0
+    assert build_feedback._consecutive_identical_failures(db, spec.id, ERR_A) == 0
 
 
 class _Stop(Exception):
@@ -203,6 +204,6 @@ def test_the_run_that_motivated_this_would_have_widened(db):
     current = ERR_A.replace("7:17", "22:3")
     _reject(db, spec.id, current)
 
-    repeats = d._consecutive_identical_failures(db, spec.id, current)
+    repeats = build_feedback._consecutive_identical_failures(db, spec.id, current)
     assert repeats == 4
     assert repeats >= d.TARGETED_RETRY_MAX_REPEATS  # would widen

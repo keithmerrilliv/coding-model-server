@@ -9,7 +9,7 @@ DEV-440's: a guard that fires on good plans costs more than it saves.
 """
 from unittest import mock
 
-import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import planning
 from coding_model_autonomous import plan_criteria as pc
 from coding_model_autonomous.models import GateType, SpecStatus
 
@@ -126,7 +126,7 @@ def _accept(db, yaml_text, spec_md=SPEC_MD):
     spec_dir = db.spec_dir(spec.id)
     spec_dir.mkdir(parents=True, exist_ok=True)
     (spec_dir / "spec.md").write_text(spec_md)
-    d._accept_plan(db, db.get_spec(spec.id), spec_dir, mock.Mock(yaml_text=yaml_text))
+    planning._accept_plan(db, db.get_spec(spec.id), spec_dir, mock.Mock(yaml_text=yaml_text))
     return db.get_spec(spec.id)
 
 

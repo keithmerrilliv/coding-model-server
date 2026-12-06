@@ -18,6 +18,7 @@ from daemon_sources import DAEMON_SOURCES
 
 from coding_model_autonomous import diagnostics as dg
 from fixture_files import load_fixture
+from coding_model_server.daemon import build_feedback
 
 _SRC = Path(__file__).resolve().parent.parent / "src"
 
@@ -124,7 +125,7 @@ def test_old_names_are_aliases_of_the_moved_code():
     assert d._observed_a_test_run is dg.observed_a_test_run
     assert d._parse_build_warnings is dg.parse_build_warnings
     assert d._test_pass_rate is dg.pass_rate
-    assert d.BuildWarning is dg.BuildWarning
+    assert build_feedback.BuildWarning is dg.BuildWarning
 
 
 # ── structure ────────────────────────────────────────────────────────────────

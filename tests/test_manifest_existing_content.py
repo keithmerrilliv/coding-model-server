@@ -22,6 +22,7 @@ from unittest import mock
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import planning
 from coding_model_autonomous import settings
 from coding_model_autonomous.context import SpecContext
 from coding_model_autonomous.executor import (
@@ -60,7 +61,7 @@ def test_manifest_paths_arm_the_existing_file_fetch(db, spec_task):
         seen["extra_paths"] = list(extra_candidates)
         return SpecContext.empty(spec_arg.id)
 
-    with mock.patch.object(d, "_spec_context", side_effect=fake_ctx), \
+    with mock.patch.object(planning, "_spec_context", side_effect=fake_ctx), \
          mock.patch.object(d, "_generate_one_file", return_value="content"):
         d._build_from_manifest(
             db, spec, task, "SPEC", "DESIGN", ENTRIES, "implementer", [],
@@ -236,13 +237,13 @@ def _spec_with_plan(yaml_text):
 
 def test_undeclared_manifest_entries_are_dropped():
     entries = ENTRIES + [ManifestEntry(path="Invented.swift", purpose="junk")]
-    kept = d._drop_undeclared_manifest_entries(_spec_with_plan(PLAN_YAML), entries)
+    kept = planning._drop_undeclared_manifest_entries(_spec_with_plan(PLAN_YAML), entries)
     assert [e.path for e in kept] == ["game.js", "main.js"]
 
 
 def test_plan_without_outputs_constrains_nothing():
     entries = ENTRIES + [ManifestEntry(path="Extra.js", purpose="helper")]
-    kept = d._drop_undeclared_manifest_entries(
+    kept = planning._drop_undeclared_manifest_entries(
         _spec_with_plan("title: demo\nphases:\n  - name: implement\n"), entries)
     assert kept == entries
 
@@ -250,5 +251,5 @@ def test_plan_without_outputs_constrains_nothing():
 def test_zero_matches_keeps_the_manifest_rather_than_emptying_it():
     """Wholesale path drift (DEV-601) must not turn into a no-file build."""
     entries = [ManifestEntry(path="src/game.js", purpose="drifted prefix")]
-    kept = d._drop_undeclared_manifest_entries(_spec_with_plan(PLAN_YAML), entries)
+    kept = planning._drop_undeclared_manifest_entries(_spec_with_plan(PLAN_YAML), entries)
     assert kept == entries

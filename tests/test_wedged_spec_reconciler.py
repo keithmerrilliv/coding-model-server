@@ -11,6 +11,7 @@ import pytest
 import yaml
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import planning
 from coding_model_autonomous import settings
 from coding_model_autonomous.models import (
     EventKind, GateStatus, GateType, SpecStatus, TaskStatus,
@@ -248,7 +249,7 @@ def test_a_clarification_and_its_spec_status_are_one_commit(db, monkeypatch):
         questions = ["which repo?"]
 
     with pytest.raises(RuntimeError):
-        d._emit_clarification(db, spec, Clarify())
+        planning._emit_clarification(db, spec, Clarify())
 
     assert db.get_spec(spec.id).status is SpecStatus.EXECUTING
 

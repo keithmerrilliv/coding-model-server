@@ -13,6 +13,7 @@ import time
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import planning
 from coding_model_autonomous.models import SpecStatus
 
 
@@ -60,7 +61,7 @@ def test_slow_spec_does_not_block_other_specs(db, scheduler, monkeypatch):
     gate = _Gate()
     reviewed = []
     monkeypatch.setattr(d, "_process_executing", gate)
-    monkeypatch.setattr(d, "_process_plan_review",
+    monkeypatch.setattr(planning, "_process_plan_review",
                         lambda db, spec: reviewed.append(spec.id))
 
     started = time.monotonic()
@@ -118,7 +119,7 @@ def test_planner_error_still_fails_the_spec(db, scheduler, monkeypatch):
     def boom(db, spec):
         raise RuntimeError("planner blew up")
 
-    monkeypatch.setattr(d, "_process_pending_plan", boom)
+    monkeypatch.setattr(planning, "_process_pending_plan", boom)
     d.tick(db, scheduler)
     assert _wait_for(
         lambda: db.get_spec(spec.id).status is SpecStatus.FAILED), (
@@ -130,14 +131,14 @@ def test_stale_queued_pass_is_skipped(db, monkeypatch):
     decision, cancellation) must not run against the stale snapshot."""
     spec = _spec(db, SpecStatus.PENDING_PLAN)
     calls = []
-    monkeypatch.setattr(d, "_process_pending_plan",
+    monkeypatch.setattr(planning, "_process_pending_plan",
                         lambda db, spec: calls.append(spec.id))
 
     # Simulate the queue delay: the spec was listed as PENDING_PLAN, but by
     # the time the worker runs it an approval moved it to EXECUTING.
     db.update_spec_status(spec.id, SpecStatus.EXECUTING)
     d._run_spec_pass(db, spec.id, SpecStatus.PENDING_PLAN, "planner",
-                     d._process_pending_plan, SpecStatus.FAILED)
+                     planning._process_pending_plan, SpecStatus.FAILED)
 
     assert calls == [], "stale pass ran against a spec that had moved on"
     assert db.get_spec(spec.id).status is SpecStatus.EXECUTING
@@ -149,7 +150,7 @@ def test_inline_tick_without_scheduler_is_synchronous(db, monkeypatch):
     s1 = _spec(db, SpecStatus.PLAN_REVIEW)
     s2 = _spec(db, SpecStatus.EXECUTING)
     order = []
-    monkeypatch.setattr(d, "_process_plan_review",
+    monkeypatch.setattr(planning, "_process_plan_review",
                         lambda db, spec: order.append(("review", spec.id)))
     monkeypatch.setattr(d, "_process_executing",
                         lambda db, spec: order.append(("execute", spec.id)))

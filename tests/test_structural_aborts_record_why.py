@@ -12,6 +12,7 @@ All twelve now go through ``outcome.terminate`` with ``FailureClass.ABORTED``.
 """
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import planning
 from coding_model_autonomous.models import SpecStatus, TaskStatus
 
 
@@ -41,7 +42,7 @@ def test_missing_source_markdown_records_why(db):
     db.spec_dir(spec.id).mkdir(parents=True, exist_ok=True)
     # spec.md deliberately never written
 
-    d._process_pending_plan(db, db.get_spec(spec.id))
+    planning._process_pending_plan(db, db.get_spec(spec.id))
 
     _assert_one_row_saying_why(db, spec.id, phase="source_md", role="planner",
                                detail_has="source markdown missing")
@@ -67,7 +68,7 @@ def test_a_structural_abort_closes_in_flight_tasks(db):
                        title="plan")
     db.update_task_status(t.id, TaskStatus.RUNNING)
 
-    d._process_pending_plan(db, db.get_spec(spec.id))
+    planning._process_pending_plan(db, db.get_spec(spec.id))
 
     assert db.get_spec(spec.id).status is SpecStatus.FAILED
     assert db.get_task(t.id).status is TaskStatus.FAILED
