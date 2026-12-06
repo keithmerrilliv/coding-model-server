@@ -49,6 +49,18 @@ PROTECTED_PATHS = [
     '~/.aws/', '~/.azure/', '~/.kube/', '~/.docker/', '~/.gem/',
     '~/.config/gcloud/', '~/.password-store/',
 
+    # Credentials this host's own tooling keeps. ~/.claude holds the Claude
+    # Code OAuth token (.credentials.json); ~/.config/gh the GitHub token; the
+    # coding-model-* config dirs hold the server/runner .env files and the
+    # delivery deploy keys, which are private SSH keys not named id_*, so the
+    # PROTECTED_FILES basenames do not catch them.
+    '~/.claude/', '~/.config/gh/',
+    '~/.config/coding-model-server/', '~/.config/coding-model-runner/',
+
+    # A directory of dated .env copies. Bare, so it is covered wherever a
+    # deploy chooses to keep one, not only under the config dirs above.
+    'env-backups/',
+
     # Linux browser profiles.
     '~/.mozilla/', '~/.config/google-chrome/', '~/.config/chromium/',
 ]
@@ -60,6 +72,10 @@ PROTECTED_FILES = [
     '.netrc', '_netrc', '.git-credentials', '.npmrc', '.pypirc', '.htpasswd',
     'credentials', 'credentials.db',
 ]
+# Basename prefixes. A backed-up .env (.env.bak-<tag>, .env.bak.<timestamp>)
+# carries the same secrets as the live one, but its name varies per backup, so
+# it cannot be listed in PROTECTED_FILES.
+PROTECTED_FILE_PREFIXES = ['.env.bak']
 
 # Bare-name entries match any path component. Stored casefolded because
 # _is_protected_path folds case on both sides (see the rationale there); these
@@ -126,6 +142,9 @@ def _is_protected_path(filepath):
     for pfile in PROTECTED_FILES:
         if basename == pfile.casefold():
             return True, f"matches protected file '{pfile}'"
+    for prefix in PROTECTED_FILE_PREFIXES:
+        if basename.startswith(prefix.casefold()):
+            return True, f"matches protected file pattern '{prefix}*'"
     return False, ""
 
 
