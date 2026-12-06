@@ -7,7 +7,8 @@
 
 Per spec, from the task database and the resource monitor's CSVs:
 
-* tokens (prompt, completion) and model calls, by role, from `agent_ran`;
+* tokens (prompt, completion) and model calls, by role, from `agent_ran` and
+  the planner's `planner_ran`;
 * model minutes, the sum of those calls' `duration_ms`;
 * wall-clock from submission to the spec's last update, split into model
   calls, waiting at gates someone outside the daemon answered, and the rest
@@ -182,8 +183,9 @@ def spec_cost(conn: sqlite3.Connection, spec_id: str, samples: Optional[Samples]
     model_ms = 0
     by_role: dict[str, dict] = defaultdict(lambda: {"calls": 0, "prompt_tokens": 0,
                                                      "completion_tokens": 0, "model_s": 0.0})
+    # The planner's calls are planner_ran events; every other role's are agent_ran.
     for (payload,) in conn.execute("SELECT payload_json FROM events WHERE spec_id = ? "
-                                   "AND kind = 'agent_ran'", (spec_id,)):
+                                   "AND kind IN ('agent_ran', 'planner_ran')", (spec_id,)):
         p = json.loads(payload or "{}")
         if p.get("model_call") is False:
             continue  # bookkeeping recorded as agent_ran: delivery, guards, context
