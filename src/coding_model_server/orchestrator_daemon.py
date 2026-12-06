@@ -2940,12 +2940,21 @@ def _load_prior_manifest_run(spec_dir, retry_count: int):
         return None
     prior_files: dict = {}
     for e in entries:
+        # manifest.json sits in a workspace the code under test could write,
+        # so its paths get the same traversal and symlink refusals as any
+        # artifact read.
+        try:
+            artifact_path(snap, e.path)
+        except ValueError as exc:
+            logger.warning("targeted retry: prior manifest entry refused: %s", exc)
+            continue
         fp = snap / e.path
-        if fp.is_file():
-            try:
-                prior_files[e.path] = fp.read_text()
-            except OSError:
-                pass
+        if symlink_in_path(snap, e.path) or not fp.is_file():
+            continue
+        try:
+            prior_files[e.path] = read_bytes_nofollow(fp).decode("utf-8")
+        except (OSError, UnicodeDecodeError):
+            pass
     if not entries or not prior_files:
         return None
     return entries, prior_files
