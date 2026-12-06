@@ -14,12 +14,13 @@ from types import SimpleNamespace
 
 import pytest
 
-import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import synthesis_stage
 from coding_model_server.daemon import build_check
 from coding_model_server.daemon import delivery_stage
 from coding_model_server.daemon import core
 from coding_model_autonomous import delivery as dv
 from coding_model_autonomous.models import EventKind, GateType, SpecStatus
+from coding_model_autonomous.retry_policy import _PRESERVE_ON_RETRY
 
 PLAN = "test_strategy:\n  framework: pytest\n  repo: selftest\n"
 
@@ -52,7 +53,7 @@ def _fake_synthesis(db, spec, impl, spec_dir):
     the merged files through the ledger, test them."""
     def run(db_, spec_, task, sdir, framework, opts):
         for path in sdir.iterdir():
-            if path.name in d._PRESERVE_ON_RETRY or path.name == "retry_history":
+            if path.name in _PRESERVE_ON_RETRY or path.name == "retry_history":
                 continue
             shutil.rmtree(path) if path.is_dir() else path.unlink()
         core._write_role_files(db_, spec_, task, sdir,
@@ -66,10 +67,10 @@ def test_delivery_after_a_passing_synthesis_verifies_the_synthesized_files(
         db, env, monkeypatch):
     spec, impl, rev, spec_dir = env
     _earlier_attempt_passed_build_check(db, spec, impl, spec_dir)
-    monkeypatch.setattr(d, "_synthesis_cannot_emit", lambda *a, **k: None)
-    monkeypatch.setattr(d, "_run_synthesis", _fake_synthesis(db, spec, impl, spec_dir))
+    monkeypatch.setattr(synthesis_stage, "_synthesis_cannot_emit", lambda *a, **k: None)
+    monkeypatch.setattr(synthesis_stage, "_run_synthesis", _fake_synthesis(db, spec, impl, spec_dir))
 
-    assert d._synthesize_or_fail(db, spec, db.get_task(impl.id),
+    assert synthesis_stage._synthesize_or_fail(db, spec, db.get_task(impl.id),
                                  db.get_task(rev.id), "rejected") is None
     assert db.list_gates_for_spec(spec.id, GateType.RELEASE_APPROVAL)
 
@@ -99,8 +100,8 @@ def test_a_failed_synthesis_records_nothing(db, env, monkeypatch):
     spec, impl, rev, spec_dir = env
     _earlier_attempt_passed_build_check(db, spec, impl, spec_dir)
     before = delivery_stage._recorded_artifact_hashes(db, spec.id)
-    monkeypatch.setattr(d, "_synthesis_cannot_emit", lambda *a, **k: None)
-    monkeypatch.setattr(d, "_run_synthesis", lambda *a, **k: (False, "1 failed"))
-    assert d._synthesize_or_fail(db, spec, db.get_task(impl.id),
+    monkeypatch.setattr(synthesis_stage, "_synthesis_cannot_emit", lambda *a, **k: None)
+    monkeypatch.setattr(synthesis_stage, "_run_synthesis", lambda *a, **k: (False, "1 failed"))
+    assert synthesis_stage._synthesize_or_fail(db, spec, db.get_task(impl.id),
                                  db.get_task(rev.id), "rejected") is not None
     assert delivery_stage._recorded_artifact_hashes(db, spec.id) == before

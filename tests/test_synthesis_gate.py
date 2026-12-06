@@ -16,7 +16,7 @@ from unittest import mock
 
 import pytest
 
-import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import synthesis_stage
 from coding_model_server.daemon import reviewer_stage
 from coding_model_autonomous import _http
 from coding_model_autonomous import test_runner
@@ -56,8 +56,8 @@ def _run_retry(db, spec, reviewer_task, *, tests_pass, test_output):
     )
     with mock.patch.object(settings, "MAX_RETRIES", 0), \
             mock.patch.object(_http, "call_agent", return_value="raw"), \
-            mock.patch.object(d, "build_synthesis_message", return_value=[]), \
-            mock.patch.object(d, "parse_implementer_response",
+            mock.patch.object(synthesis_stage, "build_synthesis_message", return_value=[]), \
+            mock.patch.object(synthesis_stage, "parse_implementer_response",
                               return_value=synth_result), \
             mock.patch.object(test_runner, "run_tests",
                               return_value=(tests_pass, test_output)):

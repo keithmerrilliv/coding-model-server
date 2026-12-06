@@ -19,7 +19,6 @@ import pytest
 # environment: the seam tier pins every knob it needs below.
 import coding_model_server.config  # noqa: F401  — capture Config before .env
 _env_before = dict(os.environ)
-import coding_model_server.orchestrator_daemon as d  # noqa: E402
 for _k in set(os.environ) - set(_env_before):
     del os.environ[_k]
 os.environ.update(_env_before)
@@ -31,6 +30,8 @@ from seam_fakes import FakeModelServer, FakeRunner  # noqa: E402
 from seam_harness import DAEMON_PATH, DAEMON_STUB  # noqa: E402
 from coding_model_server.daemon import planning
 from coding_model_server.daemon import build_check
+from coding_model_server.daemon import implementer_stage
+from coding_model_server.daemon import synthesis_stage
 
 ROTATION = ["implementer", "deep_implementer", "moe_implementer", "fast_implementer"]
 
@@ -67,7 +68,7 @@ def seam_env(monkeypatch):
     monkeypatch.setattr(settings, "REVIEWER_PARSE_RETRIES", 1)
     monkeypatch.setattr(planner, "PLANNER_PARSE_RETRIES", 1)
     monkeypatch.setattr(planning, "PLAN_VALIDATION_MAX_ROUNDS", 2)
-    monkeypatch.setattr(d, "BUILD_FAILURE_ARCHITECT_THRESHOLD", 1)
+    monkeypatch.setattr(implementer_stage, "BUILD_FAILURE_ARCHITECT_THRESHOLD", 1)
     # DEV-652: the runner-outage requeue is capped by outcome._CAPS now, not
     # by a local constant. NO_VERDICT_CAP is its env-derived fallback and the
     # tier already depends on the shipped 5 (the architect park asserts "x6").
@@ -84,7 +85,7 @@ def seam_env(monkeypatch):
         "reviewer": "reviewer"})
     monkeypatch.setattr(settings, "DESIGN_REVIEW_AGENT", "reviewer")
     monkeypatch.setattr(planner, "PLANNER_AGENT", "dense_architect")
-    monkeypatch.setattr(d, "_SYNTHESIS_AGENT", "synthesizer")
+    monkeypatch.setattr(synthesis_stage, "_SYNTHESIS_AGENT", "synthesizer")
     monkeypatch.setattr(retry_policy, "_IMPLEMENTER_ROTATION", list(ROTATION))
     # Delivery: no remote → skipped, never touches git.
     monkeypatch.delenv("AUTONOMOUS_DELIVERY_REMOTES", raising=False)

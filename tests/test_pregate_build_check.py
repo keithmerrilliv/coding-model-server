@@ -13,7 +13,8 @@ from unittest import mock
 
 import pytest
 
-import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import implementer_stage
+from coding_model_server.daemon import synthesis_stage
 from coding_model_server.daemon import code_generation
 from coding_model_server.daemon import reviewer_stage
 from coding_model_server.daemon import core
@@ -108,7 +109,7 @@ def _run(db, spec, task, spec_dir, *, build_passed, build_output):
                                                            "repo": "centipede"}}), \
          mock.patch.object(reviewer_stage, "_run_tests_with_guard",
                            return_value=(build_passed, build_output)) as run_tests:
-        d._run_implementer(db, spec, task, spec_dir)
+        implementer_stage._run_implementer(db, spec, task, spec_dir)
     return run_tests
 
 
@@ -169,7 +170,7 @@ def test_dispatch_error_does_not_burn_a_retry(db, impl_spec):
                                                            "repo": "centipede"}}), \
          mock.patch.object(reviewer_stage, "_run_tests_with_guard",
                            side_effect=OSError("connection refused")):
-        d._run_implementer(db, spec, task, spec_dir)
+        implementer_stage._run_implementer(db, spec, task, spec_dir)
 
     pending = [g for g in db.list_gates_for_spec(spec.id)
                if g.status is GateStatus.PENDING]
@@ -190,7 +191,7 @@ def test_build_failure_respects_the_retry_budget(db, impl_spec):
     task = db.get_task(task.id)
     assert task.retry_count == settings.MAX_RETRIES
 
-    with mock.patch.object(d, "_synthesize_or_fail", return_value=None) as exhausted:
+    with mock.patch.object(synthesis_stage, "_synthesize_or_fail", return_value=None) as exhausted:
         _run(db, spec, task, spec_dir, build_passed=False,
              build_output=SWIFT_BUILD_FAILURE)
 
@@ -218,7 +219,7 @@ def test_no_test_strategy_skips_the_check_entirely(db, impl_spec):
     with mock.patch.object(code_generation, "_generate_implementation", return_value=result), \
          mock.patch.object(core, "_load_plan", return_value={}), \
          mock.patch.object(reviewer_stage, "_run_tests_with_guard") as run_tests:
-        d._run_implementer(db, spec, task, spec_dir)
+        implementer_stage._run_implementer(db, spec, task, spec_dir)
 
     run_tests.assert_not_called()
     pending = [g for g in db.list_gates_for_spec(spec.id)

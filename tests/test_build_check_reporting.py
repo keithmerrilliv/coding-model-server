@@ -18,7 +18,7 @@ from unittest import mock
 
 import pytest
 
-import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import implementer_stage
 from coding_model_server.daemon import code_generation
 from coding_model_server.daemon import reviewer_stage
 from coding_model_server.daemon import core
@@ -134,7 +134,7 @@ def _run(db, spec, impl, spec_dir, output):
                            return_value={"test_strategy": {"framework": "swift_test",
                                                            "repo": "centipede"}}), \
          mock.patch.object(reviewer_stage, "_run_tests_with_guard", return_value=(False, output)):
-        d._run_implementer(db, spec, db.get_task(impl.id), spec_dir)
+        implementer_stage._run_implementer(db, spec, db.get_task(impl.id), spec_dir)
 
 
 def test_output_is_kept_even_when_no_diagnostic_matched(db, impl_spec):
@@ -176,7 +176,7 @@ def test_a_passing_build_still_keeps_its_output(db, impl_spec):
                            return_value={"test_strategy": {"framework": "swift_test",
                                                            "repo": "centipede"}}), \
          mock.patch.object(reviewer_stage, "_run_tests_with_guard", return_value=(True, passing)):
-        d._run_implementer(db, spec, db.get_task(impl.id), spec_dir)
+        implementer_stage._run_implementer(db, spec, db.get_task(impl.id), spec_dir)
     assert (spec_dir / "build_check_output.txt").is_file()
 
 

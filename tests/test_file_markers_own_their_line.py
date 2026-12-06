@@ -9,6 +9,7 @@ thinking.py, which was then charged as a planned file the model never emitted.
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import implementer_stage
 from coding_model_server.daemon import code_generation
 from coding_model_server.daemon import planning
 from coding_model_server.daemon import core
@@ -213,7 +214,7 @@ def _feedback(db, monkeypatch, anomalies):
     def no_fetch(*a, **k):
         raise RuntimeError("no fetch")
     monkeypatch.setattr(planning, "_spec_context", no_fetch)
-    d._route_missing_planned_outputs(db, spec, task, "# spec", ["b.py"], anomalies)
+    implementer_stage._route_missing_planned_outputs(db, spec, task, "# spec", ["b.py"], anomalies)
     return captured["f"].feedback
 
 

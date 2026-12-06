@@ -51,6 +51,7 @@ from pathlib import Path
 from unittest import mock
 from coding_model_autonomous import _http
 from coding_model_server.daemon import reviewer_stage
+from coding_model_server.daemon import synthesis_stage
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "src"))
@@ -312,7 +313,6 @@ def replay(syn: Synthesis, agent: str, scratch: Path, *,
            prompt_only: bool = False, archive_db: Path = ARCHIVE_DB,
            archive_specs: Path = ARCHIVE_SPECS) -> dict:
     """Replay *syn* through *agent*; return the JSONL row."""
-    import coding_model_server.orchestrator_daemon as d
     from coding_model_server.daemon import core
     from coding_model_autonomous import test_runner
     from coding_model_autonomous.db import Database
@@ -386,7 +386,7 @@ def replay(syn: Synthesis, agent: str, scratch: Path, *,
 
         real_call, real_guard = _http.call_agent, reviewer_stage._run_tests_with_guard
         with ExitStack() as stack:
-            stack.enter_context(mock.patch.object(d, "_SYNTHESIS_AGENT", BUDGET_AGENT))
+            stack.enter_context(mock.patch.object(synthesis_stage, "_SYNTHESIS_AGENT", BUDGET_AGENT))
             stack.enter_context(mock.patch.object(_http, "call_agent", fake_call))
             stack.enter_context(mock.patch.object(reviewer_stage, "_run_tests_with_guard",
                                                   recording_guard))
@@ -406,7 +406,7 @@ def replay(syn: Synthesis, agent: str, scratch: Path, *,
                     lambda root, into, skip=("src/",): _archive_pinned(
                         root, ref, into, "tree", skip=skip)))
             try:
-                passed, _output = d._run_synthesis(
+                passed, _output = synthesis_stage._run_synthesis(
                     db, spec, impl_task, spec_dir, framework, framework_opts)
             except core.SynthesisNoVerdict as exc:
                 if prompt_only and row["calls"]:

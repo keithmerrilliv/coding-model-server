@@ -3,6 +3,7 @@ pollers, artifact-row accumulation, and unbounded event growth."""
 from unittest import mock
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import implementer_stage
 from coding_model_server.daemon import reviewer_stage
 from coding_model_autonomous.models import (
     ArtifactKind,
@@ -59,7 +60,7 @@ def test_start_task_skips_an_already_claimed_task(db):
                           role="implementer", title="t")
     db.claim_task(task.id)  # the other poller got here first
 
-    with mock.patch.object(d, "_run_implementer") as run:
+    with mock.patch.object(implementer_stage, "_run_implementer") as run:
         d._start_task(db, db.get_spec(spec.id), db.get_task(task.id))
     run.assert_not_called()
 

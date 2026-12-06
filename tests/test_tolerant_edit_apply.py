@@ -13,7 +13,7 @@ import json
 import time
 from unittest import mock
 
-import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import implementer_stage
 from coding_model_server.daemon import code_generation
 from coding_model_autonomous import _http
 from coding_model_server.daemon import planning
@@ -312,10 +312,10 @@ def test_event_fields_count_tiers_and_list_nonexact():
     res = ImplementerResult(files=[], raw="", edit_applies=[
         {"path": "a", "block": 1, "tier": "exact", "ratio": 1.0, "line": None},
         {"path": "a", "block": 2, "tier": "fuzzy", "ratio": 0.97, "line": 40}])
-    fields = d._edit_apply_event_fields(res)
+    fields = implementer_stage._edit_apply_event_fields(res)
     assert fields["edit_tiers"] == {"exact": 1, "fuzzy": 1}
     assert [a["block"] for a in fields["edit_applies_nonexact"]] == [2]
-    assert d._edit_apply_event_fields(ImplementerResult(files=[], raw="")) == {}
+    assert implementer_stage._edit_apply_event_fields(ImplementerResult(files=[], raw="")) == {}
 
 
 def test_tolerant_block_is_empty_for_exact_and_describes_the_rest():
@@ -345,7 +345,7 @@ def test_persisted_response_lists_applied_tiers(db):
     spec, task, spec_dir = _spec_with_task(db)
     res = ImplementerResult(files=[("a.py", "x")], raw="raw", edit_applies=[
         {"path": "a.py", "block": 1, "tier": "fuzzy", "ratio": 0.955, "line": 12}])
-    d._persist_implementer_response(spec_dir, task, "deep_implementer", res)
+    implementer_stage._persist_implementer_response(spec_dir, task, "deep_implementer", res)
     text = (spec_dir / "implementer_response.md").read_text()
     assert "## Applied edits" in text
     assert "`a.py` block #1: fuzzy (similarity 0.95) at line 12" in text
@@ -361,7 +361,7 @@ def test_code_review_gate_names_tolerant_applies(db):
     with mock.patch.object(code_generation, "_generate_implementation", return_value=result), \
             mock.patch.object(planning, "_spec_context", return_value=SpecContext.empty("spec")), \
             mock.patch.object(core, "_load_plan", return_value={}):
-        d._run_implementer(db, spec, task, spec_dir)
+        implementer_stage._run_implementer(db, spec, task, spec_dir)
     gates = [g for g in db.list_gates_for_spec(spec.id) if g.gate_type is GateType.CODE_REVIEW]
     assert gates, "no code_review gate opened"
     prompt = gates[-1].prompt_md

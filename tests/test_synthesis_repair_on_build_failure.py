@@ -16,7 +16,7 @@ from unittest import mock
 
 import pytest
 
-import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import synthesis_stage
 from coding_model_autonomous import _http
 from coding_model_autonomous import test_runner
 from coding_model_autonomous.models import SpecStatus
@@ -65,12 +65,12 @@ def _run(db, spec, impl, spec_dir, first_output, *, repair_passes=False,
         return "raw"
 
     with mock.patch.object(_http, "call_agent", side_effect=_agent), \
-         mock.patch.object(d, "build_synthesis_message", return_value=[]), \
-         mock.patch.object(d, "parse_implementer_response", return_value=synth), \
+         mock.patch.object(synthesis_stage, "build_synthesis_message", return_value=[]), \
+         mock.patch.object(synthesis_stage, "parse_implementer_response", return_value=synth), \
          mock.patch.object(test_runner, "run_tests", side_effect=outputs), \
-         mock.patch.object(d, "build_synthesis_repair_message",
+         mock.patch.object(synthesis_stage, "build_synthesis_repair_message",
                            return_value=[]):
-        d._run_synthesis(db, spec, impl, spec_dir, framework, {})
+        synthesis_stage._run_synthesis(db, spec, impl, spec_dir, framework, {})
     # one call synthesises; a second means the repair round ran
     return calls["agent"] >= 2
 
@@ -102,14 +102,14 @@ def test_repair_converting_to_a_pass_is_reported(db, synth_spec):
     spec, impl, spec_dir = synth_spec
     synth = SimpleNamespace(files=[("impl.swift", "struct A {}")])
     with mock.patch.object(_http, "call_agent", return_value="raw"), \
-         mock.patch.object(d, "build_synthesis_message", return_value=[]), \
-         mock.patch.object(d, "parse_implementer_response", return_value=synth), \
+         mock.patch.object(synthesis_stage, "build_synthesis_message", return_value=[]), \
+         mock.patch.object(synthesis_stage, "parse_implementer_response", return_value=synth), \
          mock.patch.object(test_runner, "run_tests",
                            side_effect=[(False, BUILD_FAILURE),
                                         (True, "Executed 20 tests\n20 passed in 1s\n")]), \
-         mock.patch.object(d, "build_synthesis_repair_message",
+         mock.patch.object(synthesis_stage, "build_synthesis_repair_message",
                            return_value=[]):
-        passed, _ = d._run_synthesis(db, spec, impl, spec_dir, "swift_test", {})
+        passed, _ = synthesis_stage._run_synthesis(db, spec, impl, spec_dir, "swift_test", {})
     assert passed is True
 
 

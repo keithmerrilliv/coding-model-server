@@ -15,7 +15,7 @@ no code — the misses were unrecoverable. Now:
 import json
 from unittest import mock
 
-import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import implementer_stage
 from coding_model_server.daemon import code_generation
 from coding_model_autonomous import _http
 from coding_model_server.daemon import planning
@@ -133,7 +133,7 @@ def test_route_records_errors_full_with_complete_search(db):
     spec, task, spec_dir = _spec_with_task(db)
     result = _failed_result()
 
-    d._route_unappliable_edits(db, spec, task, result.apply_errors,
+    implementer_stage._route_unappliable_edits(db, spec, task, result.apply_errors,
                                failures=result.apply_failures)
 
     payload = _latest_agent_ran(db, spec.id)
@@ -147,7 +147,7 @@ def test_route_records_errors_full_with_complete_search(db):
 
 def test_route_without_failures_keeps_the_old_payload_shape(db):
     spec, task, spec_dir = _spec_with_task(db)
-    d._route_unappliable_edits(db, spec, task, ["`src/app.py`: edit block #1: x"])
+    implementer_stage._route_unappliable_edits(db, spec, task, ["`src/app.py`: edit block #1: x"])
     assert "errors_full" not in _latest_agent_ran(db, spec.id)
 
 
@@ -155,7 +155,7 @@ def test_persisted_response_holds_full_search_and_verbatim_raw(db):
     spec, task, spec_dir = _spec_with_task(db)
     result = _failed_result()
 
-    d._persist_implementer_response(spec_dir, task, "deep_implementer", result,
+    implementer_stage._persist_implementer_response(spec_dir, task, "deep_implementer", result,
                                     {"prompt_tokens": 7, "truncated": False})
 
     text = (spec_dir / "implementer_response.md").read_text()
@@ -163,13 +163,13 @@ def test_persisted_response_holds_full_search_and_verbatim_raw(db):
     assert "- prompt_tokens: 7" in text
     assert "SEARCH (complete, 8 line(s)):" in text
     assert LONG_ANCHOR in text
-    head, raw = text.split(d._RAW_RESPONSE_DELIMITER + "\n", 1)
+    head, raw = text.split(implementer_stage._RAW_RESPONSE_DELIMITER + "\n", 1)
     assert raw == EDIT_WITH_LONG_ANCHOR          # byte-for-byte, no fences
 
 
 def test_parse_error_response_is_persisted_too(db):
     spec, task, spec_dir = _spec_with_task(db)
-    d._persist_implementer_response(spec_dir, task, "implementer",
+    implementer_stage._persist_implementer_response(spec_dir, task, "implementer",
                                     ParseError("No blocks found", "just prose"))
     text = (spec_dir / "implementer_response.md").read_text()
     assert "- result: ParseError" in text
@@ -181,14 +181,14 @@ def test_persist_never_raises(tmp_path):
     blocker = tmp_path / "not_a_dir"
     blocker.write_text("")           # a file where the workspace should be
     task = mock.Mock(retry_count=0)
-    d._persist_implementer_response(blocker, task, "x", _failed_result())
+    implementer_stage._persist_implementer_response(blocker, task, "x", _failed_result())
 
 
 def test_run_implementer_writes_the_response_and_cleanup_snapshots_it(db):
     spec, task, spec_dir = _spec_with_task(db)
     with mock.patch.object(code_generation, "_generate_implementation",
                            return_value=_failed_result()):
-        d._run_implementer(db, spec, task, spec_dir)
+        implementer_stage._run_implementer(db, spec, task, spec_dir)
 
     # Attempt 0 refused → rotated, and the response is on disk at the root.
     assert db.get_task(task.id).status is TaskStatus.PENDING
@@ -230,7 +230,7 @@ def test_persisted_header_names_the_agent_the_call_went_to(db):
     with mock.patch.object(code_generation, "_generate_implementation", side_effect=generate), \
             mock.patch.object(retry_policy, "_rotation_pick",
                               return_value="fast_implementer"):
-        d._run_implementer(db, spec, task, spec_dir)
+        implementer_stage._run_implementer(db, spec, task, spec_dir)
 
     text = (spec_dir / "implementer_response.md").read_text()
     assert "- agent: deep_implementer" in text

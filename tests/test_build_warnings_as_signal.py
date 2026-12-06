@@ -17,6 +17,8 @@ from unittest import mock
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import implementer_stage
+from coding_model_server.daemon import synthesis_stage
 from coding_model_server.daemon import code_generation
 from coding_model_server.daemon import build_check
 from coding_model_server.daemon import reviewer_stage
@@ -202,7 +204,7 @@ def _run(db, spec, task, spec_dir, *, build_passed, build_output,
          mock.patch.object(d.test_runner, "fetch_repo_files", return_value=([], [])), \
          mock.patch.object(reviewer_stage, "_run_tests_with_guard",
                            return_value=(build_passed, build_output)):
-        d._run_implementer(db, spec, task, spec_dir)
+        implementer_stage._run_implementer(db, spec, task, spec_dir)
 
 
 def test_run9_build_is_rejected_before_a_human_sees_it(db, impl_spec):
@@ -345,14 +347,14 @@ def _synth(db, spec, impl, spec_dir, first_output, *, opts=None):
 
     repair_builder = mock.MagicMock(return_value=[])
     with mock.patch.object(_http, "call_agent", side_effect=_agent), \
-         mock.patch.object(d, "build_synthesis_message", return_value=[]), \
-         mock.patch.object(d, "parse_implementer_response", return_value=synth), \
+         mock.patch.object(synthesis_stage, "build_synthesis_message", return_value=[]), \
+         mock.patch.object(synthesis_stage, "parse_implementer_response", return_value=synth), \
          mock.patch.object(test_runner, "run_tests",
                            side_effect=[(False, first_output),
                                         (False, first_output)]), \
-         mock.patch.object(d, "build_synthesis_repair_message",
+         mock.patch.object(synthesis_stage, "build_synthesis_repair_message",
                            repair_builder):
-        d._run_synthesis(db, spec, impl, spec_dir, "swift_test", opts or {})
+        synthesis_stage._run_synthesis(db, spec, impl, spec_dir, "swift_test", opts or {})
     repaired = calls["agent"] >= 2
     kwargs = repair_builder.call_args.kwargs if repair_builder.call_args else None
     return repaired, kwargs
@@ -379,7 +381,7 @@ def test_run9_output_now_takes_the_warning_path(db, synth_spec):
     interesting thing about this fixture is that it *used* to go the other way.
     """
     spec, impl, spec_dir = synth_spec
-    assert d._attributed_diagnostics(RUN9_TRAP_BUILD) == []
+    assert synthesis_stage._attributed_diagnostics(RUN9_TRAP_BUILD) == []
     assert reviewer_stage._detect_test_process_crash(RUN9_TRAP_BUILD) is not None
     repaired, kwargs = _synth(db, spec, impl, spec_dir, RUN9_TRAP_BUILD)
     assert repaired is True

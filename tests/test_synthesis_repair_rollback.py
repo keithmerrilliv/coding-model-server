@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 from coding_model_autonomous import executor
-from coding_model_server import orchestrator_daemon as od
+from coding_model_server.daemon import synthesis_stage
 from coding_model_server.daemon import reviewer_stage
 from coding_model_server.daemon import build_feedback
 
@@ -60,11 +60,11 @@ def test_counting_occurrences_not_classes_is_what_catches_run_8():
     that is not: a dropped import whose errors all repeat one message is the
     common case, and it is why the guard counts occurrences.
     """
-    assert len(od._attributed_diagnostics(PRE)) == 3
-    assert len(od._attributed_diagnostics(WORSE)) == 5   # more diagnostics
+    assert len(synthesis_stage._attributed_diagnostics(PRE)) == 3
+    assert len(synthesis_stage._attributed_diagnostics(WORSE)) == 5   # more diagnostics
     assert len(build_feedback._diagnostic_messages(WORSE)) == 2      # ...but fewer classes
     assert len(build_feedback._diagnostic_messages(PRE)) == 3
-    assert len(od._attributed_diagnostics(BETTER)) == 1
+    assert len(synthesis_stage._attributed_diagnostics(BETTER)) == 1
 
 
 def _write(spec_dir: Path, rel: str, content: str) -> None:
@@ -119,7 +119,7 @@ def _run_repair_tail(tmp_path, monkeypatch, repair_output, files_before,
     for rel, _ in repair_files:
         target = executor.artifact_path(tmp_path, rel)
         pre_state[rel] = target.read_text() if target.is_file() else None
-    pre_diags = od._attributed_diagnostics(PRE)
+    pre_diags = synthesis_stage._attributed_diagnostics(PRE)
 
     # Mirror of the production tail; kept in this shape so the assertions below
     # describe the decision, not the plumbing around it.
@@ -127,7 +127,7 @@ def _run_repair_tail(tmp_path, monkeypatch, repair_output, files_before,
         _write(tmp_path, rel, content)
     passed, out = fake_guard(None, tmp_path, None, None, output_label="",
                              fail_log="")
-    post_diags = od._attributed_diagnostics(out)
+    post_diags = synthesis_stage._attributed_diagnostics(out)
     improved = passed or len(post_diags) < len(pre_diags)
     if not improved:
         for rel, previous in pre_state.items():
@@ -233,7 +233,7 @@ def _diags(n):
 
 def test_run10_shape_is_now_rolled_back():
     """8 -> 7 with a Field collision: the count says keep, the rule says no."""
-    improved, poisoned = od._repair_verdict(
+    improved, poisoned = synthesis_stage._repair_verdict(
         False, _diags(8), _diags(7),
         ["invalid redeclaration of 'Field'",
          "ambiguous use of 'columns'", "ambiguous use of 'rows'"],
@@ -245,7 +245,7 @@ def test_run10_shape_is_now_rolled_back():
 def test_the_12_to_1_case_is_still_kept():
     """The reason this ticket rejected 'veto any new class' in the first
     place. Its new class is about ordinary generated code, not the scaffold."""
-    improved, poisoned = od._repair_verdict(
+    improved, poisoned = synthesis_stage._repair_verdict(
         False, _diags(12), _diags(1), ["cannot find 'Widget' in scope"],
         PROTECTED)
     assert improved is True
@@ -254,13 +254,13 @@ def test_the_12_to_1_case_is_still_kept():
 
 def test_a_passing_repair_is_kept_even_with_a_collision():
     """If the suite passes, the build plainly compiled — nothing to veto."""
-    improved, _ = od._repair_verdict(
+    improved, _ = synthesis_stage._repair_verdict(
         True, _diags(3), [], ["invalid redeclaration of 'Field'"], PROTECTED)
     assert improved is True
 
 
 def test_no_protected_files_leaves_the_old_rule_intact():
-    improved, poisoned = od._repair_verdict(
+    improved, poisoned = synthesis_stage._repair_verdict(
         False, _diags(8), _diags(7), ["invalid redeclaration of 'Field'"], [])
     assert improved is True
     assert poisoned == []
@@ -269,7 +269,7 @@ def test_no_protected_files_leaves_the_old_rule_intact():
 def test_a_protected_symbol_mentioned_in_an_OLD_class_does_not_veto():
     """Only classes the repair INTRODUCED can condemn it; a pre-existing
     Field error that the repair inherited is not its fault."""
-    improved, poisoned = od._repair_verdict(
+    improved, poisoned = synthesis_stage._repair_verdict(
         False, _diags(8), _diags(7), [], PROTECTED)
     assert improved is True
     assert poisoned == []
@@ -277,7 +277,7 @@ def test_a_protected_symbol_mentioned_in_an_OLD_class_does_not_veto():
 
 def test_substring_matches_do_not_veto():
     """`Fieldset` is not `Field`; word-boundary matching keeps this narrow."""
-    improved, poisoned = od._repair_verdict(
+    improved, poisoned = synthesis_stage._repair_verdict(
         False, _diags(8), _diags(7), ["cannot find 'Fieldset' in scope"],
         PROTECTED)
     assert improved is True
@@ -285,7 +285,7 @@ def test_substring_matches_do_not_veto():
 
 
 def test_equal_count_still_rolls_back_regardless():
-    improved, poisoned = od._repair_verdict(
+    improved, poisoned = synthesis_stage._repair_verdict(
         False, _diags(5), _diags(5), [], PROTECTED)
     assert improved is False
     assert poisoned == []

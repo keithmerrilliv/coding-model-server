@@ -17,7 +17,7 @@ from unittest import mock
 
 import pytest
 
-import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import implementer_stage
 from coding_model_server.daemon import code_generation
 from coding_model_server.daemon import reviewer_stage
 from coding_model_server.daemon import core
@@ -182,7 +182,7 @@ def _run(db, spec, task, spec_dir, *, build_passed, build_output):
                                                            "repo": "centipede"}}), \
          mock.patch.object(reviewer_stage, "_run_tests_with_guard",
                            return_value=(build_passed, build_output)):
-        d._run_implementer(db, spec, task, spec_dir)
+        implementer_stage._run_implementer(db, spec, task, spec_dir)
 
 
 def test_run9_now_reaches_the_dev547_warning_path(db, impl_spec):

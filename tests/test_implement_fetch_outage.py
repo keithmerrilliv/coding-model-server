@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import implementer_stage
 from coding_model_server.daemon import build_check
 from coding_model_server.daemon import planning
 from coding_model_server.daemon import core
@@ -69,7 +70,7 @@ class TestFetchRaisesOnOutage:
             d.test_runner, "fetch_repo_files",
             lambda repo, paths, base_ref="HEAD", timeout=30:
             ([], [TRANSPORT_PROBLEM]))
-        with pytest.raises(d.RunnerOutageAtImplement):
+        with pytest.raises(implementer_stage.RunnerOutageAtImplement):
             _ctx_files(self._spec(), TABLE)
 
     def test_per_path_problems_degrade_soft(self, monkeypatch):

@@ -15,6 +15,7 @@ writing.
 from unittest import mock
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import implementer_stage
 from coding_model_server.daemon import code_generation
 from coding_model_server.daemon import reviewer_stage
 from coding_model_server.daemon import core
@@ -116,7 +117,7 @@ def _run_implementer(db, *, emitted, protected):
          mock.patch.object(d.test_runner, "fetch_repo_files", return_value=([], [])), \
          mock.patch.object(reviewer_stage, "_run_tests_with_guard",
                            return_value=(True, "Executed 2 tests")):
-        d._run_implementer(db, db.get_spec(spec.id), db.get_task(task.id), spec_dir)
+        implementer_stage._run_implementer(db, db.get_spec(spec.id), db.get_task(task.id), spec_dir)
 
     pending = [g for g in db.list_gates_for_spec(spec.id)
                if g.status is GateStatus.PENDING]

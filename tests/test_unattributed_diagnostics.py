@@ -8,7 +8,7 @@ files reporting "cannot find 'World' in scope" because the module was never
 produced. Seven attempts rewrote test files while the actual defect sat
 untouched in the sources.
 """
-import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import implementer_stage
 from coding_model_server.daemon import code_generation
 from coding_model_server.daemon import reviewer_stage
 from coding_model_server.daemon import core
@@ -48,7 +48,7 @@ def test_empty_output_has_none():
 
 
 def test_note_warns_that_located_errors_may_be_consequences():
-    note = d._diagnostic_completeness_note(REAL_OUTPUT)
+    note = implementer_stage._diagnostic_completeness_note(REAL_OUTPUT)
     assert "INCOMPLETE DIAGNOSTICS" in note
     assert "emit-module command failed" in note
     # The actionable steer: do not chase the test files.
@@ -58,7 +58,7 @@ def test_note_warns_that_located_errors_may_be_consequences():
 
 
 def test_note_when_nothing_is_located_at_all():
-    note = d._diagnostic_completeness_note("error: something broke\n")
+    note = implementer_stage._diagnostic_completeness_note("error: something broke\n")
     assert "INCOMPLETE DIAGNOSTICS" in note
     assert "failing file is unknown" in note
     assert "consequences" not in note
@@ -66,8 +66,8 @@ def test_note_when_nothing_is_located_at_all():
 
 def test_clean_output_produces_no_note():
     located = "/x/Foo.swift:3:5: error: cannot find 'Bar' in scope\n"
-    assert d._diagnostic_completeness_note(located) == ""
-    assert d._diagnostic_completeness_note("") == ""
+    assert implementer_stage._diagnostic_completeness_note(located) == ""
+    assert implementer_stage._diagnostic_completeness_note("") == ""
 
 
 def test_note_is_prepended_to_the_retry_feedback(tmp_path, monkeypatch):
@@ -95,7 +95,7 @@ def test_note_is_prepended_to_the_retry_feedback(tmp_path, monkeypatch):
                                                                "repo": "centipede"}}), \
              mock.patch.object(reviewer_stage, "_run_tests_with_guard",
                                return_value=(False, REAL_OUTPUT)):
-            d._run_implementer(db, db.get_spec(spec.id), db.get_task(task.id), spec_dir)
+            implementer_stage._run_implementer(db, db.get_spec(spec.id), db.get_task(task.id), spec_dir)
 
         rejected = [g for g in db.list_gates_for_spec(spec.id)
                     if g.status is GateStatus.REJECTED]

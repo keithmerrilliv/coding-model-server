@@ -5,11 +5,9 @@ model at 160K, then 192K, instead of being refused (DEV-927). Which architect
 runs stays an eval decision: the fallbacks are the same weights, prompt and
 reasoning effort, only a longer window with more FFN blocks on the CPU.
 """
-from pathlib import Path
 
 import pytest
 
-import coding_model_server.orchestrator_daemon as d
 from coding_model_server.daemon import budgeting
 from coding_model_autonomous import context as ctx
 from coding_model_autonomous import settings
@@ -62,10 +60,12 @@ def test_beyond_192k_the_refusal_still_stands():
         _budget(900_000)
 
 
-def test_the_daemon_file_itself_now_reaches_an_architect():
-    src = Path(d.__file__).read_text()
+def test_a_file_the_size_of_the_pre_split_daemon_reaches_an_architect():
+    """orchestrator_daemon.py was ~370K characters before DEV-1007 split it,
+    the file that motivated the fallback; a file that size must now reach an
+    architect whole instead of being refused."""
     sections = [ctx.Section(ctx.SECTION_EDITABLE,
-                            [("src/coding_model_server/orchestrator_daemon.py", src)],
+                            [("src/big_module.py", "x" * 370_000)],
                             settings.EXISTING_FILES_MAX_CHARS)]
     alloc = budgeting._prompt_budget("spec_t", "architect", fixed_chars=20_000,
                              completion_tokens=8_000, agent="qwen38_architect",

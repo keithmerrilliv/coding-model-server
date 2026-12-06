@@ -14,6 +14,7 @@ from unittest import mock
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import implementer_stage
 from coding_model_server.daemon import code_generation
 from coding_model_server.daemon import reviewer_stage
 from coding_model_server.daemon import core
@@ -57,7 +58,7 @@ def _prior_build_failure(db, spec_id, notes):
 def test_first_build_failure_stays_with_the_implementer(db, spec_with_roles):
     """One failure is not evidence of an upstream fault."""
     spec, arch, impl, spec_dir = spec_with_roles
-    routed = d._route_build_failure_to_architect(
+    routed = implementer_stage._route_build_failure_to_architect(
         db, spec, impl, spec_dir, f"## does not compile\n{DIAG}", DIAG)
     assert routed is False
     assert db.get_task(arch.id).retry_count == 0
@@ -68,7 +69,7 @@ def test_repeated_identical_failure_goes_to_the_architect(db, spec_with_roles):
     notes = f"## does not compile\n{DIAG}"
     _prior_build_failure(db, spec.id, notes)
 
-    routed = d._route_build_failure_to_architect(db, spec, impl, spec_dir,
+    routed = implementer_stage._route_build_failure_to_architect(db, spec, impl, spec_dir,
                                                  notes, DIAG)
     assert routed is True
     # architect re-engaged with the diagnostics as design feedback
@@ -95,7 +96,7 @@ def test_the_architect_charge_reaches_the_classifier_stream(db, spec_with_roles)
     notes = f"## does not compile\n{DIAG}"
     _prior_build_failure(db, spec.id, notes)
 
-    assert d._route_build_failure_to_architect(db, spec, impl, spec_dir,
+    assert implementer_stage._route_build_failure_to_architect(db, spec, impl, spec_dir,
                                                notes, DIAG) is True
 
     # DEV-631: the prior build failure is itself a row in this stream now
@@ -121,7 +122,7 @@ def test_the_implementers_budget_is_not_charged(db, spec_with_roles):
     _prior_build_failure(db, spec.id, notes)
     before = db.get_task(impl.id).retry_count
 
-    d._route_build_failure_to_architect(db, spec, impl, spec_dir, notes, DIAG)
+    implementer_stage._route_build_failure_to_architect(db, spec, impl, spec_dir, notes, DIAG)
 
     assert db.get_task(impl.id).retry_count == before
     assert db.get_task(impl.id).status is TaskStatus.PENDING
@@ -130,7 +131,7 @@ def test_the_implementers_budget_is_not_charged(db, spec_with_roles):
 def test_a_different_diagnostic_is_progress_and_stays_local(db, spec_with_roles):
     spec, arch, impl, spec_dir = spec_with_roles
     _prior_build_failure(db, spec.id, "## does not compile\nA.swift:1:1: error: alpha")
-    routed = d._route_build_failure_to_architect(
+    routed = implementer_stage._route_build_failure_to_architect(
         db, spec, impl, spec_dir, "## does not compile\nB.swift:2:2: error: beta",
         "B.swift:2:2: error: beta")
     assert routed is False
@@ -144,7 +145,7 @@ def test_an_exhausted_architect_does_not_loop(db, spec_with_roles):
     notes = f"## does not compile\n{DIAG}"
     _prior_build_failure(db, spec.id, notes)
 
-    routed = d._route_build_failure_to_architect(db, spec, impl, spec_dir,
+    routed = implementer_stage._route_build_failure_to_architect(db, spec, impl, spec_dir,
                                                  notes, DIAG)
     assert routed is False
     assert db.get_task(arch.id).retry_count == settings.MAX_RETRIES
@@ -159,7 +160,7 @@ def test_no_architect_task_is_handled(db):
     spec_dir.mkdir(parents=True, exist_ok=True)
     notes = f"## does not compile\n{DIAG}"
     _prior_build_failure(db, spec.id, notes)
-    assert d._route_build_failure_to_architect(
+    assert implementer_stage._route_build_failure_to_architect(
         db, spec, db.get_task(impl.id), spec_dir, notes, DIAG) is False
 
 
@@ -183,7 +184,7 @@ def test_run_implementer_routes_upstream_instead_of_rotating(db, spec_with_roles
                                                            "repo": "centipede"}}), \
          mock.patch.object(reviewer_stage, "_run_tests_with_guard",
                            return_value=(False, build_out)):
-        d._run_implementer(db, spec, db.get_task(impl.id), spec_dir)
+        implementer_stage._run_implementer(db, spec, db.get_task(impl.id), spec_dir)
 
     assert db.get_task(arch.id).status is TaskStatus.PENDING
     assert db.get_task(arch.id).retry_count == 1

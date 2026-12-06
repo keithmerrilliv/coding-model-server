@@ -11,6 +11,7 @@ import pytest
 import requests
 
 import coding_model_server.orchestrator_daemon as d
+from coding_model_server.daemon import implementer_stage
 from coding_model_server.daemon import code_generation
 from coding_model_server.daemon import budgeting
 from coding_model_autonomous import settings
@@ -120,7 +121,7 @@ def test_http_refusal_is_no_verdict(db, monkeypatch):
     spec, task, spec_dir = _spec_with_task(db)
     monkeypatch.setattr(code_generation, "_generate_implementation", _boom)
 
-    d._run_implementer(db, db.get_spec(spec.id), db.get_task(task.id), spec_dir)
+    implementer_stage._run_implementer(db, db.get_spec(spec.id), db.get_task(task.id), spec_dir)
 
     after = db.get_task(task.id)
     assert after.status == TaskStatus.PENDING
@@ -141,7 +142,7 @@ def test_refusal_with_exhausted_budget_still_does_not_fail(db, monkeypatch):
         db.increment_task_retry(task.id)
     monkeypatch.setattr(code_generation, "_generate_implementation", _boom)
 
-    d._run_implementer(db, db.get_spec(spec.id), db.get_task(task.id), spec_dir)
+    implementer_stage._run_implementer(db, db.get_spec(spec.id), db.get_task(task.id), spec_dir)
 
     assert db.get_task(task.id).status == TaskStatus.PENDING
     assert db.get_task(task.id).retry_count == settings.MAX_RETRIES

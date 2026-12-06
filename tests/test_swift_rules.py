@@ -10,6 +10,7 @@ from coding_model_autonomous.languages.swift import rules as sr
 from coding_model_autonomous import citations, languages
 from coding_model_autonomous import diagnostics as dg
 from coding_model_autonomous import executor
+from coding_model_server.daemon import implementer_stage
 
 WT = "/Users/km4/Library/Caches/coding-model-runner/worktrees/spec_a8b7c3e5-fef2fc96"
 ESC = "\x1b[1;31m"
@@ -216,10 +217,9 @@ def test_implementer_build_failure_note_carries_hints_and_a_located_headline():
     """DEV-778 + DEV-768: run 48's shape — the raw output is coloured, the bare
     `error: SwiftCompile … failed` line comes first, and the real
     `path:line:col: error:` sits further down."""
-    import coding_model_server.orchestrator_daemon as d
     raw = ("error: SwiftCompile normal arm64 /w/Sources/CentipedeRender/OffscreenRenderer.swift "
            "failed with a nonzero exit code\n" + RUN49_NIL + "error: Build failed\n")
-    note = d._build_failure_feedback(
+    note = implementer_stage._build_failure_feedback(
         raw, "SwiftCompile normal arm64 … failed with a nonzero exit code",
         "swift_test", ["Sources/CentipedeRender/OffscreenRenderer.swift"])
     assert "First compiler diagnostic:\n\n    Sources/CentipedeRender/OffscreenRenderer.swift:158: error: 'nil'" in note
@@ -229,7 +229,7 @@ def test_implementer_build_failure_note_carries_hints_and_a_located_headline():
     assert "\x1b[" not in note                                    # nothing coloured survives
     # No located diagnostic at all: the headline falls back to build_reason and
     # the cited section is absent — a non-Swift or emit-module-only failure.
-    bare = d._build_failure_feedback("error: emit-module command failed\n",
+    bare = implementer_stage._build_failure_feedback("error: emit-module command failed\n",
                                      "emit-module command failed", "swift_test", [])
     assert "First compiler diagnostic:\n\n    emit-module command failed" in bare
     assert "## Cited locations" not in bare
