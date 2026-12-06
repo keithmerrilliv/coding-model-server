@@ -19,7 +19,11 @@
 #
 # coding-model-monitor is skipped by default: the repo version runs as the invoking
 # user (not root), which needs an ACL on /sys/class/powercap/.../energy_uj for
-# RAPL power reads. Pass SYNC_MONITOR=1 once that ACL is in place.
+# RAPL power reads. Pass SYNC_MONITOR=1 once that ACL is in place; the monitor
+# is then restarted along with the rest.
+#
+# Exits non-zero when any unit kept its old PID, when /health never answered
+# OK, or when the dashboard build failed (the services are restarted anyway).
 #
 set -euo pipefail
 
@@ -45,7 +49,9 @@ RESTART_ONLY=0
 # stale bundle is exactly how the HealthCard clock-skew fix sat undeployed and
 # kept rendering "-1s" long after it was committed. Non-fatal by design: a
 # dashboard build failure must not block the server/orchestrator restart, so it
-# warns loudly and leaves the last good dist in place.
+# warns loudly and leaves the last good dist in place — and the run still exits
+# non-zero at the end, because a stale bundle is a deploy that did not land.
+DASHBOARD_BUILD_FAILED=0
 build_dashboard() {
   local dir="${REPO}/dashboard"
   [[ -d "${dir}" ]] || return 0
@@ -70,6 +76,7 @@ build_dashboard() {
     echo "    + dashboard rebuilt"
   else
     echo "    !! dashboard build FAILED — serving the previous dist; fix the build and re-run"
+    DASHBOARD_BUILD_FAILED=1
   fi
   return 0
 }
@@ -192,17 +199,23 @@ fi
 build_dashboard
 
 # Restart in dependency order: server (owns the GPU + inference) -> orchestrator
-# (calls the server) -> dashboard (polls it). Only restart what we manage.
+# (calls the server) -> dashboard (polls it). Only restart what we manage. A
+# monitor unit synced above is restarted too, or its new unit file would only
+# take effect at the next reboot.
+RESTART_UNITS=(coding-model-server coding-model-orchestrator coding-model-dashboard)
+if [[ "${RESTART_ONLY}" != "1" && "${SYNC_MONITOR:-0}" == "1" ]]; then
+  RESTART_UNITS+=(coding-model-monitor)
+fi
 # Capture every unit's PID first: it lets the /health poll tell a freshly
 # started server from a still-draining old one (which keeps answering /health),
 # and it is how the status block proves each restart actually happened.
 declare -A OLD_PIDS
-for s in coding-model-server coding-model-orchestrator coding-model-dashboard; do
+for s in "${RESTART_UNITS[@]}"; do
   OLD_PIDS["${s}"]="$(systemctl show -p MainPID --value "${s}" 2>/dev/null || echo 0)"
 done
 OLD_SERVER_PID="${OLD_PIDS[coding-model-server]}"
 echo "==> Restarting services (non-blocking; readiness confirmed by the /health poll below)"
-for s in coding-model-server coding-model-orchestrator coding-model-dashboard; do
+for s in "${RESTART_UNITS[@]}"; do
   printf '    restarting %s ...\n' "${s}"
   # --no-block skips waiting for the graceful SIGTERM drain (up to the unit's
   # TimeoutStopSec) to COMPLETE. The enqueue itself is still a D-Bus round-trip
@@ -276,7 +289,7 @@ fi
 # did not change is a FAILED deploy and must be loud, and fatal.
 echo "==> Status (by MainPID — a restart that didn't take keeps the old PID)"
 FAILED_UNITS=()
-for s in coding-model-server coding-model-orchestrator coding-model-dashboard; do
+for s in "${RESTART_UNITS[@]}"; do
   old="${OLD_PIDS[${s}]:-0}"
   new=""
   # --no-block means the restart may still be in flight; give it a grace window.
@@ -285,7 +298,9 @@ for s in coding-model-server coding-model-orchestrator coding-model-dashboard; d
     [[ "${new}" != "0" && "${new}" != "${old}" ]] && break
     sleep 2
   done
-  state="$(systemctl is-active "${s}")"
+  # is-active exits non-zero for activating/failed units but still prints the
+  # state; under set -e that would abort before the NOT RESTARTED report.
+  state="$(systemctl is-active "${s}" || true)"
   if [[ "${new}" != "0" && "${new}" != "${old}" ]]; then
     printf "    %-26s %-10s restarted (PID %s -> %s)\n" "${s}" "${state}" "${old}" "${new}"
   else
@@ -313,3 +328,21 @@ if [[ "${RESTART_ONLY}" != "1" ]]; then
   echo "Backups in ${BACKUP}"
   echo "  restore: cp ${BACKUP}/<unit> ${UNIT_DIR}/ && systemctl daemon-reload"
 fi
+
+# A new PID that never answered /health is a server that restarted into a
+# crash loop or a hang; that is not a successful deploy either.
+RC=0
+if [[ "${ok}" != "1" ]]; then
+  echo
+  echo "!! The server restarted but /health never answered OK — this deploy did NOT take."
+  echo "   Check: journalctl -u coding-model-server -n 50"
+  RC=1
+fi
+
+if [[ "${DASHBOARD_BUILD_FAILED}" == "1" ]]; then
+  echo
+  echo "!! Services restarted, but the dashboard build FAILED: the browser is still"
+  echo "   served the previous dashboard/dist. Fix the build and re-run."
+  RC=1
+fi
+exit "${RC}"

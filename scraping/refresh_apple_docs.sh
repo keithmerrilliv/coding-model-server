@@ -87,39 +87,20 @@ fi
 INGEST_BATCH="apple-docs-$(date +%Y-%m-%d)" \
   "$PY" "$SCRIPT_DIR/scrape_apple_docs_json.py" \
     --out "$WORK" --delay 0.3 --skip-stubs "${CAPS[@]}"
-echo "=== crawl rc=$? at $(date '+%T') ==="
+CRAWL_RC=$?
+echo "=== crawl rc=$CRAWL_RC at $(date '+%T') ==="
 
 # ── sanity gate ──────────────────────────────────────────────────────────────
 # Compare this harvest against the last published one, per framework. A
-# framework that collapses is not ingested; if MANY collapse, treat it as a
-# schema break and publish nothing.
-GATE="$("$PY" - "$WORK" "$STAMP" "$MIN_RATIO" <<'PYEOF'
-import json, sys, pathlib
-work, stamp_path, min_ratio = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2]), float(sys.argv[3])
-counts = {}
-for f in sorted(work.glob("*.jsonl")):
-    counts[f.stem] = sum(1 for _ in f.open())
-prev = {}
-if stamp_path.exists():
-    prev = json.loads(stamp_path.read_text()).get("counts", {})
-ok, skip = [], []
-for fw, n in counts.items():
-    p = prev.get(fw)
-    if p and n < p * min_ratio:
-        skip.append(f"{fw}({n} vs {p})")
-    elif n == 0:
-        skip.append(f"{fw}(empty)")
-    else:
-        ok.append(fw)
-verdict = "ABORT" if (prev and len(skip) > len(ok)) else "OK"
-print(json.dumps({"verdict": verdict, "publish": ok, "skip": skip, "counts": counts}))
-PYEOF
-)"
+# framework that collapses is not ingested; a failed crawl, an empty harvest,
+# or MANY collapses is treated as a break and publishes nothing. The rules
+# live in apple_docs_gate.py, where they are unit-tested.
+GATE="$("$PY" "$SCRIPT_DIR/apple_docs_gate.py" gate "$WORK" "$STAMP" "$MIN_RATIO" "$CRAWL_RC")"
 VERDICT="$(echo "$GATE" | "$PY" -c 'import json,sys;print(json.load(sys.stdin)["verdict"])')"
 echo "  gate: $GATE"
 
-if [ "$VERDICT" = "ABORT" ]; then
-  echo "!! most frameworks collapsed vs the last run — treating as a schema break."
+if [ "$VERDICT" != "OK" ]; then
+  echo "!! gate refused this harvest: $(echo "$GATE" | "$PY" -c 'import json,sys;print("; ".join(json.load(sys.stdin)["reasons"]))')"
   echo "!! RAG left untouched. Inspect $WORK before re-running."
   exit 3
 fi
@@ -127,6 +108,7 @@ fi
 # ── publish: replace each framework in place ─────────────────────────────────
 PUBLISH="$(echo "$GATE" | "$PY" -c 'import json,sys;print(" ".join(json.load(sys.stdin)["publish"]))')"
 RC=0
+PUBLISHED=()
 for FW in $PUBLISH; do
   DEL="$(curl -s -o /dev/null -w '%{http_code}' --max-time 60 \
         -H "X-Admin-Key: $KEY" -H 'Content-Type: application/json' \
@@ -138,18 +120,31 @@ for FW in $PUBLISH; do
     echo "!! delete $FW returned HTTP $DEL — refusing to append; skipping"
     RC=4; continue
   fi
-  ADMIN_API_KEY="$KEY" "$PY" "$SCRIPT_DIR/ingest_apple_docs_json.py" \
-      --server "$SERVER" --port "$PORT" "$WORK/$FW.jsonl" || RC=5
+  if ADMIN_API_KEY="$KEY" "$PY" "$SCRIPT_DIR/ingest_apple_docs_json.py" \
+      --server "$SERVER" --port "$PORT" "$WORK/$FW.jsonl"; then
+    PUBLISHED+=("$FW")
+  else
+    RC=5
+  fi
 done
 
+# Only frameworks that are now live become the next run's baseline; the rest
+# keep the baseline they had.
+if [ ${#PUBLISHED[@]} -gt 0 ]; then
+  "$PY" "$SCRIPT_DIR/apple_docs_gate.py" stamp "$STAMP" "$GATE" "${PUBLISHED[@]}" || RC=6
+  echo "=== published ${#PUBLISHED[@]} frameworks; stamp updated ==="
+fi
+
 if [ $RC -eq 0 ]; then
-  echo "$GATE" | "$PY" -c '
-import json,sys,time,pathlib
-d=json.load(sys.stdin); d["published_at"]=time.strftime("%F %T")
-pathlib.Path(sys.argv[1]).write_text(json.dumps(d, indent=2))' "$STAMP"
-  echo "=== published $(echo "$PUBLISH" | wc -w) frameworks; stamp updated ==="
-  # Keep the three most recent working dirs for post-mortems.
-  ls -1dt "$STATE"/run-* 2>/dev/null | tail -n +4 | xargs -r rm -rf
+  # Keep the three most recent working dirs for post-mortems. run-YYYYmmdd-
+  # HHMMSS sorts chronologically by name, and the array keeps paths whole
+  # even when $STATE contains spaces.
+  shopt -s nullglob
+  RUNS=("$STATE"/run-*)
+  shopt -u nullglob
+  for ((i = 0; i < ${#RUNS[@]} - 3; i++)); do
+    rm -rf -- "${RUNS[i]}"
+  done
 fi
 
 echo "=== refresh done rc=$RC $(date '+%F %T') ==="

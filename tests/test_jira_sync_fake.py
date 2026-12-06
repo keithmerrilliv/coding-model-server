@@ -9,6 +9,7 @@ import pytest
 
 from coding_model_autonomous.jira_client import (
     FakeJiraClient,
+    STATUS_CANCELLED,
     STATUS_DONE,
     STATUS_IN_REVIEW,
     STATUS_REJECTED,
@@ -133,3 +134,80 @@ def test_plain_done_with_normal_comment_still_approves(db, sync, spec_and_gate):
     sync.tick()
 
     assert db.get_gate(gate.id).status is GateStatus.APPROVED
+
+
+def _on(sync, issue_key, method):
+    return [c[1] for c in sync.client.call_log
+            if c[0] == method and c[1]["key"] == issue_key]
+
+
+def test_consuming_an_approved_gate_moves_its_issue_once(db, sync, spec_and_gate):
+    # The daemon consumes a decided gate with cancel_gate, which writes its
+    # own gate_responded event. Both events are mirrored in one pass here,
+    # after the consumption, so a handler reading the live status would see
+    # "cancelled" for both.
+    spec, gate = spec_and_gate
+    sync.tick()
+    issue_key = db.get_gate(gate.id).jira_issue_key
+    sync.client.call_log.clear()
+
+    db.respond_to_gate(gate.id, "approved", notes="ship it",
+                       responded_by=("human", "keith"))
+    db.cancel_gate(gate.id)
+    sync.tick()
+
+    assert [c["target_status"] for c in _on(sync, issue_key, "transition_issue")] \
+        == [STATUS_DONE]
+    assert len(_on(sync, issue_key, "add_comment")) == 1
+    assert sync.client.get_issue(issue_key).status == STATUS_DONE
+
+
+def test_a_pending_gate_retired_with_its_spec_is_cancelled_in_jira(
+        db, sync, spec_and_gate):
+    spec, gate = spec_and_gate
+    sync.tick()
+    issue_key = db.get_gate(gate.id).jira_issue_key
+
+    db.cancel_gate(gate.id)   # what retire_open_gates does on a terminal spec
+    sync.tick()
+
+    assert sync.client.get_issue(issue_key).status == STATUS_CANCELLED
+
+
+def test_a_born_cancelled_gate_is_not_mirrored(db, sync):
+    spec = db.create_spec(title="gone", source_md_path="spec.md")
+    (db.spec_dir(spec.id) / "spec.md").write_text("# gone")
+    db.update_spec_status(spec.id, SpecStatus.CANCELLED)
+    gate = db.create_gate(spec_id=spec.id, gate_type=GateType.RELEASE_APPROVAL,
+                          prompt_md="late pass")
+    assert gate.status is GateStatus.CANCELLED
+
+    sync.tick()
+
+    assert db.get_gate(gate.id).jira_issue_key is None
+    assert not [c for c in sync.client.call_log if c[0] == "create_issue"]
+
+
+def test_a_failed_gate_transition_is_retried_not_lost(db, sync, spec_and_gate):
+    spec, gate = spec_and_gate
+    sync.tick()
+    issue_key = db.get_gate(gate.id).jira_issue_key
+    db.respond_to_gate(gate.id, "rejected", notes="no",
+                       responded_by=("human", "keith"))
+
+    real = sync.client.transition_issue
+    failures = {"n": 1}
+
+    def flaky(key, target):
+        if failures["n"]:
+            failures["n"] -= 1
+            raise RuntimeError("jira down")
+        return real(key, target)
+
+    sync.client.transition_issue = flaky
+    sync._forward_sync()
+    assert sync.client.get_issue(issue_key).status != STATUS_REJECTED
+
+    sync._forward_sync()
+    assert sync.client.get_issue(issue_key).status == STATUS_REJECTED
+    assert len(_on(sync, issue_key, "add_comment")) == 1

@@ -9,6 +9,12 @@ import hashlib
 import json
 from pathlib import Path
 
+from unittest import mock
+
+import pytest
+
+import coding_model_server.orchestrator_daemon as d
+from coding_model_autonomous.models import EventKind, SpecStatus
 from coding_model_server.orchestrator_daemon import _record_tested_manifest
 
 
@@ -68,21 +74,6 @@ class TestRecordTestedManifest:
         
         expected_hash = hashlib.sha256(file_content).hexdigest()
         assert hashes["code.py"] == expected_hash
-
-    def test_b3_failing_check_writes_no_manifest(self, tmp_path: Path):
-        """B3: A failing build check writes no manifest; existing one is left untouched."""
-        spec_dir = tmp_path
-        
-        # Create an existing manifest from a prior passing check
-        old_manifest_data = {"old_file.py": "abc123hash"}
-        manifest_path = spec_dir / "tested_manifest.json"
-        manifest_path.write_text(json.dumps(old_manifest_data))
-        
-        # Simulate failure by NOT calling the helper (success branch skipped)
-        # The file should remain unchanged since we don't call _record_tested_manifest
-        
-        preserved_data = json.loads(manifest_path.read_text())
-        assert preserved_data == old_manifest_data
 
     def test_empty_files_list_creates_empty_manifest(self, tmp_path: Path):
         """Helper handles empty files list gracefully."""
@@ -184,17 +175,109 @@ class TestIntegrationScenarios:
         assert "artifact_hashes" in payload
         assert len(payload["artifact_hashes"]) == 1
 
-    def test_failure_branch_skips_helper(self, tmp_path: Path):
-        """Simulate failure path NOT calling the helper."""
-        spec_dir = tmp_path
-        
-        old_manifest = {"prior_pass.py": "oldhash"}
-        manifest_path = spec_dir / "tested_manifest.json"
-        manifest_path.write_text(json.dumps(old_manifest))
-        
-        # Failure scenario: build_passed=False or precheck_failed=True or build_reason="..."
-        # In these cases, we simply don't call _record_tested_manifest
-        
-        # Existing manifest should be preserved
-        current_data = json.loads(manifest_path.read_text())
-        assert current_data == old_manifest
+
+# ── the real pre-gate build check ────────────────────────────────────────────
+
+SWIFT_BUILD_FAILURE = """\
+Building for debugging...
+/Users/youruser/.../worktrees/spec_x-1/Sources/A.swift:1:8: \
+error: cannot find type 'B' in scope
+error: fatalError
+"""
+
+# Compiles and passes, with a warning in the narrow blocking set (DEV-547).
+BLOCKING_WARNING_BUILD = """\
+Building for debugging...
+/Users/youruser/Library/Caches/coding-model-runner/worktrees/spec_x-1/\
+Sources/A.swift:3:20: warning: value 'idx' was defined but never used; \
+consider replacing with boolean test [#no-usage]
+Build complete! (3.00s)
+Executed 3 tests, with 0 failures
+"""
+
+PRIOR = {"prior_pass.swift": "oldhash"}
+FILES = [("Sources/A.swift", "struct A {}")]
+STRATEGY = {"framework": "swift_test", "repo": "centipede"}
+
+
+@pytest.fixture
+def spec_task(db):
+    spec = db.create_spec(title="demo", source_md_path="spec.md")
+    db.update_spec_status(spec.id, SpecStatus.EXECUTING)
+    task = db.create_task(spec_id=spec.id, agent="implementer",
+                          role="implementer", title="build")
+    spec_dir = db.spec_dir(spec.id)
+    spec_dir.mkdir(parents=True, exist_ok=True)
+    (spec_dir / "spec.md").write_text("# demo\n")
+    (spec_dir / "design.md").write_text("# design\n")
+    (spec_dir / "Sources").mkdir()
+    (spec_dir / "Sources" / "A.swift").write_text("struct A {}\n")
+    (spec_dir / d.delivery.TESTED_MANIFEST).write_text(json.dumps(PRIOR))
+    return db.get_spec(spec.id), db.get_task(task.id), spec_dir
+
+
+def _manifest(spec_dir: Path) -> dict:
+    return json.loads((spec_dir / d.delivery.TESTED_MANIFEST).read_text())
+
+
+class TestPreGateBuildCheckManifest:
+    """_pre_gate_build_check itself decides whether a manifest is written."""
+
+    def _check(self, db, spec, task, spec_dir, *, passed, output):
+        with mock.patch.object(d, "_load_plan",
+                               return_value={"test_strategy": STRATEGY}), \
+             mock.patch.object(d, "_run_tests_with_guard",
+                               return_value=(passed, output)) as run:
+            check = d._pre_gate_build_check(db, spec, task, spec_dir, FILES, None)
+        assert run.called, "the check must actually have been dispatched"
+        return check
+
+    def test_a_failing_build_writes_no_manifest(self, db, spec_task):
+        spec, task, spec_dir = spec_task
+        check = self._check(db, spec, task, spec_dir,
+                            passed=False, output=SWIFT_BUILD_FAILURE)
+
+        assert check.reason is not None, "the build failure must be recognised"
+        assert _manifest(spec_dir) == PRIOR
+        events = db.list_events_by_kind(spec_id=spec.id, kind=EventKind.TEST_RAN)
+        payloads = [json.loads(e.payload_json or "{}") for e in events]
+        assert payloads and "artifact_hashes" not in payloads[-1]
+
+    def test_a_failing_local_precheck_writes_no_manifest(self, db, spec_task):
+        spec, task, spec_dir = spec_task
+        with mock.patch.object(d, "_load_plan",
+                               return_value={"test_strategy": STRATEGY}), \
+             mock.patch.object(d, "_local_precheck",
+                               return_value=("precheck failed", "report")), \
+             mock.patch.object(d, "_run_tests_with_guard") as run:
+            check = d._pre_gate_build_check(db, spec, task, spec_dir, FILES, None)
+
+        assert check.passed is False and not run.called
+        assert _manifest(spec_dir) == PRIOR
+
+    def test_a_passing_build_replaces_the_manifest(self, db, spec_task):
+        # The control for the two above: the same setup does write one.
+        spec, task, spec_dir = spec_task
+        self._check(db, spec, task, spec_dir, passed=True,
+                    output="Build complete! (3.00s)\nExecuted 3 tests\n")
+
+        assert set(_manifest(spec_dir)) == {"Sources/A.swift"}
+
+    def test_blocking_warnings_reject_after_the_manifest_is_written(
+            self, db, spec_task, monkeypatch):
+        # Current behaviour, pinned rather than endorsed. The build passed, so
+        # the check records a manifest; the blocking warning is acted on only
+        # afterwards, by _run_implementer, which rejects the attempt. The
+        # manifest therefore vouches for files the pipeline has just refused.
+        # OPEN QUESTION (DEV-1004 item 7): should a blocking-warnings
+        # rejection withhold or remove tested_manifest.json? The next
+        # attempt's retry cleanup deletes it (it is not preserved on retry),
+        # but until then it describes files the pipeline refused.
+        monkeypatch.setattr(d, "BLOCK_ON_BUILD_WARNINGS", True)
+        spec, task, spec_dir = spec_task
+        check = self._check(db, spec, task, spec_dir,
+                            passed=True, output=BLOCKING_WARNING_BUILD)
+
+        assert check.reason is None and check.passed is True
+        assert check.blocking_warnings, "the warning must be blocking"
+        assert set(_manifest(spec_dir)) == {"Sources/A.swift"}

@@ -307,6 +307,13 @@ class JiraSync:
             return
         if gate.jira_issue_key:
             return  # already mirrored
+        if gate.status == GateStatus.CANCELLED:
+            # Born cancelled (opened on a cancelled spec) or retired before
+            # this event was mirrored: nothing waits on a human, and no later
+            # event would ever close the issue.
+            logger.info("jira-sync: gate %s is already cancelled; not mirrored",
+                        gate.id)
+            return
         spec = self.db.get_spec(gate.spec_id)
         parent_epic_key = spec.jira_epic_key if spec else None
         # Title format: "<gate_type>: <spec.title>" so the Jira board reads
@@ -335,19 +342,43 @@ class JiraSync:
         gate = self.db.get_gate(event.gate_id)
         if gate is None or not gate.jira_issue_key:
             return
-        target = STATUS_DONE if gate.status == GateStatus.APPROVED else STATUS_REJECTED
+        # The event's own decision, not the gate's live status: by the time
+        # this runs the daemon may have consumed the gate (cancel_gate), and
+        # its live status would read as a rejection of an approved gate.
+        payload = self._payload(event)
+        decision = payload.get("decision")
+        notes = payload.get("notes")
+        if decision is None:
+            decision = gate.status.value
+            notes = gate.reviewer_notes
+        if decision == GateStatus.CANCELLED.value:
+            if gate.reviewer_decision is not None:
+                # The daemon marking a decided gate consumed; the decision's
+                # own event already moved the issue.
+                return
+            # A pending gate retired with its spec: no human decided it.
+            target, notes = STATUS_CANCELLED, None
+        elif decision == GateStatus.APPROVED.value:
+            target = STATUS_DONE
+        else:
+            target = STATUS_REJECTED
         try:
-            if gate.reviewer_notes:
-                self.client.add_comment(
-                    gate.jira_issue_key,
-                    f"**Reviewer notes:**\n\n{gate.reviewer_notes}",
-                )
             self.client.transition_issue(gate.jira_issue_key, target)
-            logger.info("jira-sync: gate %s → issue %s status=%s",
-                        gate.id, gate.jira_issue_key, target)
         except Exception as e:
-            logger.warning("jira-sync: failed to update gate issue %s: %s",
-                           gate.jira_issue_key, e)
+            # Raised so _forward_sync holds the watermark and retries; the
+            # notes comment comes after, so a retry cannot post it twice.
+            logger.warning("jira-sync: failed to move gate %s issue %s to %s: %s",
+                           gate.id, gate.jira_issue_key, target, e)
+            raise
+        logger.info("jira-sync: gate %s → issue %s status=%s",
+                    gate.id, gate.jira_issue_key, target)
+        if notes:
+            try:
+                self.client.add_comment(gate.jira_issue_key,
+                                        f"**Reviewer notes:**\n\n{notes}")
+            except Exception as e:
+                logger.warning("jira-sync: failed to add reviewer notes for gate "
+                               "%s on issue %s: %s", gate.id, gate.jira_issue_key, e)
 
     def _handle_planner_ran(self, event: Event) -> None:
         """Append a comment to the spec's epic with the planner outcome."""

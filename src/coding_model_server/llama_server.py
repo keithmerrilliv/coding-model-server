@@ -1443,16 +1443,34 @@ class LlamaServerManager:
                     continue
                 idle = time.time() - self.last_request_time
                 should_kill = idle >= self.IDLE_TIMEOUT
+                seen_proc = self.process
+                seen_last = self.last_request_time
             if should_kill:
-                logger.info(
-                    "llama-server idle for %.0fs, shutting down to free resources",
-                    idle,
-                )
+                still_idle = False
                 if self._swap_lock.acquire(blocking=False):
                     try:
-                        self._shutdown_unlocked()
+                        # The idle verdict was reached without _swap_lock, so a
+                        # fast-path ensure_running may have reserved a slot on
+                        # this child since. It cannot now (it needs _swap_lock),
+                        # so one re-check under the lock makes the kill safe.
+                        with self.lock:
+                            still_idle = (
+                                gen == self._watchdog_generation
+                                and self._state == _STATE_RUNNING
+                                and self.process is seen_proc
+                                and self._active_requests == 0
+                                and self.last_request_time == seen_last
+                            )
+                        if still_idle:
+                            logger.info(
+                                "llama-server idle for %.0fs, shutting down to "
+                                "free resources", idle,
+                            )
+                            self._shutdown_unlocked()
                     finally:
                         self._swap_lock.release()
+                    if not still_idle:
+                        continue  # used again meanwhile; keep watching
                 else:
                     logger.info(
                         "Swap in progress — watchdog deferring to ensure_running"
@@ -1665,7 +1683,8 @@ class LlamaServerManager:
             finish_reason = None
             accumulated_text = []  # Diagnostic: capture full response
             think_stripper = ThinkingStripper(
-                expect_thinking=self.current_expects_thinking)
+                expect_thinking=(self.current_expects_thinking
+                                 and not self._thinking_known_off(chat_template_kwargs)))
 
             try:
                 # _post_with_recovery handles the case where the child died
@@ -1834,6 +1853,7 @@ class LlamaServerManager:
                 text = message.get("content") or ""
                 finish_reason = result["choices"][0].get("finish_reason", "stop")
                 if (self.current_expects_thinking and finish_reason == "length"
+                        and not self._thinking_known_off(attempt_kwargs)
                         and '</think>' not in text):
                     # Truncated while still thinking: the whole body is raw
                     # reasoning. An orphan-template model emits no literal tags
@@ -1897,6 +1917,17 @@ class LlamaServerManager:
                     self._live_proxies -= 1
                 if not reserved:
                     self._active_requests -= 1
+
+    def _thinking_known_off(self, chat_template_kwargs: Optional[Dict[str, Any]]) -> bool:
+        """Did this call turn thinking off on a template that honours it?
+
+        Then the output is the answer with no tags at all, and a truncation
+        cuts an answer, not reasoning: treating the missing </think> as an
+        unterminated think block would discard it. A template without the
+        toggle ignores the kwarg and may still think, so it gets no exemption.
+        """
+        return (self.current_thinking_toggle
+                and (chat_template_kwargs or {}).get('enable_thinking') is False)
 
     def _thinking_fallback_applies(self, model_config: Optional[dict],
                                    chat_template_kwargs: Optional[Dict[str, Any]]) -> bool:
