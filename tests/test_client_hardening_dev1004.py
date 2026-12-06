@@ -11,7 +11,6 @@ Four defects in the interactive client's tool handlers:
   * BUG-8  the CONFIDENCE-marker sanitizer deleted ordinary identifiers.
 """
 import logging
-import os
 
 import pytest
 
@@ -80,3 +79,145 @@ def test_credential_stores_are_protected(path):
 def test_credential_store_entries_do_not_over_match(path):
     protected, reason = _is_protected_path(path)
     assert not protected, f"{path} wrongly protected ({reason})"
+
+
+# ── SEC-3: GREP / LIST_DIR / GLOB / INGEST_PDF run the protected-path gate ──
+
+def _answer(monkeypatch, reply):
+    """Make the protected-path prompt answer `reply`, recording each prompt."""
+    prompts = []
+
+    def fake_input(msg=""):
+        prompts.append(msg)
+        return reply
+    monkeypatch.setattr("builtins.input", fake_input)
+    return prompts
+
+
+def _no_prompt(monkeypatch):
+    def fail(msg=""):
+        raise AssertionError(f"unexpected prompt: {msg}")
+    monkeypatch.setattr("builtins.input", fail)
+
+
+@pytest.fixture
+def secret_tree(tmp_path):
+    """A protected directory (named like a credential store) and a project
+    tree with protected entries buried in it."""
+    vault = tmp_path / "env-backups"
+    vault.mkdir()
+    (vault / "prod.env").write_text("API_TOKEN=hunter2\n")
+    proj = tmp_path / "proj"
+    (proj / "keys").mkdir(parents=True)
+    (proj / "keys" / "id_rsa").write_text("-----BEGIN KEY----- hunter2\n")
+    (proj / "credentials").write_text("token = hunter2\n")
+    (proj / "env-backups").mkdir()
+    (proj / "env-backups" / "old.env").write_text("TOKEN=hunter2\n")
+    (proj / "app.py").write_text("print('hunter2 is not a secret here')\n")
+    return tmp_path
+
+
+class TestGrepGate:
+    def test_protected_root_prompts_and_denial_hides_content(self, secret_tree, monkeypatch):
+        prompts = _answer(monkeypatch, "n")
+        out = th.grep_search(f"^.+$|{secret_tree / 'env-backups'}")
+        assert prompts, "a protected search root must prompt"
+        assert out.startswith("Denied:")
+        assert "hunter2" not in out
+
+    def test_protected_single_file_prompts(self, secret_tree, monkeypatch):
+        prompts = _answer(monkeypatch, "n")
+        out = th.grep_search(f"^.+$|{secret_tree / 'proj' / 'keys' / 'id_rsa'}")
+        assert prompts
+        assert "hunter2" not in out
+
+    def test_approved_root_is_searched(self, secret_tree, monkeypatch):
+        _answer(monkeypatch, "y")
+        out = th.grep_search(f"hunter2|{secret_tree / 'env-backups'}")
+        assert "API_TOKEN=hunter2" in out
+
+    def test_walk_skips_protected_entries_without_prompting(self, secret_tree, monkeypatch):
+        _no_prompt(monkeypatch)
+        out = th.grep_search(f"hunter2|{secret_tree / 'proj'}")
+        assert "app.py" in out
+        assert "BEGIN KEY" not in out
+        assert "token = hunter2" not in out
+        assert "TOKEN=hunter2" not in out
+        assert "Protected paths skipped: 3" in out
+
+
+class TestListDirGate:
+    def test_protected_dir_prompts_and_denial_lists_nothing(self, secret_tree, monkeypatch):
+        prompts = _answer(monkeypatch, "n")
+        out = th.list_directory(str(secret_tree / "env-backups"))
+        assert prompts
+        assert out.startswith("Denied:")
+        assert "prod.env" not in out
+
+    def test_approved_dir_is_listed(self, secret_tree, monkeypatch):
+        _answer(monkeypatch, "y")
+        out = th.list_directory(str(secret_tree / "env-backups"))
+        assert "prod.env" in out
+
+    def test_ordinary_dir_does_not_prompt(self, secret_tree, monkeypatch):
+        _no_prompt(monkeypatch)
+        out = th.list_directory(str(secret_tree / "proj"))
+        assert "app.py" in out
+
+
+class TestGlobGate:
+    def test_protected_root_prompts_and_denial_hides_names(self, secret_tree, monkeypatch):
+        prompts = _answer(monkeypatch, "n")
+        out = th.glob_files(f"{secret_tree / 'env-backups'}/*")
+        assert prompts
+        assert out.startswith("Denied:")
+        assert "prod.env" not in out
+
+    def test_approved_root_is_globbed(self, secret_tree, monkeypatch):
+        _answer(monkeypatch, "y")
+        out = th.glob_files(f"{secret_tree / 'env-backups'}/*")
+        assert "prod.env" in out
+
+    def test_recursive_glob_skips_protected_matches(self, secret_tree, monkeypatch):
+        _no_prompt(monkeypatch)
+        out = th.glob_files(f"{secret_tree / 'proj'}/**/*")
+        assert "app.py" in out
+        assert "id_rsa" not in out
+        assert "credentials" not in out
+        assert "old.env" not in out
+        assert "protected path(s) skipped" in out
+
+
+class TestIngestPdfGate:
+    def test_protected_local_file_is_not_uploaded(self, secret_tree, monkeypatch):
+        prompts = _answer(monkeypatch, "n")
+        calls = []
+        monkeypatch.setattr("requests.post", lambda *a, **k: calls.append(a))
+        state.external_handlers = {"ingest_pdf": lambda p: calls.append(p) or "ingested"}
+        out = th.ingest_pdf_content(f"local:{secret_tree / 'env-backups' / 'prod.env'}")
+        assert prompts
+        assert out.startswith("Denied:")
+        assert calls == []
+
+    def test_protected_server_path_is_not_ingested(self, secret_tree, monkeypatch):
+        prompts = _answer(monkeypatch, "n")
+        calls = []
+        state.external_handlers = {"ingest_pdf": lambda p: calls.append(p) or "ingested"}
+        out = th.ingest_pdf_content(str(secret_tree / "proj" / "keys" / "id_rsa"))
+        assert prompts
+        assert out.startswith("Denied:")
+        assert calls == []
+
+    def test_ordinary_server_path_is_ingested(self, secret_tree, monkeypatch):
+        _no_prompt(monkeypatch)
+        calls = []
+        state.external_handlers = {"ingest_pdf": lambda p: calls.append(p) or "ingested"}
+        assert th.ingest_pdf_content(str(secret_tree / "proj" / "manual.pdf")) == "ingested"
+        assert calls
+
+
+def test_read_file_gate_unchanged(secret_tree, monkeypatch):
+    prompts = _answer(monkeypatch, "n")
+    out = th.read_file_content(str(secret_tree / "proj" / "credentials"))
+    assert prompts and "Allow read of PROTECTED path?" in prompts[0]
+    assert out.startswith("Denied:")
