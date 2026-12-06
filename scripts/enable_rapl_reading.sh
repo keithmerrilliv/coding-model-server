@@ -19,6 +19,12 @@
 #   bash scripts/enable_rapl_reading.sh            # show what would change
 #   sudo bash scripts/enable_rapl_reading.sh --execute
 #
+# The grant survives reboots through a udev rule that runs on the powercap
+# device's `add` event (DEV-1002). It changes the energy_uj ATTRIBUTE with
+# RUN+=: udev's MODE=/GROUP= apply only to /dev nodes, and powercap devices
+# have none, so a MODE/GROUP rule (this script's first version, DEV-725) did
+# nothing at boot; only the direct chmod below made it look as if it worked.
+#
 # To undo: sudo rm /etc/udev/rules.d/99-rapl-readable.rules && reboot
 set -uo pipefail
 
@@ -36,7 +42,10 @@ echo
 echo "==> would grant GROUP READ to: $GROUP"
 echo "    via $RULE"
 echo
-echo '    SUBSYSTEM=="powercap", KERNEL=="intel-rapl:*", MODE="0440", GROUP="'"$GROUP"'"'
+rule() {
+    printf 'ACTION=="add", SUBSYSTEM=="powercap", KERNEL=="intel-rapl:*", TEST=="energy_uj", RUN+="/usr/bin/chgrp %s /sys%%p/energy_uj", RUN+="/usr/bin/chmod 0440 /sys%%p/energy_uj"\n' "$GROUP"
+}
+echo "    $(rule)"
 echo
 
 if [[ "$EXECUTE" != "1" ]]; then
@@ -49,20 +58,32 @@ if [[ "$(id -u)" != "0" ]]; then
     exit 1
 fi
 
-printf 'SUBSYSTEM=="powercap", KERNEL=="intel-rapl:*", MODE="0440", GROUP="%s"\n' \
-    "$GROUP" > "$RULE"
+rule > "$RULE"
 echo "    wrote $RULE"
-
 udevadm control --reload-rules
-udevadm trigger --subsystem-match=powercap
-echo "    udev rules reloaded and triggered"
 
-# udev does not always re-apply to already-registered devices; do it directly
-# so the effect is immediate rather than only after the next boot.
+# Prove the rule does what a boot needs, without a reboot: put every counter
+# back to the kernel's root-only 0400, replay the `add` event a boot sends,
+# and require the group read to come back from the rule alone.
 for f in /sys/class/powercap/intel-rapl:*/energy_uj; do
     [[ -e "$f" ]] || continue
-    chgrp "$GROUP" "$f" && chmod 0440 "$f"
+    chgrp root "$f" && chmod 0400 "$f"
 done
+udevadm trigger --action=add --subsystem-match=powercap
+udevadm settle --timeout=10
+failed=0
+for f in /sys/class/powercap/intel-rapl:*/energy_uj; do
+    [[ -e "$f" ]] || continue
+    if [[ "$(stat -c '%a %G' "$f")" != "440 $GROUP" ]]; then
+        echo "!!  the rule did not re-apply to $f ($(stat -c '%A %G' "$f"))" >&2
+        failed=1
+    fi
+done
+if [[ "$failed" != "0" ]]; then
+    echo "!!  the grant would not survive a reboot; the rule is in $RULE" >&2
+    exit 1
+fi
+echo "    replayed the boot-time add event: the rule re-applied the grant by itself"
 
 echo
 echo "==> after"
