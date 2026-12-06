@@ -10,8 +10,9 @@ import re
 from typing import List, Optional
 
 from coding_model_server.tool_state import state
-from coding_model_server.tool_handlers.editing import _compact_summary
+from coding_model_server.tool_handlers.editing import _compact_summary, _strip_confidence_markers
 from coding_model_server.tool_handlers.files import (
+    _confirm_protected_read,
     edit_file_content,
     glob_files,
     grep_search,
@@ -159,7 +160,7 @@ def process_remote_commands(response_text: str) -> Optional[str]:
     response_text = re.sub(
         r'<{1,3}PLAN>{1,3}\s*.*?(?=<{1,3}\w+>{1,3}|\Z)', '', response_text, flags=re.DOTALL
     )
-    response_text = re.sub(r'<{0,3}/?CONFIDEN\w*>{0,3}\s*\d*', '', response_text)
+    response_text = _strip_confidence_markers(response_text)
 
     # Pre-process: convert standalone git-style SEARCH/REPLACE into EDIT_FILE blocks
     response_text = _normalize_standalone_search_replace(response_text)
@@ -364,6 +365,12 @@ def ingest_pdf_content(payload):
             if not os.path.exists(local_path):
                 return f"Error: Local file not found: {local_path}"
 
+            # The upload sends the file's bytes off this machine, so a
+            # protected path asks first, as READ_FILE does.
+            denial = _confirm_protected_read(local_path, 'ingest', 'file')
+            if denial is not None:
+                return denial
+
             # Read the file content
             with open(local_path, 'rb') as f:
                 file_content = f.read()
@@ -399,7 +406,12 @@ def ingest_pdf_content(payload):
             result = state.external_handlers['ingest_pdf'](server_path)
             return result
         else:
-            # This is a server-side file path - ingest directly
+            # This is a server-side file path - ingest directly. When the
+            # client runs on the server host it is also a local path, so the
+            # protected-path gate applies here too.
+            denial = _confirm_protected_read(path, 'ingest', 'file')
+            if denial is not None:
+                return denial
             result = state.external_handlers['ingest_pdf'](path)
             return result
     except Exception as e:

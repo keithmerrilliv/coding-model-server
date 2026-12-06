@@ -49,6 +49,18 @@ PROTECTED_PATHS = [
     '~/.aws/', '~/.azure/', '~/.kube/', '~/.docker/', '~/.gem/',
     '~/.config/gcloud/', '~/.password-store/',
 
+    # Credentials this host's own tooling keeps. ~/.claude holds the Claude
+    # Code OAuth token (.credentials.json); ~/.config/gh the GitHub token; the
+    # coding-model-* config dirs hold the server/runner .env files and the
+    # delivery deploy keys, which are private SSH keys not named id_*, so the
+    # PROTECTED_FILES basenames do not catch them.
+    '~/.claude/', '~/.config/gh/',
+    '~/.config/coding-model-server/', '~/.config/coding-model-runner/',
+
+    # A directory of dated .env copies. Bare, so it is covered wherever a
+    # deploy chooses to keep one, not only under the config dirs above.
+    'env-backups/',
+
     # Linux browser profiles.
     '~/.mozilla/', '~/.config/google-chrome/', '~/.config/chromium/',
 ]
@@ -60,6 +72,10 @@ PROTECTED_FILES = [
     '.netrc', '_netrc', '.git-credentials', '.npmrc', '.pypirc', '.htpasswd',
     'credentials', 'credentials.db',
 ]
+# Basename prefixes. A backed-up .env (.env.bak-<tag>, .env.bak.<timestamp>)
+# carries the same secrets as the live one, but its name varies per backup, so
+# it cannot be listed in PROTECTED_FILES.
+PROTECTED_FILE_PREFIXES = ['.env.bak']
 
 # Bare-name entries match any path component. Stored casefolded because
 # _is_protected_path folds case on both sides (see the rationale there); these
@@ -126,6 +142,9 @@ def _is_protected_path(filepath):
     for pfile in PROTECTED_FILES:
         if basename == pfile.casefold():
             return True, f"matches protected file '{pfile}'"
+    for prefix in PROTECTED_FILE_PREFIXES:
+        if basename.startswith(prefix.casefold()):
+            return True, f"matches protected file pattern '{prefix}*'"
     return False, ""
 
 
@@ -250,6 +269,132 @@ _GIT_CONFIG_READ_FLAGS = frozenset({
     '--name-only', '--null', '-z',
 })
 
+# Options allowed between `git` and its subcommand. An allow-list, because the
+# rest are how a read-only subcommand gets turned into code execution or a
+# write elsewhere: `-c core.fsmonitor=<cmd>` / `--config-env` run <cmd> on
+# `git status`; `-C` / `--git-dir` / `--work-tree` aim it at a repo whose own
+# config does the same; `--exec-path` swaps the helper binaries.
+_GIT_SAFE_GLOBAL_OPTIONS = frozenset({
+    '--no-pager', '-P', '--no-optional-locks', '--literal-pathspecs',
+    '--no-replace-objects',
+})
+
+# Long options git refuses to auto-approve after any subcommand: --output makes
+# diff/log/show write a file; --open-files-in-pager makes grep run a program.
+_GIT_REFUSED_LONG_OPTIONS = ('output', 'open-files-in-pager')
+
+_GIT_REMOTE_READ_WORDS = frozenset({'show', 'get-url'})
+# Flags that make `git branch`/`git tag` list (a positional is then a pattern).
+_GIT_REF_LIST_FLAGS = frozenset({'-l', '-a', '-r', '-v', '-vv', '--contains',
+                                 '--no-contains', '--merged', '--no-merged',
+                                 '--points-at', '--show-current'})
+
+# Per-subcommand flags that delete or overwrite refs: (long names, short letters).
+_GIT_DESTRUCTIVE_FLAGS = {
+    'branch': (('delete', 'force'), 'dDfMC'),
+    'tag': (('delete', 'force'), 'df'),
+    # -O<cmd> is grep's short form of --open-files-in-pager.
+    'grep': ((), 'O'),
+}
+
+
+def _long_option_is(token, names):
+    """Whether `token` is `--name` / `--name=value` for one of `names`, including
+    the unambiguous abbreviations git's and GNU getopt's parsers accept
+    (`--out=x` is `--output=x`)."""
+    if not token.startswith('--') or token == '--':
+        return False
+    given = token[2:].split('=', 1)[0]
+    return bool(given) and any(name.startswith(given) for name in names)
+
+
+def _short_cluster(token):
+    """The option letters of a single-dash cluster (`-rf` -> 'rf'), or ''."""
+    if token.startswith('-') and not token.startswith('--'):
+        return token[1:]
+    return ''
+
+
+def _git_refusal(argv):
+    """Why this git invocation must not auto-approve, or None."""
+    sub_index = next((i for i, a in enumerate(argv[1:], 1) if not a.startswith('-')), None)
+    subcommand = argv[sub_index] if sub_index is not None else None
+    globals_ = argv[1:sub_index] if sub_index is not None else argv[1:]
+    unsafe = [g for g in globals_ if g not in _GIT_SAFE_GLOBAL_OPTIONS]
+    if unsafe:
+        return f"git option '{unsafe[0]}' before the subcommand can redirect or execute"
+    if sub_index is None or subcommand not in GIT_READONLY_SUBCOMMANDS:
+        refused = f"git {subcommand or ''}".strip()
+        return f"'{refused}' is not a read-only git subcommand"
+    rest = argv[sub_index + 1:]
+    if subcommand == 'config':
+        flags = [a for a in rest if a.startswith('-')]
+        positionals = [a for a in rest if not a.startswith('-')]
+        if any(f not in _GIT_CONFIG_READ_FLAGS for f in flags) or len(positionals) > 1:
+            return "'git config' auto-approves only read forms (--get*/--list/one key)"
+    if subcommand == 'remote':
+        # Reads are bare `remote`, `remote -v`, `remote show`, `remote get-url`;
+        # add/set-url/rename/remove/prune change where fetches and pushes go.
+        words = [a for a in rest if not a.startswith('-')]
+        if words and words[0] not in _GIT_REMOTE_READ_WORDS:
+            return f"'git remote {words[0]}' changes the repository's remotes"
+    if subcommand in ('branch', 'tag'):
+        # A bare name creates a ref; only the listing forms are reads.
+        names = [a for a in rest if not a.startswith('-')]
+        listing = any(a in _GIT_REF_LIST_FLAGS or _long_option_is(a, ('list',))
+                      for a in rest)
+        if names and not listing:
+            return f"'git {subcommand} {names[0]}' creates a ref"
+    longs, shorts = _GIT_DESTRUCTIVE_FLAGS.get(subcommand, ((), ''))
+    for tok in rest:
+        if tok == '--':
+            break
+        if _long_option_is(tok, _GIT_REFUSED_LONG_OPTIONS + longs):
+            return f"'git {subcommand} {tok}' writes, deletes or executes"
+        if any(ch in shorts for ch in _short_cluster(tok)):
+            return f"'git {subcommand} {tok}' writes, deletes or executes"
+    return None
+
+
+def _write_or_exec_refusal(base, args):
+    """Why a non-git allow-listed read command must not auto-approve, or None.
+
+    Several "read-only" binaries have a flag that writes a file or runs a
+    program, which an allow-list entry by binary name cannot see.
+    """
+    if base == 'rg':
+        # --pre runs a program on every searched file; --pre-glob only scopes it.
+        if any(_long_option_is(a, ('pre', 'pre-glob')) for a in args):
+            return "'rg --pre' runs a program on each file"
+    elif base == 'sort':
+        for a in args:
+            if _long_option_is(a, ('output', 'compress-program')):
+                return f"'sort {a}' writes a file or runs a program"
+            # getopt clusters: the rest of a cluster after a value-taking
+            # letter (-k -t -S -T) is that value, not more flags.
+            for ch in _short_cluster(a):
+                if ch == 'o':
+                    return f"'sort {a}' writes a file"
+                if ch in 'ktST':
+                    break
+    elif base == 'tree':
+        if any('o' in _short_cluster(a) for a in args):
+            return "'tree -o' writes a file"
+    elif base == 'uniq':
+        # `uniq INPUT OUTPUT` overwrites OUTPUT; only the second positional writes.
+        positionals = []
+        takes_value = False
+        for a in args:
+            if takes_value:
+                takes_value = False
+            elif a in ('-f', '-s', '-w', '--skip-fields', '--skip-chars', '--check-chars'):
+                takes_value = True
+            elif not a.startswith('-') or a == '-':
+                positionals.append(a)
+        if len(positionals) > 1:
+            return "'uniq INPUT OUTPUT' writes OUTPUT"
+    return None
+
 # Shell metacharacters. A command containing any of these can chain or redirect
 # its way to something the base-binary check never sees (`ls; rm -rf ~`), so it
 # never auto-approves — even if the base binary is allow-listed.
@@ -278,11 +423,19 @@ def _argv_protected_path(argv):
 
     A `--flag=value` / `VAR=value` token is also checked on its value half, so
     `git config --file=~/.aws/credentials` is examined at the path, not the flag.
+    A short flag can carry its value attached (`grep -f/home/u/.ssh/id_rsa`,
+    `sort -rf~/.aws/credentials`), so a single-dash token is also checked from
+    its third character and from its first '/' or '~'.
     """
     for tok in argv[1:]:
         candidates = [tok]
         if '=' in tok:
             candidates.append(tok.split('=', 1)[1])
+        if _short_cluster(tok):
+            candidates.append(tok[2:])
+            starts = [i for i in (tok.find('/'), tok.find('~')) if i > 0]
+            if starts:
+                candidates.append(tok[min(starts):])
         for cand in candidates:
             if not cand or cand.startswith('-'):
                 continue
@@ -331,16 +484,13 @@ def _is_auto_approvable_command(command):
         return False, f"argument '{protected_arg}' resolves into a protected path"
 
     if base == 'git':
-        subcommand = next((a for a in argv[1:] if not a.startswith('-')), None)
-        if subcommand not in GIT_READONLY_SUBCOMMANDS:
-            refused = f"git {subcommand or ''}".strip()
-            return False, f"'{refused}' is not a read-only git subcommand"
-        if subcommand == 'config':
-            rest = argv[argv.index('config') + 1:]
-            flags = [a for a in rest if a.startswith('-')]
-            positionals = [a for a in rest if not a.startswith('-')]
-            if any(f not in _GIT_CONFIG_READ_FLAGS for f in flags) or len(positionals) > 1:
-                return False, "'git config' auto-approves only read forms (--get*/--list/one key)"
+        refusal = _git_refusal(argv)
+        if refusal is not None:
+            return False, refusal
+    else:
+        refusal = _write_or_exec_refusal(base, argv[1:])
+        if refusal is not None:
+            return False, refusal
 
     if base == 'env' and len(argv) > 1:
         # Bare `env` prints the environment; with anything more it stops being

@@ -15,6 +15,7 @@ from coding_model_client.agentic.budget import RetrievalBudget
 from coding_model_client.agentic.scratchpad import Scratchpad
 from coding_model_client.agentic.planner import RetrievalPlan
 from coding_model_client.agentic.confidence import ConfidenceGate
+from coding_model_server.tool_handlers.editing import _strip_confidence_markers
 
 
 # Regex to strip agentic marker blocks from the response text before
@@ -26,9 +27,6 @@ _SCRATCHPAD_STRIP_RE = re.compile(
 _PLAN_STRIP_RE = re.compile(
     r'<{1,3}PLAN>{1,3}\s*.*?(?=<{1,3}(?!PLAN)\w+>{1,3}|\Z)',
     re.DOTALL
-)
-_CONFIDENCE_STRIP_RE = re.compile(
-    r'<{0,3}/?CONFIDEN\w*>{0,3}\s*\d*'
 )
 
 
@@ -58,7 +56,7 @@ class AgenticContext:
         # Strip agentic markers from the text
         cleaned = _SCRATCHPAD_STRIP_RE.sub('', response_text)
         cleaned = _PLAN_STRIP_RE.sub('', cleaned)
-        cleaned = _CONFIDENCE_STRIP_RE.sub('', cleaned)
+        cleaned = _strip_confidence_markers(cleaned)
 
         return cleaned
 
