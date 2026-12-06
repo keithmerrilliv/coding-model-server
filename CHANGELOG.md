@@ -1,6 +1,16 @@
 # Changelog
 
-## Unreleased
+## v0.7.1 — unreleased
+
+The model-refresh release ([DEV-999](https://keith-merrill4.atlassian.net/browse/DEV-999)): `llama-server` moves to upstream v1.1.1, the two CPU-expert reviewer and deep-implementer rungs keep a GPU expert cache, and `moe_implementer` runs Ornith-1.5-122B in place of MiniMax M2.5, which retires with Muse-Glimmer and the eval-only arms. `ornith` gets its publisher's sampling and an edit parser that reads the envelopes it writes, and a pin makes one agent every implementer attempt for measuring it. Around them, a spec can no longer wedge in EXECUTING, the waits that had no bound have one, a VM that never answers says why, and two guards stop rejecting correct code.
+
+### Upgrading
+
+- `tools/` must hold `llama-server` **v1.1.1**. Earlier builds reject `--moe-cache-cpu-share`, so `deep_implementer`, `deep_reviewer` and `synthesizer` would not start.
+- `moe_implementer` loads `ornith-ai/Ornith-1.5-122B-GGUF/Ornith-1.5-122B-Q4_K_M.gguf` (75.8 GB; `MODEL_PATH_ORNITH122` overrides it). The MiniMax M2.5, Qwen4-35B-A3B and Muse-Glimmer-30B GGUFs are no longer used, and `MODEL_PATH_230B` and `MODEL_PATH_MUSE_GLIMMER_30B` are ignored.
+- The agents `glimmer_implementer`, `qwen4`, `ornith122` and `ornith122_card` are gone; a request naming one gets "Model not found" with the list of agents that remain.
+- Pull and restart the Mac runner (`bash scripts/mac_update_runner.sh --execute`) for DEV-996.
+- `AUTONOMOUS_IMPLEMENTER_PIN` is for measurement only and unset by default; leave it unset in production.
 
 ### Shipped
 
