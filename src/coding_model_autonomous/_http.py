@@ -229,6 +229,7 @@ def call_agent(
     meta: Optional[dict] = None,
     memory_query: str | None = None,
     language: str | None = None,
+    frameworks: list[str] | None = None,
 ) -> str:
     """Call an agent via the coding-model-server inference API.
 
@@ -256,6 +257,11 @@ def call_agent(
     with the entire spec and design — and the embedding model truncates at 256
     tokens, so the actual ask at the end never reaches retrieval (DEV-489).
     Ignored when the role has not opted into memory.
+
+    *frameworks* is the covered Apple frameworks the code in this prompt
+    imports (``settings.covered_frameworks``; DEV-924). A framework-gated role
+    retrieves only when it is non-empty, and whenever retrieval runs with one
+    the server searches those frameworks' pages and no others.
     """
     agent = agent or role_to_agent(role)
     max_tokens = max_tokens or settings.ROLE_TO_MAX_TOKENS.get(role, 8000)
@@ -263,13 +269,15 @@ def call_agent(
 
     # RAG opt-in: the role AND the spec's language (DEV-657 part 1). Either
     # one alone was never the right condition — a corpus is about a subject,
-    # and a role is not a subject.
-    use_memory, rag_reason = retrieval_decision(role, language)
+    # and a role is not a subject. A framework-gated role also needs a covered
+    # framework in the code it is shown (DEV-924).
+    use_memory, rag_reason = retrieval_decision(role, language, frameworks)
 
     logger.info("calling agent=%s, role=%s, msg_count=%d, max_tokens=%d, "
-                "rag=%s (%s, language=%s)", agent, role, len(messages),
-                max_tokens, "on" if use_memory else "off", rag_reason,
-                language or "unknown")
+                "rag=%s (%s, language=%s, frameworks=%s)", agent, role,
+                len(messages), max_tokens, "on" if use_memory else "off",
+                rag_reason, language or "unknown",
+                ",".join(frameworks) if frameworks else "none")
     if rag_reason == "language_unknown" and role.lower() in settings.AUTONOMOUS_MEMORY_ROLES:
         # A role that opted in and got nothing is worth a line above INFO: it
         # is the one way this gate could silently switch retrieval off for
@@ -286,9 +294,14 @@ def call_agent(
     # in _http._BACKOFFS (Blackwell VRAM release takes 10-30s after exit).
     # Only sent when the role actually retrieves, so the payload doesn't carry
     # a query the server would ignore.
-    extra = {}
+    extra: dict = {}
     if use_memory and memory_query:
         extra["memory_query"] = memory_query
+    if use_memory and frameworks:
+        # DEV-924: the server searches these frameworks' pages only, so a
+        # query that happens to read like another framework's documentation
+        # cannot land there.
+        extra["memory_frameworks"] = list(frameworks)
     # Wall-clock over the whole call, backoff included (DEV-528). retry_5xx
     # means a model-swap OOM can spend 10-30s sleeping before the request that
     # finally succeeds, and that is real time the spec sat waiting — so it

@@ -184,8 +184,9 @@ def _generate_implementation(
             "spec %s: diff-based edits configured and the spec names existing "
             "files, but none were supplied — edit mode DISARMED, implementer "
             "will re-emit whole files", spec.id)
+    reference_shown = alloc.files(_context.SECTION_PROTECTED)
     messages = _implementer_prompt(
-        existing_files, alloc.files(_context.SECTION_PROTECTED),
+        existing_files, reference_shown,
         omitted_e=alloc.dropped(_context.SECTION_EDITABLE),
         omitted_r=alloc.not_shown(_context.SECTION_PROTECTED))
     logger.info("spec %s: single-call implementer budget=%d tokens (~%d files)%s",
@@ -195,10 +196,18 @@ def _generate_implementation(
     # DEV-497: the single-call path retrieved on its last user message — the
     # DEV-546 conditions block plus the spec preamble — the DEV-489 defect
     # back again. The title is the query, as the architect already does.
+    # DEV-924: the frameworks come from the code this prompt carries — the
+    # ALLOCATED files, since a file the budget dropped is not in front of the
+    # model — and the design, whose skeletons name the imports of files that
+    # do not exist yet.
+    frameworks = settings.covered_frameworks(
+        design_md, *(c for _, c in existing_files),
+        *(c for _, c in reference_shown))
     raw = _http.call_agent("implementer", messages, agent=chosen_agent,
                      max_tokens=impl_max_tokens, meta=meta,
                      memory_query=spec_memory_query(spec_md),
-                     language=core._spec_language(spec))
+                     language=core._spec_language(spec),
+                     frameworks=frameworks)
     common._note_truncation(db, spec, task, "implementer", meta, impl_max_tokens)
     if tally is not None:
         accumulate_agent_fields(tally, meta)
@@ -532,6 +541,9 @@ def _generate_via_manifest(
     # did, moe_implementer -> fast_implementer — spends capability to fix a
     # typo. Only an exhausted parse budget propagates to the caller.
     manifest: ManifestResult | ParseError | None = None
+    # DEV-924: a manifest prompt carries no files, so the design's skeletons
+    # are the only code in it.
+    frameworks = settings.covered_frameworks(design_md)
     for parse_attempt in range(settings.MANIFEST_PARSE_RETRIES + 1):
         meta = {}
         manifest_raw = _http.call_agent(
@@ -540,6 +552,7 @@ def _generate_via_manifest(
             meta=meta,
             memory_query=spec_memory_query(spec_md),   # DEV-497
             language=core._spec_language(spec),
+            frameworks=frameworks,
         )
         common._note_truncation(db, spec, task, "manifest", meta,
                          settings.MANIFEST_MAX_TOKENS)
@@ -844,6 +857,10 @@ def _generate_one_file(
     reference_files = file_alloc.files(_context.SECTION_PROTECTED)
     omitted_reference = file_alloc.not_shown(_context.SECTION_PROTECTED)
 
+    # DEV-924: the code this prompt carries — the target as it exists, the
+    # allocated references and the design. The same for every parse retry.
+    frameworks = settings.covered_frameworks(
+        design_md, existing_content, *(c for _, c in reference_files))
     edit_errors = None
     for attempt in range(settings.PER_FILE_PARSE_RETRIES + 1):
         meta: dict = {}
@@ -853,6 +870,7 @@ def _generate_one_file(
             agent=chosen_agent, max_tokens=settings.PER_FILE_MAX_TOKENS, meta=meta,
             memory_query=file_memory_query(entry),
             language=core._spec_language(spec),
+            frameworks=frameworks,
         )
         # Counted before any early return below: a truncated or unparseable
         # call still spent the GPU time and the tokens, and an attempt's cost

@@ -445,8 +445,15 @@ class MemoryService:
             logger.error(f"Failed to ingest PDF {file_path}: {e}")
             return {"error": str(e)}
 
-    def search_memory(self, query: str, n_results: int = 3) -> List[Dict[str, Any]]:
+    def search_memory(self, query: str, n_results: int = 3,
+                      frameworks: Optional[List[str]] = None) -> List[Dict[str, Any]]:
         """Search for relevant memories, filtered by cosine distance threshold.
+
+        *frameworks* restricts the search to documents whose ``framework``
+        metadata is one of the names given (DEV-924). The filter is applied by
+        Chroma before ranking, so the n_results are the nearest pages OF those
+        frameworks; filtering afterwards would return whatever was left of an
+        unrestricted top n, often nothing.
 
         Returns a list of dicts with 'document' and 'distance' keys.
         """
@@ -456,10 +463,18 @@ class MemoryService:
         try:
             query_embedding = self._get_embedding(query)
 
+            query_kwargs: Dict[str, Any] = {}
+            if frameworks:
+                # One name is a plain equality, the same filter the delete
+                # endpoint documents; several need $in.
+                query_kwargs["where"] = (
+                    {"framework": frameworks[0]} if len(frameworks) == 1
+                    else {"framework": {"$in": list(frameworks)}})
             results = self._collection.query(
                 query_embeddings=[query_embedding],
                 n_results=n_results,
-                include=["documents", "distances"]
+                include=["documents", "distances"],
+                **query_kwargs
             )
 
             documents = results['documents'][0] if results['documents'] else []
@@ -477,7 +492,8 @@ class MemoryService:
             return []
 
     def get_context_string(self, query: str, max_tokens: int = 1000,
-                           stats: Optional[Dict[str, Any]] = None) -> str:
+                           stats: Optional[Dict[str, Any]] = None,
+                           frameworks: Optional[List[str]] = None) -> str:
         """Get a formatted string of relevant memories for prompt injection.
 
         Truncates output to approximately max_tokens (estimated at 4 chars/token).
@@ -491,8 +507,13 @@ class MemoryService:
         best_distance is the diagnostic that matters: DEV-494 shipped confident
         nonsense at 0.508 while genuine matches score 0.28-0.45, and a bare
         count could not tell those apart.
+
+        *frameworks* is handed to ``search_memory`` as its filter (DEV-924).
         """
-        memories = self.search_memory(query, n_results=5)
+        # Passed only when set, so an unfiltered call is the same call it has
+        # always been.
+        search_kwargs = {"frameworks": frameworks} if frameworks else {}
+        memories = self.search_memory(query, n_results=5, **search_kwargs)
         if stats is not None:
             stats["hits"] = len(memories)
             stats["best_distance"] = (

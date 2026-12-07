@@ -75,6 +75,11 @@ class ChatCompletionRequest(BaseModel):
     # know their real subject pass it here — e.g. the target file's path,
     # purpose and exports. Falls back to the last user message when unset.
     memory_query: Optional[str] = None
+    # Restrict retrieval to these frameworks' pages (the corpus's `framework`
+    # metadata, case-sensitive). A caller that knows what its code imports
+    # sends them so a query cannot land on another framework's documentation
+    # (DEV-924). Unset or empty searches the whole collection, as before.
+    memory_frameworks: Optional[List[str]] = None
     # Variables handed to llama-server's Jinja chat template, e.g.
     # {"enable_thinking": false} on a hybrid template like Qwen3.6's (DEV-556).
     # Overrides the agent's own `chat_template_kwargs` when present; when both

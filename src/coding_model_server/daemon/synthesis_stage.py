@@ -259,11 +259,17 @@ def _run_synthesis(db: Database, spec: Spec, impl_task, spec_dir: Path,  # noqa:
     while True:
         messages = _synthesis_prompt(kept, protected_files, omitted_protected)
         meta = {}
+        # DEV-924: this call runs under the implementer's role, so it is gated
+        # with it. Recomputed per pass because a 413 sheds attempts below.
+        apple_frameworks = settings.covered_frameworks(
+            design_md, *(c for _, c in protected_files),
+            *(c for att in kept for c in att.get("files", {}).values()))
         try:
             raw = _http.call_agent("implementer", messages, agent=_SYNTHESIS_AGENT,
                              max_tokens=synth_max_tokens, meta=meta,
                              memory_query=spec_memory_query(spec_md),  # DEV-497
-                             language=core._spec_language(spec))
+                             language=core._spec_language(spec),
+                             frameworks=apple_frameworks)
             break
         except Exception as exc:
             # Backstop: the allocator's chars/token estimate is a guess and
@@ -428,12 +434,17 @@ def _run_synthesis(db: Database, spec: Spec, impl_task, spec_dir: Path,  # noqa:
         cited_diagnostics=cited,
     )
     repair_meta: dict = {}
+    # DEV-924: gated with the implementer's role, on what the repair is shown.
+    apple_frameworks = settings.covered_frameworks(
+        design_md, *(c for _, c in result.files),
+        *(c for _, c in protected_files))
     try:
         repair_raw = _http.call_agent("implementer", repair_messages,
                                 agent=_SYNTHESIS_AGENT,
                                 max_tokens=synth_max_tokens, meta=repair_meta,
                                 memory_query=spec_memory_query(spec_md),  # DEV-497
-                                language=core._spec_language(spec))
+                                language=core._spec_language(spec),
+                                frameworks=apple_frameworks)
     except Exception as exc:
         # DEV-651: `return False, test_output` used to fall through here, and
         # that is the signature of "the tests failed" — so a dead server on
