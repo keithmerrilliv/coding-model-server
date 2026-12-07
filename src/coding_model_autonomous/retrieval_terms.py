@@ -23,9 +23,20 @@ frameworks. In priority order:
 3. the names the spec or the design writes that the shown source already uses;
 4. the names only the shown source uses.
 
+An API is sometimes named only by its calls: the spec for a CompositorServices
+frame-submission fix writes `startSubmission()`, `endSubmission()` and
+`queryDrawables()` and no type at all. Call-shaped spans are sent as members,
+after the members the compiler faulted.
+
+The frameworks the lookup is scoped to are decided here too, in the same call,
+so no site can pair one site's symbols with another's filter: the frameworks
+the shown code imports, plus the ones a tier-1 or tier-2 name implies by its
+prefix (``settings.framework_for_symbol``). The second part is what lets a
+spec adopt a framework nothing imports yet.
+
 Nothing here knows which candidate is a framework symbol. The server's title
-lookup, scoped to the frameworks the code imports, is the filter: a local
-``Renderer`` matches no page and costs one string in a request.
+lookup, scoped to those frameworks, is the filter: a local ``Renderer``
+matches no page and costs one string in a request.
 
 Pure: every function works on text the caller already holds.
 """
@@ -83,6 +94,19 @@ _MEMBER_NOISE = frozenset({
     "public", "private", "internal", "fileprivate", "open", "static", "class",
     "mutating", "nonmutating", "override", "case", "return", "subscript",
     "main", "inout", "weak", "unowned", "lazy", "final", "import", "where",
+})
+
+# Standard-library and everyday names a spec calls in passing (`min(a, b)`,
+# `values.count`). Each is the title of pages in every framework, so as a
+# member it is ambiguous by construction and only uses up the probe's rows.
+# `min` alone was the commonest spec-named member in the archive.
+_COMMON_MEMBERS = frozenset({
+    "min", "max", "abs", "round", "floor", "ceil", "sqrt", "pow", "print",
+    "map", "filter", "reduce", "forEach", "compactMap", "flatMap", "sorted",
+    "sort", "append", "remove", "removeAll", "insert", "contains", "count",
+    "first", "last", "prefix", "suffix", "isEmpty", "description", "string",
+    "random", "zip", "stride", "exit", "fatalError", "precondition", "assert",
+    "run", "start", "stop", "reset", "clear", "update", "step", "value",
 })
 
 _FENCE = re.compile(r"```([^\n]*)\n(.*?)(?:```|\Z)", re.DOTALL)
@@ -145,6 +169,16 @@ _OBJC_DECLARATION = re.compile(
     r"@(?:interface\s+([A-Z]\w*)\s*(?=[:<{\n]|$)|protocol\s+([A-Z]\w*))",
     re.MULTILINE)
 
+# A span that is one call: `endSubmission()`, `render(_:width:)`,
+# `frame.endSubmission()`, `LayerRenderer.Frame.endSubmission()`. The whole
+# span, so anything with a space or an operator outside the parentheses
+# (`a.b() == 3`, `x: { y() }`) is not one. Lower-camel names only: a
+# capitalised call is an initialiser and already a symbol.
+_CALL_SPAN = re.compile(
+    r"(?:[A-Za-z_][\w.]*\.)?([a-z][A-Za-z0-9]*)\([^()]*\)")
+# Functions the project declares, in a file or in a spec's or design's code.
+_FUNC_DECLARATION = re.compile(r"\bfunc\s+([a-z_]\w*)")
+
 _QUOTED = re.compile(r"'([^'\n]+)'")
 # The message forms whose quoted token is the member (or free name) at fault.
 _MEMBER_FORMS = (
@@ -175,14 +209,28 @@ TIER_NAMED_AND_USED = 3  # written in the spec or design, and in the shown code
 TIER_CODE_ONLY = 4       # only in the shown code
 
 
+# Where a member came from, which is also its priority.
+MEMBER_FROM_ERROR = "error"    # a compiler error put it at fault
+MEMBER_FROM_SPEC = "spec"      # the spec or design writes a call to it
+
+
 @dataclass(frozen=True)
 class RetrievalTerms:
-    """One call's lookups, each list in priority order and already capped.
-    ``tiers`` runs parallel to ``symbols``."""
+    """One call's retrieval inputs: the frameworks the search is scoped to and
+    the lookups, each list in priority order and already capped.
+
+    ``frameworks`` is what the call passes as its filter and what opens the
+    gate; ``implied`` is the part of it no shown code imports (see
+    ``retrieval_terms``). ``tiers`` runs parallel to ``symbols`` and
+    ``member_origins`` to ``members``.
+    """
     symbols: list[str] = field(default_factory=list)
     members: list[str] = field(default_factory=list)
     queries: list[str] = field(default_factory=list)
     tiers: list[int] = field(default_factory=list)
+    frameworks: list[str] = field(default_factory=list)
+    implied: list[str] = field(default_factory=list)
+    member_origins: list[str] = field(default_factory=list)
 
 
 def _type_like(name: str) -> bool:
@@ -388,15 +436,50 @@ def code_symbols(*sources: "str | None",
         declared))[:limit]
 
 
+def _member_name(name: str) -> bool:
+    """A name worth a member lookup: a lower-camel identifier of three
+    characters or more that is neither a keyword nor an everyday name."""
+    return bool(_MEMBER_NAME.fullmatch(name) and len(name) >= 3
+                and name not in _MEMBER_NOISE and name not in _COMMON_MEMBERS)
+
+
+def _span_members(documents: Iterable["str | None"],
+                  declared: "set[str]") -> list[str]:
+    """Members a spec or design names by writing a call to them, most
+    mentioned first.
+
+    Read from single-backtick spans that are one call and nothing else
+    (``_CALL_SPAN``); a command line or a path is skipped as for symbols.
+    *declared* are the functions the project declares itself: a spec names
+    its own new tests and helpers the same way (`slotsBalanceAcrossFrames()`).
+    """
+    counts: Counter[str] = Counter()
+    for document in documents:
+        for span in _inline_spans(document):
+            span = span.strip()
+            match = _CALL_SPAN.fullmatch(span)
+            if not match or not _is_code_span(span):
+                continue
+            name = match.group(1)
+            if _member_name(name) and name not in declared:
+                counts[name] += 1
+    return _by_count(counts)
+
+
+def _declared_functions(sources: list[str],
+                        documents: Iterable["str | None"]) -> set[str]:
+    names: set[str] = set()
+    for text in (*(_bare_code(s) for s in sources), *_document_code(documents)):
+        names.update(_FUNC_DECLARATION.findall(text))
+    return names
+
+
 def _member_of(token: str) -> "str | None":
     """The member a quoted token names: `makeBuffer(length:options:)`,
     `MTLDevice.makeBuffer`, `setLabel:` all reduce to their base name."""
     base = re.split(r"[(:<]", token.strip(), maxsplit=1)[0].strip("?! ")
     leaf = base.split(".")[-1]
-    if (_MEMBER_NAME.fullmatch(leaf) and len(leaf) >= 3
-            and leaf not in _MEMBER_NOISE):
-        return leaf
-    return None
+    return leaf if _member_name(leaf) else None
 
 
 def diagnostic_terms(feedback: "str | None",
@@ -451,12 +534,12 @@ def retrieval_terms(sources: Iterable["str | None"], *,
                     design: "str | None" = None,
                     spec: "str | None" = None,
                     feedback: "str | None" = None) -> RetrievalTerms:
-    """Everything one call sends beside its query.
+    """Everything one call needs to retrieve: its frameworks and its lookups.
 
-    *sources* and *design* are the texts ``settings.covered_frameworks`` was
-    given for the same call, *spec* is the spec the call is shown, and
-    *feedback* is the previous attempt's build feedback when the call is a
-    retry that has one.
+    *sources* are the files the call is shown, *design* and *spec* the
+    documents, and *feedback* the previous attempt's build feedback when the
+    call is a retry that has one. Every implementer-role site builds its
+    retrieval through this one function.
 
     The symbols come in four tiers (``TIER_*``), each in its own order:
 
@@ -470,6 +553,16 @@ def retrieval_terms(sources: Iterable["str | None"], *,
        import a covered framework (``code_symbols``).
 
     The cap falls on the whole list, so it is tier 4 that it cuts first.
+
+    The members are the ones the compiler faulted, then the ones the spec or
+    design writes a call to, by mention count.
+
+    The frameworks are the ones the design and the shown files import
+    (``settings.covered_frameworks``) and the ones a tier-1 or tier-2 symbol
+    implies by its prefix. Tiers 3 and 4 add none: those names are in files
+    whose imports already speak for them. A call whose code imports nothing
+    covered but whose spec names `GCController` therefore passes the
+    framework gate, scoped to GameController.
     """
     shown = [s for s in sources if s]
     documents = (spec, design)
@@ -491,5 +584,22 @@ def retrieval_terms(sources: Iterable["str | None"], *,
         for name in names:
             ranked.setdefault(name, tier)
     symbols = list(ranked)[:MAX_SYMBOLS]
-    return RetrievalTerms(symbols, diag.members, diag.queries,
-                          [ranked[name] for name in symbols])
+
+    imported = settings.covered_frameworks(design, *shown)
+    implied = sorted({
+        framework for framework in (
+            settings.framework_for_symbol(name) for name in symbols
+            if ranked[name] in (TIER_DIAGNOSTIC, TIER_NEW_TO_CODE))
+        if framework and framework not in imported})
+
+    origins = {member: MEMBER_FROM_ERROR for member in diag.members}
+    for member in _span_members(documents,
+                                _declared_functions(shown, documents)):
+        origins.setdefault(member, MEMBER_FROM_SPEC)
+    members = list(origins)[:MAX_MEMBERS]
+
+    return RetrievalTerms(
+        symbols=symbols, members=members, queries=diag.queries,
+        tiers=[ranked[name] for name in symbols],
+        frameworks=sorted({*imported, *implied}), implied=implied,
+        member_origins=[origins[member] for member in members])

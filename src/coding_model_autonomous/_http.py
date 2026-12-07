@@ -230,6 +230,7 @@ def call_agent(
     memory_query: str | None = None,
     language: str | None = None,
     frameworks: list[str] | None = None,
+    implied_frameworks: list[str] | None = None,
     memory_symbols: list[str] | None = None,
     memory_members: list[str] | None = None,
     memory_queries: list[str] | None = None,
@@ -265,6 +266,12 @@ def call_agent(
     imports (``settings.covered_frameworks``; DEV-924). A framework-gated role
     retrieves only when it is non-empty, and whenever retrieval runs with one
     the server searches those frameworks' pages and no others.
+
+    *implied_frameworks* is the part of *frameworks* that no shown code
+    imports: a tier-1 or tier-2 symbol's prefix implied it (see
+    ``retrieval_terms``). It changes nothing sent; it rides the retrieval
+    record so a search that only happened because of an inference can be told
+    from one the imports asked for.
 
     *memory_symbols*, *memory_members* and *memory_queries* are what
     ``retrieval_terms`` read from the same code and from the previous
@@ -383,6 +390,10 @@ def call_agent(
             meta["rag"] = {**rag, "gate": rag_reason}
         elif not use_memory:
             meta["rag"] = {"outcome": "not_requested", "gate": rag_reason}
+        # DEV-924: only on a call that retrieved. The server cannot know which
+        # of its filter's frameworks were imported and which inferred.
+        if use_memory and implied_frameworks and "rag" in meta:
+            meta["rag"]["implied_frameworks"] = list(implied_frameworks)
         if meta["truncated"]:
             logger.warning(
                 "agent=%s role=%s OUTPUT TRUNCATED (finish_reason=length) at "
@@ -516,4 +527,9 @@ def accumulate_agent_fields(tally: dict, meta: Optional[dict]) -> dict:
                 searched[name] = searched.get(name, 0) + 1
         if isinstance(rag.get("exact_hits"), int):
             acc["exact_hits"] = acc.get("exact_hits", 0) + rag["exact_hits"]
+        # Calls whose filter held a framework nothing imported, per framework.
+        if isinstance(rag.get("implied_frameworks"), list):
+            implied = acc.setdefault("implied_frameworks", {})
+            for name in rag["implied_frameworks"]:
+                implied[name] = implied.get(name, 0) + 1
     return tally

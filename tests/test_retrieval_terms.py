@@ -37,7 +37,8 @@ def _known_gate(monkeypatch):
     monkeypatch.setattr(settings, "AUTONOMOUS_MEMORY_FRAMEWORK_GATED_ROLES",
                         {"implementer"})
     monkeypatch.setattr(settings, "AUTONOMOUS_MEMORY_FRAMEWORKS",
-                        {"Metal", "MetalKit", "CompositorServices", "SwiftUI"})
+                        {"Metal", "MetalKit", "CompositorServices", "SwiftUI",
+                         "GameController"})
 
 
 # ── symbols the spec and the design write as code ──────────────────────────
@@ -530,6 +531,172 @@ class TestRetrievalTerms:
         assert rt.MAX_QUERIES == ms.MAX_EMBEDDING_QUERIES
 
 
+# ── the frameworks: imported, and implied by what is named ─────────────────
+
+MTK_HOST = "import MetalKit\nfinal class Host { let view: MTKView }\n"
+GC_SPEC = ("# Play with a game controller\n\nRead the pad through "
+           "`GCController` and keep the `MTKView`.\n")
+
+
+class TestImpliedFrameworks:
+    def test_a_framework_about_to_be_imported_joins_the_filter(self):
+        # The archive's own case: GCController led the symbols while the
+        # filter was MetalKit, so the one page worth finding was out of scope.
+        terms = rt.retrieval_terms([MTK_HOST], spec=GC_SPEC)
+        assert terms.frameworks == ["GameController", "MetalKit"]
+        assert terms.implied == ["GameController"]
+        assert terms.symbols[0] == "GCController"
+
+    def test_imported_frameworks_are_not_reported_as_implied(self):
+        terms = rt.retrieval_terms(
+            [MTK_HOST], spec="Add an `MTKTextureLoader` beside the view.\n")
+        assert terms.frameworks == ["MetalKit"] and terms.implied == []
+
+    def test_a_compiler_named_type_implies_its_framework(self):
+        terms = rt.retrieval_terms(
+            ["import Foundation\nstruct Board {}\n"],
+            feedback=_errors("cannot find type 'MTLHeapDescriptor' in scope"))
+        assert terms.tiers == [rt.TIER_DIAGNOSTIC]
+        assert terms.frameworks == ["Metal"] == terms.implied
+
+    def test_names_the_code_already_uses_add_nothing(self):
+        # Tier 3 (the spec names it, a shown file uses it) and tier 4 (only
+        # the code uses it): those files' imports already speak for them. The
+        # file here is Objective-C that reaches Metal through its own header,
+        # so nothing is imported and nothing may be inferred.
+        source = ('#import "Renderer.h"\n'
+                  "id<MTLDevice> device; MTKView *view;\n")
+        terms = rt.retrieval_terms([source], spec="Keep the `MTLDevice`.\n")
+        assert dict(zip(terms.symbols, terms.tiers))["MTLDevice"] == \
+            rt.TIER_NAMED_AND_USED
+        assert terms.frameworks == [] and terms.implied == []
+
+    def test_a_name_without_a_prefix_implies_nothing(self):
+        terms = rt.retrieval_terms(
+            [], spec="Submit through `LayerRenderer.Frame` in a `RealityView`.\n")
+        assert terms.symbols and terms.frameworks == []
+
+    def test_only_covered_frameworks_are_implied(self, monkeypatch):
+        monkeypatch.setattr(settings, "AUTONOMOUS_MEMORY_FRAMEWORKS",
+                            {"Metal", "MetalKit"})
+        terms = rt.retrieval_terms([MTK_HOST], spec=GC_SPEC)
+        assert terms.frameworks == ["MetalKit"] and terms.implied == []
+
+    def test_several_are_sorted_with_the_imported_ones(self):
+        terms = rt.retrieval_terms(
+            ["import SwiftUI\nstruct V: View {}\n"],
+            spec="Use `MTL4CommandQueue`, `GCController` and `MTKView`.\n")
+        assert terms.frameworks == ["GameController", "Metal", "MetalKit",
+                                    "SwiftUI"]
+        assert terms.implied == ["GameController", "Metal", "MetalKit"]
+
+    def test_an_implied_framework_opens_the_gate(self):
+        # Nothing imports a covered framework; the spec names its API.
+        terms = rt.retrieval_terms(
+            ["import Foundation\nstruct Board {}\n"], spec=GC_SPEC)
+        assert terms.frameworks == ["GameController", "MetalKit"]
+        assert settings.retrieval_decision(
+            "implementer", "swift", terms.frameworks) == (True, "retrieved")
+
+    def test_the_gate_stays_shut_otherwise(self):
+        terms = rt.retrieval_terms(
+            ["import Foundation\nstruct Board { var p: Position }\n"],
+            design="```swift\nimport AVFoundation\nlet n: AVAudioSourceNode\n```\n",
+            spec="# Move the centipede\n\nAdvance `CentipedeChain` each tick.\n")
+        assert terms.frameworks == [] and terms.implied == []
+        assert settings.retrieval_decision(
+            "implementer", "swift", terms.frameworks) == (
+                False, "no_covered_framework")
+
+
+# ── members a spec names by calling them ────────────────────────────────────
+
+class TestSpanMembers:
+    def _members(self, spec, sources=(), design=None, feedback=None):
+        terms = rt.retrieval_terms(sources, design=design, spec=spec,
+                                   feedback=feedback)
+        return list(zip(terms.members, terms.member_origins))
+
+    @pytest.mark.parametrize("span", [
+        "endSubmission()",
+        "endSubmission(_:)",
+        "endSubmission(at:with:)",
+        "frame.endSubmission()",
+        "LayerRenderer.Frame.endSubmission()",
+        "endSubmission(frame, commit: true)",
+    ])
+    def test_the_accepted_forms(self, span):
+        assert self._members(f"Call `{span}` last.\n") == [
+            ("endSubmission", rt.MEMBER_FROM_SPEC)]
+
+    def test_a_capitalised_receiver_chain_is_a_symbol_as_well(self):
+        terms = rt.retrieval_terms(
+            [], spec="Call `LayerRenderer.Frame.endSubmission()` last.\n")
+        assert terms.members == ["endSubmission"]
+        assert terms.symbols == ["LayerRenderer.Frame", "LayerRenderer"]
+
+    @pytest.mark.parametrize("span", [
+        "endSubmission",                           # no call: could be anything
+        "frame.endSubmission() == true",           # an operator outside
+        "endSubmission: { frame.endSubmission() }",
+        "let x = endSubmission()",
+        "outer(inner())",                          # two calls, not one
+        "#expect(log.count == 3)",
+        "MTLCreateSystemDefaultDevice()",          # capitalised: a symbol
+        "swift run(fast)",                         # a command line
+        "./build.sh endSubmission()",
+        "Sources/Render/draw()",                   # a path
+        "init()", "run()", "min(a, b)", "go()",    # keyword, everyday, short
+    ])
+    def test_spans_that_are_not_one_api_call_are_dropped(self, span):
+        assert self._members(f"See `{span}`.\n") == []
+
+    def test_functions_the_shown_code_declares_are_local(self):
+        tests = ("import Testing\n@Suite struct FrameTests {\n"
+                 "    @Test func slotsBalanceAcrossFrames() {}\n"
+                 "    private func runFrame(_ log: CallLog) {}\n}\n")
+        spec = ("`slotsBalanceAcrossFrames()` must pass; it drives "
+                "`runFrame(log)` and ends with `endSubmission()`.\n")
+        assert self._members(spec, sources=[tests]) == [
+            ("endSubmission", rt.MEMBER_FROM_SPEC)]
+
+    def test_functions_the_documents_code_declares_are_local(self):
+        design = ("```swift\nenum ImmersiveSubmission {\n"
+                  "    static func abandonSlot() {}\n}\n```\n"
+                  "Then `abandonSlot()` and `queryDrawables()`.\n")
+        assert self._members("", design=design) == [
+            ("queryDrawables", rt.MEMBER_FROM_SPEC)]
+
+    def test_order_is_by_mentions_across_spec_and_design(self):
+        spec = ("`startSubmission()`, then `queryDrawables()`, then "
+                "`endSubmission()`; `endSubmission()` always runs.\n")
+        design = "`frame.endSubmission()` and `startSubmission()`.\n"
+        assert [m for m, _ in self._members(spec, design=design)] == [
+            "endSubmission", "startSubmission", "queryDrawables"]
+
+    def test_compiler_faulted_members_come_first(self):
+        spec = "`endSubmission()` and `endSubmission()` and `makeFence()`.\n"
+        feedback = _errors("value of type 'MTLDevice' has no member 'makeFence'",
+                           "cannot find 'makeThing' in scope")
+        assert self._members(spec, feedback=feedback) == [
+            ("makeFence", rt.MEMBER_FROM_ERROR),
+            ("makeThing", rt.MEMBER_FROM_ERROR),
+            ("endSubmission", rt.MEMBER_FROM_SPEC)]
+
+    def test_the_cap_is_shared_and_errors_keep_their_places(self):
+        spec = " ".join(f"`specCall{i}()`" for i in range(9)) + "\n"
+        feedback = _errors("cannot find 'makeThing' in scope")
+        members = self._members(spec, feedback=feedback)
+        assert len(members) == rt.MAX_MEMBERS == 6
+        assert members[0] == ("makeThing", rt.MEMBER_FROM_ERROR)
+        assert [m for m, _ in members[1:]] == [f"specCall{i}" for i in range(5)]
+
+    def test_calls_in_fences_are_not_harvested(self):
+        # A skeleton calls its own helpers on every line.
+        design = "```swift\nfunc go() { prepare(); flushAll() }\n```\n"
+        assert self._members("", design=design) == []
+
+
 # ── what the call actually sends ────────────────────────────────────────────
 
 class _Resp:
@@ -621,6 +788,35 @@ class TestCallAgent:
         for name in _NEW_FIELDS:
             assert name not in sent
 
+    def test_implied_frameworks_ride_the_record_and_not_the_wire(self, monkeypatch):
+        sent = _capture(monkeypatch, rag={"outcome": "injected", "hits": 1,
+                                          "frameworks": ["GameController",
+                                                         "MetalKit"]})
+        meta: dict = {}
+        _http.call_agent("implementer", _MSG, memory_query="q", language="swift",
+                         frameworks=["GameController", "MetalKit"],
+                         implied_frameworks=["GameController"], meta=meta)
+        assert sent["memory_frameworks"] == ["GameController", "MetalKit"]
+        assert "implied_frameworks" not in sent
+        assert meta["rag"]["implied_frameworks"] == ["GameController"]
+        assert meta["rag"]["gate"] == "retrieved"
+
+    def test_no_implied_framework_no_field(self, monkeypatch):
+        _capture(monkeypatch, rag={"outcome": "injected", "hits": 1})
+        meta: dict = {}
+        _http.call_agent("implementer", _MSG, memory_query="q", language="swift",
+                         frameworks=["Metal"], implied_frameworks=[], meta=meta)
+        assert "implied_frameworks" not in meta["rag"]
+
+    def test_a_call_that_did_not_retrieve_records_no_inference(self, monkeypatch):
+        _capture(monkeypatch)
+        meta: dict = {}
+        _http.call_agent("implementer", _MSG, memory_query="q", language="python",
+                         frameworks=["Metal"], implied_frameworks=["Metal"],
+                         meta=meta)
+        assert meta["rag"] == {"outcome": "not_requested",
+                               "gate": "language_not_covered"}
+
     def test_the_log_line_counts_them(self, monkeypatch, caplog):
         _capture(monkeypatch)
         with caplog.at_level("INFO", logger="orchestrator.http"):
@@ -646,6 +842,19 @@ class TestTally:
         assert rag["frameworks"] == {"Metal": 2, "MetalKit": 1}
         assert rag["exact_hits"] == 2
         assert rag["calls"] == 2 and rag["hits"] == 3
+
+    def test_implied_frameworks_are_counted_per_call(self):
+        tally: dict = {}
+        for implied in (["GameController"], ["GameController", "Metal"], None):
+            rag = {"outcome": "injected", "frameworks": ["MetalKit"]}
+            if implied:
+                rag["implied_frameworks"] = implied
+            _http.accumulate_agent_fields(tally, {"rag": rag})
+        assert tally["rag"]["implied_frameworks"] == {
+            "GameController": 2, "Metal": 1}
+        assert tally["rag"]["calls"] == 3
+        assert "implied_frameworks" not in _http.accumulate_agent_fields(
+            {}, {"rag": {"outcome": "injected"}})["rag"]
 
     def test_a_record_without_them_adds_neither(self):
         # Absence stays absent: an unfiltered call is not a zero.
@@ -743,6 +952,15 @@ class TestSingleCallSite:
                       "the `MTLDevice` stays.\n")
         assert kwargs["memory_symbols"] == [
             "MTL4CommandQueue", "MTLDevice", "MTLBuffer"]
+
+    def test_the_spec_can_add_a_framework_and_name_a_member(self, db):
+        kwargs = self._run(
+            db, None, "# Draw a frame\n\nPoll `GCController` and call "
+                      "`commandBuffer.waitUntilCompleted()`.\n")
+        assert kwargs["frameworks"] == ["GameController", "Metal"]
+        assert kwargs["implied_frameworks"] == ["GameController"]
+        assert kwargs["memory_symbols"][0] == "GCController"
+        assert kwargs["memory_members"] == ["waitUntilCompleted"]
 
 
 ENTRIES = [ManifestEntry(path="Renderer.swift", purpose="draws a frame",

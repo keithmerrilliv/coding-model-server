@@ -264,7 +264,6 @@ def _run_synthesis(db: Database, spec: Spec, impl_task, spec_dir: Path,  # noqa:
         # with it. Recomputed per pass because a 413 sheds attempts below.
         shown = [*(c for _, c in protected_files),
                  *(c for att in kept for c in att.get("files", {}).values())]
-        apple_frameworks = settings.covered_frameworks(design_md, *shown)
         # The feedback a merge is shown: the reviewers' rejection notes and
         # each kept attempt's test summary, which is where the compiler output
         # travels. Newest first, since the terms are capped and the latest
@@ -278,7 +277,8 @@ def _run_synthesis(db: Database, spec: Spec, impl_task, spec_dir: Path,  # noqa:
                              max_tokens=synth_max_tokens, meta=meta,
                              memory_query=spec_memory_query(spec_md),  # DEV-497
                              language=core._spec_language(spec),
-                             frameworks=apple_frameworks,
+                             frameworks=terms.frameworks,
+                             implied_frameworks=terms.implied,
                              memory_symbols=terms.symbols,
                              memory_members=terms.members,
                              memory_queries=terms.queries)
@@ -448,7 +448,6 @@ def _run_synthesis(db: Database, spec: Spec, impl_task, spec_dir: Path,  # noqa:
     repair_meta: dict = {}
     # DEV-924: gated with the implementer's role, on what the repair is shown.
     shown = [*(c for _, c in result.files), *(c for _, c in protected_files)]
-    apple_frameworks = settings.covered_frameworks(design_md, *shown)
     # The repair's feedback is the merged artifact's own failing run.
     terms = retrieval_terms(shown, design=design_md, spec=spec_md,
                             feedback=test_output)
@@ -458,7 +457,8 @@ def _run_synthesis(db: Database, spec: Spec, impl_task, spec_dir: Path,  # noqa:
                                 max_tokens=synth_max_tokens, meta=repair_meta,
                                 memory_query=spec_memory_query(spec_md),  # DEV-497
                                 language=core._spec_language(spec),
-                                frameworks=apple_frameworks,
+                                frameworks=terms.frameworks,
+                                implied_frameworks=terms.implied,
                                 memory_symbols=terms.symbols,
                                 memory_members=terms.members,
                                 memory_queries=terms.queries)

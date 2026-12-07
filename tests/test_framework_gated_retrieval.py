@@ -162,6 +162,87 @@ class TestCoveredFrameworks:
             assert universal not in COVERED
 
 
+# ── the framework a type name implies ───────────────────────────────────────
+
+class TestFrameworkForSymbol:
+    """An import can only speak for code that exists. A spec that adopts
+    GameController names `GCController` while nothing imports the framework
+    yet, so the name's prefix has to say where it lives."""
+
+    @pytest.mark.parametrize("name,framework", [
+        ("GCController", "GameController"),
+        ("GCDualSenseGamepad", "GameController"),
+        ("MTLDevice", "Metal"),
+        ("MTL4CommandQueue", "Metal"),
+        ("MTL4Compiler", "Metal"),
+        ("MTKView", "MetalKit"),
+        ("MTLFXSpatialScaler", "MetalFX"),
+        ("MPSGraph", "MetalPerformanceShaders"),
+        ("MDLAsset", "ModelIO"),
+        ("ARSession", "ARKit"),
+    ])
+    def test_each_prefix(self, name, framework):
+        assert settings.framework_for_symbol(name) == framework
+
+    def test_the_longest_prefix_wins(self):
+        # MTLFX before MTL, MTL4 before MTL.
+        assert settings.framework_for_symbol("MTLFXTemporalScaler") == "MetalFX"
+        assert settings.framework_for_symbol("MTLFunction") == "Metal"
+        assert settings.framework_for_symbol("MTL4ArgumentTable") == "Metal"
+        prefixes = [p for p, _ in settings.FRAMEWORK_TYPE_PREFIXES]
+        for i, longer in enumerate(prefixes):
+            for shorter in prefixes[i + 1:]:
+                assert not shorter.startswith(longer) or shorter == longer
+            assert not any(longer.startswith(earlier) for earlier in prefixes[:i]), (
+                f"{longer} is listed after a prefix of itself and can never match")
+
+    def test_the_longest_prefix_also_refuses(self):
+        # `MTLFXx` is not handed down to `MTL`.
+        assert settings.framework_for_symbol("MTLFXx") is None
+
+    @pytest.mark.parametrize("name", [
+        "ARCHITECTURE", "MTLS", "GCD", "MTK", "MTL", "MTL4",    # no word follows
+        "MTLSContext", "GCDQueue",        # an acronym of the project's own
+        "Arena", "Mtldevice", "GCcontroller",                   # not the prefix
+        "Renderer", "LayerRenderer", "View", "Entity",          # no prefix at all
+        "", None,
+    ])
+    def test_names_that_only_look_prefixed_imply_nothing(self, name):
+        assert settings.framework_for_symbol(name) is None
+
+    def test_digits_may_stand_between_prefix_and_word(self):
+        assert settings.framework_for_symbol("GC2Thing") == "GameController"
+        assert settings.framework_for_symbol("MTLFX2Scaler") == "MetalFX"
+
+    def test_two_acronyms_run_together_are_refused(self):
+        # The price of keeping MTLSContext out: these real names imply
+        # nothing, and count only once their framework is imported.
+        for name in ("MPSCNNConvolution", "ARSCNView", "MTLIOCommandQueue"):
+            assert settings.framework_for_symbol(name) is None
+
+    def test_a_project_type_can_read_like_an_api_type(self):
+        # `ARCade` cannot be told from `ARCamera` by its spelling. Callers
+        # pass only names the project does not declare.
+        assert settings.framework_for_symbol("ARCade") == "ARKit"
+        assert settings.framework_for_symbol("ARCamera") == "ARKit"
+
+    def test_only_the_root_of_a_dotted_name_is_read(self):
+        assert settings.framework_for_symbol("MTLDeviceError.Code") == "Metal"
+        assert settings.framework_for_symbol("LayerRenderer.MTLDevice") is None
+
+    def test_a_prefix_cannot_add_a_framework_the_corpus_does_not_cover(self, monkeypatch):
+        monkeypatch.setattr(settings, "AUTONOMOUS_MEMORY_FRAMEWORKS",
+                            {"Metal", "MetalKit"})
+        assert settings.framework_for_symbol("GCController") is None
+        assert settings.framework_for_symbol("MTKView") == "MetalKit"
+
+    def test_every_mapped_framework_is_a_shipped_default(self):
+        assert {f for _, f in settings.FRAMEWORK_TYPE_PREFIXES} <= COVERED
+        # The three with no prefix stay import-only.
+        assert not {"CompositorServices", "RealityKit", "SwiftUI"} & {
+            f for _, f in settings.FRAMEWORK_TYPE_PREFIXES}
+
+
 # ── the decision ────────────────────────────────────────────────────────────
 
 class TestRetrievalDecision:
@@ -526,12 +607,35 @@ class TestPerFileCallSite:
 # imports, and the names and queries read from that code and from the
 # previous attempt's errors. A site that leaves the last three out retrieves
 # on the title alone, the query this ticket exists to replace.
-_REQUIRED = {"frameworks", "memory_symbols", "memory_members", "memory_queries"}
+_REQUIRED = {"frameworks", "implied_frameworks", "memory_symbols",
+             "memory_members", "memory_queries"}
+# Each must be read off the one object retrieval_terms returns, under these
+# names. A site that computes its own frameworks can pair one text's filter
+# with another text's symbols, and misses the frameworks a symbol implies.
+_FROM_TERMS = {"frameworks": "frameworks", "implied_frameworks": "implied",
+               "memory_symbols": "symbols", "memory_members": "members",
+               "memory_queries": "queries"}
+
+
+def _reads_terms(call: ast.Call) -> bool:
+    """Whether every retrieval argument is `<one name>.<field>`."""
+    owners = set()
+    for keyword in call.keywords:
+        field = _FROM_TERMS.get(keyword.arg)
+        if field is None:
+            continue
+        value = keyword.value
+        if not (isinstance(value, ast.Attribute) and value.attr == field
+                and isinstance(value.value, ast.Name)):
+            return False
+        owners.add(value.value.id)
+    return len(owners) == 1
 
 
 def _ungated_implementer_sites(source: str) -> tuple[int, list[int]]:
     """(retrieving implementer call sites found, lines of those missing any
-    of ``_REQUIRED``) in one module's source."""
+    of ``_REQUIRED`` or taking one from somewhere other than the shared
+    terms) in one module's source."""
     found, offenders = 0, []
     for node in ast.walk(ast.parse(source)):
         if not isinstance(node, ast.Call):
@@ -546,7 +650,7 @@ def _ungated_implementer_sites(source: str) -> tuple[int, list[int]]:
         if "memory_query" not in kw:
             continue
         found += 1
-        if not _REQUIRED <= kw:
+        if not _REQUIRED <= kw or not _reads_terms(node):
             offenders.append(node.lineno)
     return found, offenders
 
@@ -559,12 +663,19 @@ def test_every_retrieving_implementer_site_passes_its_frameworks():
     Every daemon module is read, not orchestrator_daemon.py alone: since the
     DEV-1007 split that file holds no call_agent at all.
     """
-    total, offenders = 0, []
+    total, offenders, own_frameworks = 0, [], []
     for path in DAEMON_SOURCES:
-        found, missing = _ungated_implementer_sites(
-            path.read_text(encoding="utf-8"))
+        source = path.read_text(encoding="utf-8")
+        found, missing = _ungated_implementer_sites(source)
         total += found
         offenders += [f"{path.name}:{line}" for line in missing]
+        if "covered_frameworks(" in source:
+            own_frameworks.append(path.name)
+        if found:
+            assert "retrieval_terms(" in source, path.name
+    assert not own_frameworks, (
+        "the daemon computes frameworks itself instead of through "
+        f"retrieval_terms in {own_frameworks}")
     assert total >= 3, "the scan found fewer implementer call sites than the daemon has"
     assert not offenders, (
         "call_agent(\"implementer\", ...) sites pass memory_query without "
@@ -579,11 +690,18 @@ def test_the_guard_can_fail():
     title_only = ("_http.call_agent('implementer', m, memory_query='q',\n"
                   "                 language='swift', frameworks=fw)\n")
     good = ("_http.call_agent('implementer', m, memory_query='q',\n"
-            "                 language='swift', frameworks=fw,\n"
+            "                 language='swift', frameworks=t.frameworks,\n"
+            "                 implied_frameworks=t.implied,\n"
             "                 memory_symbols=t.symbols, memory_members=t.members,\n"
             "                 memory_queries=t.queries)\n")
+    # Every argument present, but the frameworks worked out at the site.
+    own = good.replace("frameworks=t.frameworks", "frameworks=fw")
+    # Or read off a different object from the symbols.
+    mixed = good.replace("memory_symbols=t.symbols", "memory_symbols=u.symbols")
     other = "_http.call_agent('architect', m, memory_query='q', language='swift')\n"
     assert _ungated_implementer_sites(bad) == (1, [1])
     assert _ungated_implementer_sites(title_only) == (1, [1])
     assert _ungated_implementer_sites(good) == (1, [])
+    assert _ungated_implementer_sites(own) == (1, [1])
+    assert _ungated_implementer_sites(mixed) == (1, [1])
     assert _ungated_implementer_sites(other) == (0, [])

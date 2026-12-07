@@ -197,23 +197,21 @@ def _generate_implementation(
     # DEV-497: the single-call path retrieved on its last user message — the
     # DEV-546 conditions block plus the spec preamble — the DEV-489 defect
     # back again. The title is the query, as the architect already does.
-    # DEV-924: the frameworks come from the code this prompt carries — the
+    # DEV-924: retrieval is built from what this prompt carries — the
     # ALLOCATED files, since a file the budget dropped is not in front of the
-    # model — and the design, whose skeletons name the imports of files that
-    # do not exist yet.
+    # model — with the design, the spec and, on a retry, the compiler errors
+    # in the rejection note. retrieval_terms decides the frameworks and the
+    # lookups together; the title alone is the same query on every attempt
+    # and reads like product prose.
     shown = [c for _, c in existing_files] + [c for _, c in reference_shown]
-    frameworks = settings.covered_frameworks(design_md, *shown)
-    # The title alone is the same query on every attempt and reads like
-    # product prose. The names the spec and design write as code, the names in
-    # the shown files, and on a retry the names and messages in the compiler
-    # errors the rejection note carries, are what the corpus is indexed by.
     terms = retrieval_terms(shown, design=design_md, spec=spec_md,
                             feedback=rejection_notes)
     raw = _http.call_agent("implementer", messages, agent=chosen_agent,
                      max_tokens=impl_max_tokens, meta=meta,
                      memory_query=spec_memory_query(spec_md),
                      language=core._spec_language(spec),
-                     frameworks=frameworks,
+                     frameworks=terms.frameworks,
+                     implied_frameworks=terms.implied,
                      memory_symbols=terms.symbols,
                      memory_members=terms.members,
                      memory_queries=terms.queries)
@@ -555,7 +553,6 @@ def _generate_via_manifest(
     # write as code. It carries no rejection note either, so the previous
     # attempt's diagnostics are not looked up here; the per-file calls, which
     # are shown the note, do that.
-    frameworks = settings.covered_frameworks(design_md)
     terms = retrieval_terms((), design=design_md, spec=spec_md)
     for parse_attempt in range(settings.MANIFEST_PARSE_RETRIES + 1):
         meta = {}
@@ -565,7 +562,8 @@ def _generate_via_manifest(
             meta=meta,
             memory_query=spec_memory_query(spec_md),   # DEV-497
             language=core._spec_language(spec),
-            frameworks=frameworks,
+            frameworks=terms.frameworks,
+            implied_frameworks=terms.implied,
             memory_symbols=terms.symbols,
             memory_members=terms.members,
             memory_queries=terms.queries,
@@ -876,7 +874,6 @@ def _generate_one_file(
     # DEV-924: the code this prompt carries — the target as it exists, the
     # allocated references and the design. The same for every parse retry.
     shown = [existing_content, *(c for _, c in reference_files)]
-    frameworks = settings.covered_frameworks(design_md, *shown)
     terms = retrieval_terms(shown, design=design_md, spec=spec_md,
                             feedback=rejection_notes)
     edit_errors = None
@@ -888,7 +885,8 @@ def _generate_one_file(
             agent=chosen_agent, max_tokens=settings.PER_FILE_MAX_TOKENS, meta=meta,
             memory_query=file_memory_query(entry),
             language=core._spec_language(spec),
-            frameworks=frameworks,
+            frameworks=terms.frameworks,
+            implied_frameworks=terms.implied,
             memory_symbols=terms.symbols,
             memory_members=terms.members,
             memory_queries=terms.queries,

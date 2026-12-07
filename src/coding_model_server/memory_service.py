@@ -77,17 +77,27 @@ EXACT_MAX_PAGES = 5
 # A title match is injected as the head of its page: title, kind, abstract,
 # declaration, availability and the opening of the discussion. A first chunk
 # runs to 2,000 characters, so whole pages meant one or two filled the
-# 4,000-character budget and nothing else was ever injected.
-EXACT_CARD_MAX_CHARS = 700
+# 4,000-character budget and nothing else was ever injected. At 500, five
+# cards leave about 1,400 characters for an embedding hit.
+EXACT_CARD_MAX_CHARS = 500
 _CARD_CUT_MARK = " […]"
+# Behind title cards, an embedding hit too long for the room left is cut to
+# it rather than passed over, when the room is at least this much. A first
+# chunk is up to 2,000 characters, so without this the hit rarely fitted;
+# less than this is too little of an article to be worth its place.
+TRIMMED_HIT_MIN_CHARS = 600
 # A member is matched by a bare name, the least certain match of the three, so
-# it never takes the room of the types the same errors name.
+# it never takes the room of the types named beside it.
 EXACT_MAX_MEMBER_PAGES = 2
 # The primary query plus three: each is an encode and an HNSW search.
 MAX_EMBEDDING_QUERIES = 4
-# Rows the member probe may return: four a member at the cap. A name common
-# enough to exceed it (`count`, `label`) is ambiguous anyway.
-_MEMBER_FETCH_LIMIT = 24
+# Rows the member probe may return: eight a member at the cap. The probes
+# share one read and Chroma returns rows in storage order, so a common name
+# can use the rows a rare one needed. That mattered less while members came
+# only from compiler errors; a spec's call spans bring names like `count` and
+# `render` beside `endSubmission`, so the limit is double the first 24. A
+# name with more pages than this is ambiguous anyway and is dropped.
+_MEMBER_FETCH_LIMIT = 48
 
 
 def _framework_where(frameworks: List[str]) -> Dict[str, Any]:
@@ -140,7 +150,8 @@ def _card(document: str, limit: int = EXACT_CARD_MAX_CHARS) -> str:
     line break or sentence end inside the limit, so the card ends on
     something whole, and is marked so the reader knows there was more. A cut
     with no such boundary in the last half of the room (one long unbroken
-    line) falls back to the last space.
+    line) falls back to the last space there, and failing that to the limit
+    itself: a card cut back to its heading says nothing.
 
     A cut that lands inside a ``` fence closes it: the declaration is fenced,
     and an open fence would swallow every entry after this one.
@@ -153,7 +164,7 @@ def _card(document: str, limit: int = EXACT_CARD_MAX_CHARS) -> str:
               max(head.rfind(end) for end in (". ", "! ", "? ")) + 1)
     if cut < room // 2:
         cut = head.rfind(" ")
-    if cut > 0:
+    if cut >= room // 2:
         head = head[:cut]
     head = head.rstrip()
     if head.count("```") % 2:
@@ -620,8 +631,9 @@ class MemoryService:
         name in the frameworks. `count` alone names a dozen pages, and the
         wrong one at the head of the context is worse than none.
 
-        Returns at most EXACT_MAX_PAGES rows, member pages first (they come
-        only from errors), then symbols in the order given.
+        Returns at most EXACT_MAX_PAGES rows, member pages first (a member
+        is the most specific thing the caller named), then symbols in the
+        order given.
 
         Without *frameworks* nothing is looked up: an unscoped title match is
         how a page from the wrong framework gets in.
@@ -788,8 +800,11 @@ class MemoryService:
         *query* and *queries* together. All of it shares *max_tokens*; an
         entry that does not fit is passed over so a shorter one behind it can
         still use the room. A title match is injected as a card, the head of
-        its page (``_card``); an embedding hit is injected whole, as it always
-        was. *stats* then also carries ``exact_hits`` and
+        its page (``_card``). An embedding hit is injected whole when it
+        fits; behind title cards, one that does not fit is cut to the room
+        left if that is at least TRIMMED_HIT_MIN_CHARS, and its source says
+        ``trimmed``. With no card injected an embedding hit is whole or
+        absent, as before. *stats* then also carries ``exact_hits`` and
         ``queries``, ``hits`` counts both kinds, each source says how it
         matched, and ``best_distance`` stays the best EMBEDDING distance: a
         title match has no distance and none is invented for it.
@@ -821,16 +836,25 @@ class MemoryService:
         header = "## RELEVANT MEMORIES (FACTS & DECISIONS):\n"
         context_str = header
         injected = []
+        trimmed: List[Dict[str, Any]] = []
+        cards = 0
         for mem in memories:
-            body = (_card(mem["document"]) if mem.get("match") == "title"
-                    else mem["document"])
+            is_card = mem.get("match") == "title"
+            body = _card(mem["document"]) if is_card else mem["document"]
             entry = f"{len(injected) + 1}. {body}\n"
             if len(context_str) + len(entry) > char_budget:
-                if detailed:
+                if not detailed:
+                    break
+                # What is left for this entry's text, its number and newline
+                # taken off.
+                room = char_budget - len(context_str) - (len(entry) - len(body))
+                if is_card or not cards or room < TRIMMED_HIT_MIN_CHARS:
                     continue
-                break
+                entry = f"{len(injected) + 1}. {_card(body, limit=room)}\n"
+                trimmed.append(mem)
             context_str += entry
             injected.append(mem)
+            cards += is_card
         if stats is not None:
             # DEV-834: WHICH documents went into the prompt, not only how many.
             # Without this every relevance question needed a replay of the query.
@@ -838,7 +862,9 @@ class MemoryService:
                 {"title": memory_title(m["document"]),
                  "distance": (round(m["distance"], 3)
                               if m.get("distance") is not None else None),
-                 **({"match": m["match"]} if detailed else {})}
+                 **({"match": m["match"]} if detailed else {}),
+                 # Truthful about a hit that went in cut short.
+                 **({"trimmed": True} if any(m is t for t in trimmed) else {})}
                 for m in injected]
 
         if context_str == header:

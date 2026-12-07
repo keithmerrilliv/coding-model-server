@@ -196,7 +196,7 @@ class TestLookupTitles:
             "where_document": {"$or": [{"$contains": "# endSubmission("},
                                        {"$contains": "# endSubmission\n"}]},
             "include": ["documents", "metadatas"],
-            "limit": 24}
+            "limit": 48}
         assert len(svc._collection.gets) == 2, "two reads, whatever the counts"
 
     def test_members_alone_need_no_symbol_get(self):
@@ -428,7 +428,7 @@ class TestContextString:
         assert [s["title"] for s in stats["sources"]] == ["MTLAlpha", "MTLBravo"]
         assert stats["exact_hits"] == 3, "found; the budget is a separate fact"
 
-    def test_a_hit_that_fits_fills_what_a_page_too_big_left(self):
+    def test_a_hit_that_fits_fills_what_a_card_too_big_left(self):
         rows = [_page("a", "Metal", "MTLAlpha", "metal/mtlalpha", body="x" * 300),
                 _page("b", "Metal", "MTLBravo", "metal/mtlbravo", body="y" * 600),
                 _page("s", "Metal", "small", "metal/mtlalpha/small", body="z" * 40)]
@@ -485,6 +485,12 @@ LONG_PAGE = (
     + "The device allocates the storage and returns the buffer. " * 40)
 
 
+def _long(doc_id, title, path, sentences=80):
+    """A page whose first chunk is about 2,000 characters."""
+    return _page(doc_id, "Metal", title, path,
+                 body="Kind: Class\n\n" + "A sentence about the subject. " * sentences)
+
+
 class TestCard:
     def test_a_short_page_is_untouched(self):
         page = "# MTLOrigin\n\nKind: Structure\n\nThe location of a pixel.\n"
@@ -495,7 +501,7 @@ class TestCard:
     def test_a_long_page_keeps_its_head_and_says_it_was_cut(self):
         assert len(LONG_PAGE) > 2000
         card = ms._card(LONG_PAGE)
-        assert len(card) <= ms.EXACT_CARD_MAX_CHARS == 700
+        assert len(card) <= ms.EXACT_CARD_MAX_CHARS == 500
         assert card.endswith(" […]")
         # Title, kind, abstract, declaration and availability all survive.
         for kept in ("# makeBuffer(length:options:)", "Kind: Instance Method",
@@ -516,44 +522,28 @@ class TestCard:
     def test_one_unbroken_line_is_cut_at_a_word(self):
         page = "# T\n\n" + "word " * 600
         card = ms._card(page)
-        assert len(card) <= 700 and card.endswith("word […]")
-        assert len(card) > 650, "not cut back to the heading"
+        assert len(card) <= 500 and card.endswith("word […]")
+        assert len(card) > 450, "not cut back to the heading"
+
+    def test_text_with_no_boundary_at_all_is_cut_at_the_limit(self):
+        # The only space is in the heading; cutting there would leave "#".
+        card = ms._card("# MTLBravo\n\n" + "y" * 900)
+        assert len(card) == 500 and card.startswith("# MTLBravo\n\nyyy")
 
     def test_a_cut_inside_a_fence_closes_it(self):
         # An open fence would swallow every entry after this one.
         page = "# Options\n\n```swift\n" + "\n".join(
             f"case option{i} = {i}" for i in range(300)) + "\n```\n"
         card = ms._card(page)
-        assert len(card) <= 700
+        assert len(card) <= 500
         assert card.endswith("\n``` […]") and card.count("```") == 2
-
-    def test_five_cards_and_an_embedding_hit_fit_the_default_budget(self):
-        rows = [_page(f"t{i}", "Metal", f"MTLType{i}", f"metal/mtltype{i}",
-                      body="Kind: Class\n\n" + "A sentence about the type. " * 80)
-                for i in range(5)]
-        rows.append(_page("hit", "Metal", "Frame pacing", "metal/frame-pacing",
-                          body="A short article chunk. " * 12))
-        assert all(len(r["document"]) > 2000 for r in rows[:5])
-        svc = _service(rows=rows, nearest=[[("hit", 0.41)]])
-        stats: dict = {}
-        text = svc.get_context_string(
-            "pacing", stats=stats, frameworks=["Metal"],
-            symbols=[f"MTLType{i}" for i in range(5)])
-        assert len(text) <= 1000 * 4 + 1
-        assert [(s["title"], s["match"]) for s in stats["sources"]] == [
-            *((f"MTLType{i}", "title") for i in range(5)),
-            ("Frame pacing", "embedding")]
-        assert text.count(" […]") == 5
-        # The embedding hit is whole: its length handling has not changed.
-        assert rows[5]["document"] in text
 
     def test_whole_pages_would_not_have_fitted(self):
         """The reason for the card: two first chunks are the whole budget."""
-        rows = [_page(f"t{i}", "Metal", f"MTLType{i}", f"metal/mtltype{i}",
-                      body="A sentence about the type. " * 80) for i in range(2)]
+        rows = [_long(f"t{i}", f"MTLType{i}", f"metal/mtltype{i}") for i in range(2)]
         assert sum(len(r["document"]) for r in rows) > 1000 * 4
 
-    def test_sources_are_unchanged_by_the_trim(self):
+    def test_sources_are_unchanged_by_the_card(self):
         rows = [_page("mkb", "Metal", "makeBuffer(length:options:)",
                       "metal/mtldevice/makebuffer(length:options:)")]
         rows[0]["document"] = LONG_PAGE
@@ -564,13 +554,104 @@ class TestCard:
         assert stats["sources"] == [{"title": "makeBuffer(length:options:)",
                                      "distance": None, "match": "title"}]
 
-    def test_an_embedding_hit_is_never_trimmed(self):
-        rows = [_page("long", "Metal", "Article", "metal/article",
-                      body="A sentence of the article. " * 60)]
-        svc = _service(rows=rows, nearest=[[("long", 0.4)]])
-        text = svc.get_context_string("q", frameworks=["Metal"],
-                                      queries=["another query"])
+
+class TestEmbeddingHitBehindCards:
+    def _five_cards_and(self, hit):
+        rows = [_long(f"t{i}", f"MTLType{i}", f"metal/mtltype{i}") for i in range(5)]
+        rows.append(hit)
+        svc = _service(rows=rows, nearest=[[(hit["id"], 0.41)]])
+        stats: dict = {}
+        text = svc.get_context_string(
+            "pacing", stats=stats, frameworks=["Metal"],
+            symbols=[f"MTLType{i}" for i in range(5)])
+        return text, stats
+
+    def test_five_cards_and_a_whole_short_hit_fit_the_default_budget(self):
+        hit = _page("hit", "Metal", "Frame pacing", "metal/frame-pacing",
+                    body="A short article chunk. " * 40)
+        assert 900 < len(hit["document"]) < 1300
+        text, stats = self._five_cards_and(hit)
+        assert len(text) <= 1000 * 4 + 1
+        assert stats["sources"] == [
+            *({"title": f"MTLType{i}", "distance": None, "match": "title"}
+              for i in range(5)),
+            {"title": "Frame pacing", "distance": 0.41, "match": "embedding"}]
+        assert text.count(" […]") == 5
+        assert hit["document"] in text, "whole: it fitted"
+
+    def test_a_full_length_hit_is_cut_to_the_room_left(self):
+        hit = _long("hit", "Frame pacing", "metal/frame-pacing")
+        assert len(hit["document"]) > 2000
+        text, stats = self._five_cards_and(hit)
+        assert len(text) <= 1000 * 4 + 1
+        # Truthful: it is in the prompt, and not all of it.
+        assert stats["sources"][-1] == {"title": "Frame pacing", "distance": 0.41,
+                                        "match": "embedding", "trimmed": True}
+        assert all("trimmed" not in s for s in stats["sources"][:5])
+        entry = text[text.index("6. # Frame pacing"):]
+        assert len(entry) >= ms.TRIMMED_HIT_MIN_CHARS == 600
+        # Same rules as a card: a sentence end, then the marker.
+        assert entry.rstrip("\n").endswith("about the subject. […]")
+        assert hit["document"] not in text
+        assert stats["hits"] == 6 and stats["best_distance"] == 0.41
+
+    def test_too_little_room_and_the_hit_is_passed_over(self):
+        rows = [_long(f"t{i}", f"MTLType{i}", f"metal/mtltype{i}") for i in range(5)]
+        hit = _long("hit", "Frame pacing", "metal/frame-pacing")
+        svc = _service(rows=[*rows, hit], nearest=[[("hit", 0.41)]])
+        stats: dict = {}
+        # Five cards and under 600 characters over.
+        text = svc.get_context_string(
+            "pacing", max_tokens=750, stats=stats, frameworks=["Metal"],
+            symbols=[f"MTLType{i}" for i in range(5)])
+        assert [s["match"] for s in stats["sources"]] == ["title"] * 5
+        assert "Frame pacing" not in text
+        assert stats["hits"] == 6, "found; the budget is a separate fact"
+
+    def test_only_the_first_hit_that_overflows_is_cut(self):
+        rows = [_long("t0", "MTLType0", "metal/mtltype0"),
+                _long("h1", "First article", "metal/first", sentences=40),
+                _long("h2", "Second article", "metal/second"),
+                _long("h3", "Third article", "metal/third")]
+        svc = _service(rows=rows, nearest=[[("h1", 0.40), ("h2", 0.42),
+                                            ("h3", 0.44)]])
+        stats: dict = {}
+        text = svc.get_context_string("q", stats=stats, frameworks=["Metal"],
+                                      symbols=["MTLType0"])
+        assert len(text) <= 1000 * 4 + 1
+        assert [(s["title"], s.get("trimmed", False)) for s in stats["sources"]] == [
+            ("MTLType0", False), ("First article", False),
+            ("Second article", True)]
+
+    def test_with_no_card_a_hit_is_whole_or_absent(self):
+        """No title match, so the embedding path is what it was: a hit that
+        does not fit is passed over, never cut."""
+        rows = [_long("h1", "First article", "metal/first"),
+                _long("h2", "Second article", "metal/second"),
+                _page("h3", "Metal", "Short note", "metal/short", body="Brief.")]
+        svc = _service(rows=rows, nearest=[[("h1", 0.40), ("h2", 0.42),
+                                            ("h3", 0.44)]])
+        stats: dict = {}
+        text = svc.get_context_string("q", stats=stats, frameworks=["Metal"],
+                                      symbols=["Renderer"], queries=["another"])
+        assert stats["exact_hits"] == 0
+        assert [s["title"] for s in stats["sources"]] == [
+            "First article", "Short note"]
+        assert all("trimmed" not in s for s in stats["sources"])
         assert rows[0]["document"] in text and "[…]" not in text
+
+    def test_the_old_path_is_untouched(self):
+        # No symbols, members or queries: stops at the first overflow, cuts
+        # nothing and names no `match` or `trimmed`.
+        svc = _service()
+        svc.search_memory = lambda query, n_results=5, **kw: [
+            {"document": "# first\n" + "a" * 3000, "distance": 0.40},
+            {"document": "# second\n" + "b" * 3000, "distance": 0.42},
+            {"document": "# third\nshort", "distance": 0.44}]
+        stats: dict = {}
+        text = svc.get_context_string("q", stats=stats, frameworks=["Metal"])
+        assert stats["sources"] == [{"title": "first", "distance": 0.4}]
+        assert "[…]" not in text and "# third" not in text
 
 
 # ── the chat route ──────────────────────────────────────────────────────────

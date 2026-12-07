@@ -197,6 +197,60 @@ def covered_frameworks(*texts: "str | None") -> list[str]:
     return sorted(found & AUTONOMOUS_MEMORY_FRAMEWORKS)
 
 
+# DEV-924: the framework a type name belongs to, read off its prefix. An
+# import can only speak for code that exists: a spec that adopts
+# GameController for the first time names `GCController` while nothing
+# imports the framework yet, so the search was scoped to MetalKit and the one
+# page worth finding was outside it. Adopting a framework is exactly when its
+# pages help most.
+#
+# Longest prefix first, so `MTLFXSpatialScaler` is MetalFX and not Metal.
+# `MTL4` is listed although `MTL` would catch it, so the digit is part of a
+# prefix and not left to the rule below. CompositorServices, RealityKit and
+# SwiftUI have no prefix and stay import-only. A fact about Apple's naming,
+# not a deployment setting, so not an env knob.
+FRAMEWORK_TYPE_PREFIXES = (
+    ("MTLFX", "MetalFX"),
+    ("MTL4", "Metal"),
+    ("MTL", "Metal"),
+    ("MTK", "MetalKit"),
+    ("MPS", "MetalPerformanceShaders"),
+    ("MDL", "ModelIO"),
+    ("GC", "GameController"),
+    ("AR", "ARKit"),
+)
+# What must follow the prefix: a capitalised word (`GC` + `Controller`), with
+# digits allowed before it (`MTL` + `4` + `CommandQueue`). An uppercase letter
+# followed by another is refused, which is what keeps `ARCHITECTURE`, `MTLS`,
+# `MTLSContext` and `GCDQueue` out. It also refuses the few API names that
+# run two acronyms together (`MPSCNNConvolution`, `ARSCNView`,
+# `MTLIOCommandQueue`); those still count once their framework is imported.
+_AFTER_TYPE_PREFIX = re.compile(r"\d*[A-Z][a-z]")
+
+
+def framework_for_symbol(name: "str | None") -> "str | None":
+    """The covered framework a type name's prefix implies, or None.
+
+    Only the root of a dotted name is read (`MTLDeviceError.Code` is Metal),
+    and only frameworks in ``AUTONOMOUS_MEMORY_FRAMEWORKS`` are returned: a
+    prefix cannot widen what the corpus is said to cover.
+
+    A project's own `ARCade` reads exactly like `ARCamera` and is taken for
+    ARKit. Callers pass names the project does not declare, and the cost of
+    the miss is a title lookup that matches nothing.
+    """
+    root = (name or "").split(".")[0]
+    for prefix, framework in FRAMEWORK_TYPE_PREFIXES:
+        if root.startswith(prefix):
+            # The longest prefix decides, even when it refuses: `MTLFXx` is
+            # not handed down to `MTL`.
+            if (_AFTER_TYPE_PREFIX.match(root, len(prefix))
+                    and framework in AUTONOMOUS_MEMORY_FRAMEWORKS):
+                return framework
+            return None
+    return None
+
+
 def retrieval_decision(role: str, language: "str | None",
                        frameworks: "list[str] | None" = None) -> tuple[bool, str]:
     """Whether RAG runs for this call, and the reason in either direction.

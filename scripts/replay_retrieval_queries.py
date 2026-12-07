@@ -14,8 +14,12 @@ and the memory search endpoint is asked for each:
   name: candidate symbols, diagnostic members, and the diagnostic messages as
   further queries.
 
-B and C need a covered framework. A spec without one prints A alone and is
-marked as gated off, which is what the pipeline would do with it.
+B and C need a covered framework: one the shown code or the design imports,
+or one a compiler-named or new-to-the-code symbol implies by its prefix
+(`GCController` implies GameController). An implied framework is marked as
+such. A spec with neither prints A alone and is marked as gated off, which is
+what the pipeline would do with it. The closing summary lists the specs that
+pass the gate on an implied framework alone, so a false opening can be seen.
 
 The inputs come from the archive alone, read-only: ``spec.md``, ``design.md``
 and ``plan.yaml``, the files the run was shown (``context.json``), and for the
@@ -30,7 +34,8 @@ file counts.
 Each symbol is printed with the tier it came from, which is its priority:
 1 a compiler error named it; 2 the spec or design names it and no shown file
 uses it; 3 the spec or design names it and a shown file uses it; 4 only the
-shown files use it.
+shown files use it. Each member is printed with its origin: `error` when a
+compiler error faulted it, `spec` when the spec or design writes a call to it.
 
 ``--dry-run`` prints the inputs and contacts nothing. Otherwise the admin key
 is read from ``ADMIN_API_KEY`` or the repository ``.env``, as
@@ -126,9 +131,9 @@ def spec_inputs(spec_dir: Path) -> "dict | None":
     feedback, feedback_from = last_build_feedback(spec_dir, retries)
     spec_md = _read(spec_dir / "spec.md")
     title = spec_memory_query(spec_md)
-    frameworks = settings.covered_frameworks(design, *sources)
     terms = retrieval_terms(sources, design=design, spec=spec_md,
                             feedback=feedback)
+    frameworks = terms.frameworks
 
     requests_by_variant = {"A": {"query": title, "frameworks": []}}
     if frameworks:
@@ -142,9 +147,11 @@ def spec_inputs(spec_dir: Path) -> "dict | None":
         "language": language,
         "title": title,
         "frameworks": frameworks,
+        "implied_frameworks": terms.implied,
         "symbols": terms.symbols,
         "tiers": terms.tiers,
         "members": terms.members,
+        "member_origins": terms.member_origins,
         "queries": terms.queries,
         "feedback_from": feedback_from or None,
         "files_shown": len(sources),
@@ -203,14 +210,18 @@ def render(entry: dict, *, dry_run: bool) -> str:
     lines = [
         f"== {entry['spec_id']}  [{entry['language']}]",
         f"   title:      {entry['title'] or '(none)'}",
-        f"   frameworks: {', '.join(entry['frameworks']) or '(none: gated off, A only)'}",
+        "   frameworks: " + (", ".join(
+            name + (" (implied)" if name in entry["implied_frameworks"] else "")
+            for name in entry["frameworks"]) or "(none: gated off, A only)"),
         f"   inputs:     {entry['files_shown']} file(s) shown, "
         f"{'design' if entry['has_design'] else 'no design'}, "
         f"diagnostics from {entry['feedback_from'] or 'nothing'}",
         f"   symbols:    {len(entry['symbols'])} ({_tier_counts(entry['tiers'])}): "
         + _preview([f"{name}[{tier}]" for name, tier
                     in zip(entry["symbols"], entry["tiers"])], 12),
-        f"   members:    {_preview(entry['members'], 6)}",
+        "   members:    " + _preview(
+            [f"{name}[{origin}]" for name, origin
+             in zip(entry["members"], entry["member_origins"])], 6),
     ]
     lines += [f"   query +{i}:   {q}" for i, q in enumerate(entry["queries"], 1)]
     for variant in VARIANTS:
@@ -274,10 +285,16 @@ def main(argv: "list[str] | None" = None) -> int:
         print()
 
     gated_on = [e for e in entries if e["frameworks"]]
+    # Pass the gate with nothing imported: the openings worth a second look.
+    opened = [e for e in gated_on
+              if set(e["frameworks"]) == set(e["implied_frameworks"])]
     summary = {
         "specs_in_archive": len(spec_dirs),
         "specs_covered": len(entries),
         "with_frameworks": len(gated_on),
+        "with_implied_framework": sum(1 for e in gated_on
+                                      if e["implied_frameworks"]),
+        "gate_opened_by_implication": len(opened),
         "with_diagnostics": sum(1 for e in entries if e["feedback_from"]),
         "with_symbols": sum(1 for e in gated_on if e["symbols"]),
         "with_new_to_code": sum(1 for e in gated_on if 2 in e["tiers"]),
@@ -285,15 +302,22 @@ def main(argv: "list[str] | None" = None) -> int:
         "with_extra_queries": sum(1 for e in gated_on if e["queries"]),
     }
     print("{specs_covered} of {specs_in_archive} archived specs are in a covered "
-          "language; {with_frameworks} import a covered framework "
-          "({with_symbols} of those with symbols, {with_new_to_code} with a "
+          "language; {with_frameworks} pass the framework gate "
+          "({with_implied_framework} gain a framework by implication, "
+          "{gate_opened_by_implication} pass on implication alone; "
+          "{with_symbols} with symbols, {with_new_to_code} with a "
           "symbol the spec or design names and the code does not use, "
           "{with_members} with members, {with_extra_queries} with extra "
           "queries); {with_diagnostics} have a saved build output with a "
           "located error".format(**summary))
+    for e in opened:
+        print(f"   gate opened by implication: {e['spec_id']}  "
+              f"[{', '.join(e['frameworks'])}]  {e['title']}")
     if args.out:
         args.out.write_text(json.dumps(
-            {"dry_run": args.dry_run, "summary": summary, "specs": entries},
+            {"dry_run": args.dry_run, "summary": summary,
+             "gate_opened_by_implication": [e["spec_id"] for e in opened],
+             "specs": entries},
             indent=2), encoding="utf-8")
         print(f"wrote {args.out}")
     return 0
