@@ -63,6 +63,77 @@ def memory_title(document: str, limit: int = 80) -> str:
     return ""
 
 
+# DEV-924: a framework-scoped request may name symbols to look up by page
+# title and carry more than one query. The chat route abandons retrieval after
+# two seconds, so each of these bounds a cost, and none is an env knob: they
+# are properties of the lookup, not of a deployment.
+# One `get` carries every candidate title in a single `$in`.
+EXACT_MAX_SYMBOLS = 60
+# Each member is two substring probes over document text, not an equality.
+EXACT_MAX_MEMBERS = 6
+# A page's first chunk is up to 2,000 characters, so five full ones are more
+# than the default 1,000-token budget holds; the budget is the usual limit.
+EXACT_MAX_PAGES = 5
+# A member is matched by a bare name, the least certain match of the three, so
+# it never takes the room of the types the same errors name.
+EXACT_MAX_MEMBER_PAGES = 2
+# The primary query plus three: each is an encode and an HNSW search.
+MAX_EMBEDDING_QUERIES = 4
+# Rows the member probe may return: four a member at the cap. A name common
+# enough to exceed it (`count`, `label`) is ambiguous anyway.
+_MEMBER_FETCH_LIMIT = 24
+
+
+def _framework_where(frameworks: List[str]) -> Dict[str, Any]:
+    """The metadata filter for one or several frameworks. One name is a plain
+    equality, the same filter the delete endpoint documents; several need $in."""
+    if len(frameworks) == 1:
+        return {"framework": frameworks[0]}
+    return {"framework": {"$in": list(frameworks)}}
+
+
+def _distinct(values: Optional[List[str]], cap: int) -> List[str]:
+    """Non-empty strings, stripped, first occurrence kept, at most *cap*."""
+    out: List[str] = []
+    for value in values or []:
+        value = value.strip() if isinstance(value, str) else ""
+        if value and value not in out:
+            out.append(value)
+            if len(out) == cap:
+                break
+    return out
+
+
+def _row(doc_id: str, document: str, meta: Optional[Dict[str, Any]], *,
+         match: str, distance: Optional[float]) -> Dict[str, Any]:
+    """One retrieved chunk with what the callers need to rank and report it.
+
+    ``page`` identifies the documentation page a chunk came from, so a later
+    chunk of a page already included can be recognised. Only corpus documents
+    have one: a chat memory's ``source`` is the literal "manual", which would
+    make every such memory the same page.
+    """
+    meta = meta or {}
+    source = meta.get("source") if meta.get("doc_title") else None
+    return {
+        "id": doc_id,
+        "document": document,
+        "distance": distance,
+        "match": match,
+        "title": meta.get("doc_title") or memory_title(document, limit=200),
+        "framework": meta.get("framework"),
+        "source": source,
+        "page": source or doc_id,
+    }
+
+
+def _owner_segment(source: Optional[str]) -> str:
+    """The path segment above a member's page: `mtldevice` for
+    `…/documentation/metal/mtldevice/makebuffer(length:options:)`."""
+    parts = (source or "").rstrip("/").split("/")
+    return parts[-2].lower() if len(parts) >= 2 else ""
+
+
 EMBEDDING_MODEL = "all-MiniLM-L6-v2"
 
 
@@ -465,11 +536,7 @@ class MemoryService:
 
             query_kwargs: Dict[str, Any] = {}
             if frameworks:
-                # One name is a plain equality, the same filter the delete
-                # endpoint documents; several need $in.
-                query_kwargs["where"] = (
-                    {"framework": frameworks[0]} if len(frameworks) == 1
-                    else {"framework": {"$in": list(frameworks)}})
+                query_kwargs["where"] = _framework_where(frameworks)
             results = self._collection.query(
                 query_embeddings=[query_embedding],
                 n_results=n_results,
@@ -491,9 +558,180 @@ class MemoryService:
             logger.error(f"Error searching memory: {e}")
             return []
 
+    def lookup_titles(self, symbols: Optional[List[str]],
+                      members: Optional[List[str]],
+                      frameworks: Optional[List[str]]) -> List[Dict[str, Any]]:
+        """Pages whose title IS one of the names given, inside *frameworks*.
+
+        An embedding ranks a near-verbatim symbol name at about 0.28 and prose
+        about it at 0.41 to 0.48, and cannot tell signal from noise between
+        0.46 and 0.51. A title match has no such band: the page titled
+        `MTLCommandBuffer` is the page about MTLCommandBuffer (DEV-924).
+
+        *symbols* are type names in the caller's priority order; *members* are
+        member names from compiler errors. Two reads, whatever the counts:
+
+        * one ``get`` for every symbol as an exact ``doc_title``;
+        * one ``get`` probing document text for each member, because a
+          method's title is its signature (`makeBuffer(length:options:)`) and
+          no equality matches that. Every page's first chunk opens with
+          ``# <title>``, so ``# name(`` finds the method and ``# name`` at the
+          end of its line finds the property.
+
+        Both are limited to first chunks, so a page is returned once.
+
+        A member page is kept only when it is unambiguous: its owner (the path
+        segment above it) is one of *symbols*, or it is the only page of that
+        name in the frameworks. `count` alone names a dozen pages, and the
+        wrong one at the head of the context is worse than none.
+
+        Returns at most EXACT_MAX_PAGES rows, member pages first (they come
+        only from errors), then symbols in the order given.
+
+        Without *frameworks* nothing is looked up: an unscoped title match is
+        how a page from the wrong framework gets in.
+        """
+        symbols = _distinct(symbols, EXACT_MAX_SYMBOLS)
+        members = _distinct(members, EXACT_MAX_MEMBERS)
+        if not symbols and not members:
+            return []
+        if not frameworks:
+            logger.debug("exact title lookup skipped: %d symbol(s) and %d "
+                         "member(s) came with no framework filter",
+                         len(symbols), len(members))
+            return []
+
+        scope = _framework_where(frameworks)
+        rows: List[Dict[str, Any]] = []
+        try:
+            if symbols:
+                rows += self._exact_rows(self._collection.get(
+                    where={"$and": [scope, {"doc_title": {"$in": symbols}},
+                                    {"chunk_index": 0}]},
+                    include=["documents", "metadatas"],
+                    # Two pages a title: the same name in two frameworks.
+                    limit=2 * len(symbols),
+                ))
+            if members:
+                probes: List[Dict[str, Any]] = [
+                    {"$contains": f"# {m}{end}"}
+                    for m in members for end in ("(", "\n")]
+                known = {r["id"] for r in rows}
+                rows += [r for r in self._exact_rows(self._collection.get(
+                    where={"$and": [scope, {"chunk_index": 0}]},
+                    where_document={"$or": probes},
+                    include=["documents", "metadatas"],
+                    limit=_MEMBER_FETCH_LIMIT,
+                )) if r["id"] not in known]
+        except Exception as e:
+            logger.error("Error in exact title lookup: %s", e)
+            return []
+
+        # Chroma returns rows in storage order; make the choice among equal
+        # titles a stated one.
+        order = {name: i for i, name in enumerate(frameworks)}
+        rows.sort(key=lambda r: (order.get(r["framework"], len(order)),
+                                 r["source"] or ""))
+
+        owners: Dict[str, int] = {}
+        for i, symbol in enumerate(symbols):
+            owners.setdefault(symbol.split(".")[-1].lower(), i)
+
+        pages: List[Dict[str, Any]] = []
+        for member in members:
+            named = [r for r in rows
+                     if r["title"] == member or r["title"].startswith(member + "(")]
+            owned = sorted((r for r in named
+                            if _owner_segment(r["source"]) in owners),
+                           key=lambda r: owners[_owner_segment(r["source"])])
+            if owned:
+                pages.append(owned[0])
+            elif len(named) == 1:
+                pages.append(named[0])
+            if len(pages) == EXACT_MAX_MEMBER_PAGES:
+                break
+        for symbol in symbols:
+            page = next((r for r in rows if r["title"] == symbol), None)
+            if page is not None and page not in pages:
+                pages.append(page)
+        return pages[:EXACT_MAX_PAGES]
+
+    @staticmethod
+    def _exact_rows(found: Dict[str, Any]) -> List[Dict[str, Any]]:
+        ids = found.get("ids") or []
+        documents = found.get("documents") or []
+        metadatas = found.get("metadatas") or [None] * len(ids)
+        return [_row(doc_id, document, meta, match="title", distance=None)
+                for doc_id, document, meta in zip(ids, documents, metadatas)
+                if document]
+
+    def search_queries(self, queries: List[str], n_results: int = 5,
+                       frameworks: Optional[List[str]] = None) -> List[Dict[str, Any]]:
+        """Several embedding searches merged into one ranking (DEV-924).
+
+        Each query is its own search under the same framework filter and the
+        same relevance ceiling as ``search_memory``. A document that more than
+        one query finds is kept once, at its best distance. Returns rows
+        nearest first; the caller decides how many to keep.
+        """
+        queries = _distinct(queries, MAX_EMBEDDING_QUERIES)
+        if not queries:
+            return []
+        try:
+            query_kwargs: Dict[str, Any] = {}
+            if frameworks:
+                query_kwargs["where"] = _framework_where(frameworks)
+            results = self._collection.query(
+                query_embeddings=[self._get_embedding(q) for q in queries],
+                n_results=n_results,
+                include=["documents", "distances", "metadatas"],
+                **query_kwargs
+            )
+            best: Dict[str, Dict[str, Any]] = {}
+            # One list of results per query, in the order the queries went in.
+            for ids, documents, distances, metadatas in zip(
+                    results["ids"], results["documents"], results["distances"],
+                    results.get("metadatas") or [[]] * len(queries)):
+                metadatas = metadatas or [None] * len(ids)
+                for doc_id, document, distance, meta in zip(
+                        ids, documents, distances, metadatas):
+                    if distance > MEMORY_RELEVANCE_THRESHOLD:
+                        continue
+                    if doc_id not in best or distance < best[doc_id]["distance"]:
+                        best[doc_id] = _row(doc_id, document, meta,
+                                            match="embedding", distance=distance)
+            return sorted(best.values(), key=lambda r: r["distance"])
+        except Exception as e:
+            logger.error(f"Error searching memory: {e}")
+            return []
+
+    def retrieve(self, query: str, *,
+                 frameworks: Optional[List[str]] = None,
+                 symbols: Optional[List[str]] = None,
+                 members: Optional[List[str]] = None,
+                 queries: Optional[List[str]] = None,
+                 n_results: int = 5) -> Dict[str, Any]:
+        """Exact title matches, then embedding hits that are not those pages.
+
+        Returns ``{"exact": rows, "hits": rows, "queries": n}``: the title
+        matches in priority order, at most *n_results* embedding hits nearest
+        first, and how many embedding queries ran (*query* first, then
+        *queries*, capped at MAX_EMBEDDING_QUERIES).
+        """
+        exact = self.lookup_titles(symbols, members, frameworks)
+        asked = _distinct([query, *(queries or [])], MAX_EMBEDDING_QUERIES)
+        included = {r["page"] for r in exact}
+        hits = [h for h in self.search_queries(asked, n_results=n_results,
+                                               frameworks=frameworks)
+                if h["page"] not in included]
+        return {"exact": exact, "hits": hits[:n_results], "queries": len(asked)}
+
     def get_context_string(self, query: str, max_tokens: int = 1000,
                            stats: Optional[Dict[str, Any]] = None,
-                           frameworks: Optional[List[str]] = None) -> str:
+                           frameworks: Optional[List[str]] = None,
+                           symbols: Optional[List[str]] = None,
+                           members: Optional[List[str]] = None,
+                           queries: Optional[List[str]] = None) -> str:
         """Get a formatted string of relevant memories for prompt injection.
 
         Truncates output to approximately max_tokens (estimated at 4 chars/token).
@@ -509,17 +747,35 @@ class MemoryService:
         count could not tell those apart.
 
         *frameworks* is handed to ``search_memory`` as its filter (DEV-924).
+
+        *symbols*, *members* and *queries* switch to ``retrieve``: pages whose
+        title is one of the names come first, then the embedding hits of
+        *query* and *queries* together. All of it shares *max_tokens*; an
+        entry that does not fit is passed over so a shorter one behind it can
+        still use the room. *stats* then also carries ``exact_hits`` and
+        ``queries``, ``hits`` counts both kinds, each source says how it
+        matched, and ``best_distance`` stays the best EMBEDDING distance: a
+        title match has no distance and none is invented for it.
         """
-        # Passed only when set, so an unfiltered call is the same call it has
-        # always been.
-        search_kwargs = {"frameworks": frameworks} if frameworks else {}
-        memories = self.search_memory(query, n_results=5, **search_kwargs)
+        detailed = bool(symbols or members or queries)
+        if detailed:
+            found = self.retrieve(query, frameworks=frameworks, symbols=symbols,
+                                  members=members, queries=queries, n_results=5)
+            memories = found["exact"] + found["hits"]
+        else:
+            # Passed only when set, so an unfiltered call is the same call it
+            # has always been.
+            search_kwargs = {"frameworks": frameworks} if frameworks else {}
+            memories = self.search_memory(query, n_results=5, **search_kwargs)
         if stats is not None:
             stats["hits"] = len(memories)
             stats["best_distance"] = (
                 min((m["distance"] for m in memories if m.get("distance") is not None),
                     default=None)
             )
+            if detailed:
+                stats["exact_hits"] = len(found["exact"])
+                stats["queries"] = found["queries"]
 
         if not memories:
             return ""
@@ -528,9 +784,11 @@ class MemoryService:
         header = "## RELEVANT MEMORIES (FACTS & DECISIONS):\n"
         context_str = header
         injected = []
-        for i, mem in enumerate(memories, 1):
-            entry = f"{i}. {mem['document']}\n"
+        for mem in memories:
+            entry = f"{len(injected) + 1}. {mem['document']}\n"
             if len(context_str) + len(entry) > char_budget:
+                if detailed:
+                    continue
                 break
             context_str += entry
             injected.append(mem)
@@ -540,7 +798,8 @@ class MemoryService:
             stats["sources"] = [
                 {"title": memory_title(m["document"]),
                  "distance": (round(m["distance"], 3)
-                              if m.get("distance") is not None else None)}
+                              if m.get("distance") is not None else None),
+                 **({"match": m["match"]} if detailed else {})}
                 for m in injected]
 
         if context_str == header:

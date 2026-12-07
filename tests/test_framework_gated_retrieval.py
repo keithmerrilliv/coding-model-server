@@ -522,9 +522,16 @@ class TestPerFileCallSite:
         assert got == []
 
 
+# What a retrieving implementer call must say: the frameworks its code
+# imports, and the names and queries read from that code and from the
+# previous attempt's errors. A site that leaves the last three out retrieves
+# on the title alone, the query this ticket exists to replace.
+_REQUIRED = {"frameworks", "memory_symbols", "memory_members", "memory_queries"}
+
+
 def _ungated_implementer_sites(source: str) -> tuple[int, list[int]]:
-    """(retrieving implementer call sites found, lines of those missing
-    ``frameworks``) in one module's source."""
+    """(retrieving implementer call sites found, lines of those missing any
+    of ``_REQUIRED``) in one module's source."""
     found, offenders = 0, []
     for node in ast.walk(ast.parse(source)):
         if not isinstance(node, ast.Call):
@@ -539,7 +546,7 @@ def _ungated_implementer_sites(source: str) -> tuple[int, list[int]]:
         if "memory_query" not in kw:
             continue
         found += 1
-        if "frameworks" not in kw:
+        if not _REQUIRED <= kw:
             offenders.append(node.lineno)
     return found, offenders
 
@@ -561,7 +568,7 @@ def test_every_retrieving_implementer_site_passes_its_frameworks():
     assert total >= 3, "the scan found fewer implementer call sites than the daemon has"
     assert not offenders, (
         "call_agent(\"implementer\", ...) sites pass memory_query without "
-        f"frameworks at {offenders}")
+        f"all of {sorted(_REQUIRED)} at {offenders}")
 
 
 def test_the_guard_can_fail():
@@ -569,9 +576,14 @@ def test_the_guard_can_fail():
     passes one that does not."""
     bad = ("_http.call_agent('implementer', m, memory_query='q',\n"
            "                 language='swift')\n")
+    title_only = ("_http.call_agent('implementer', m, memory_query='q',\n"
+                  "                 language='swift', frameworks=fw)\n")
     good = ("_http.call_agent('implementer', m, memory_query='q',\n"
-            "                 language='swift', frameworks=fw)\n")
+            "                 language='swift', frameworks=fw,\n"
+            "                 memory_symbols=t.symbols, memory_members=t.members,\n"
+            "                 memory_queries=t.queries)\n")
     other = "_http.call_agent('architect', m, memory_query='q', language='swift')\n"
     assert _ungated_implementer_sites(bad) == (1, [1])
+    assert _ungated_implementer_sites(title_only) == (1, [1])
     assert _ungated_implementer_sites(good) == (1, [])
     assert _ungated_implementer_sites(other) == (0, [])

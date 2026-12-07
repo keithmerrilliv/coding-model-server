@@ -44,6 +44,7 @@ from coding_model_autonomous._http import (
     accumulate_agent_fields,
     agent_event_fields,
 )
+from coding_model_autonomous.retrieval_terms import retrieval_terms
 from coding_model_server.daemon import common
 from coding_model_server.daemon import core
 from coding_model_server.daemon import budgeting
@@ -200,14 +201,21 @@ def _generate_implementation(
     # ALLOCATED files, since a file the budget dropped is not in front of the
     # model — and the design, whose skeletons name the imports of files that
     # do not exist yet.
-    frameworks = settings.covered_frameworks(
-        design_md, *(c for _, c in existing_files),
-        *(c for _, c in reference_shown))
+    shown = [c for _, c in existing_files] + [c for _, c in reference_shown]
+    frameworks = settings.covered_frameworks(design_md, *shown)
+    # The title alone is the same query on every attempt and reads like
+    # product prose. The names in that code, and on a retry the names and
+    # messages in the compiler errors the rejection note carries, are what the
+    # corpus is indexed by.
+    terms = retrieval_terms(shown, design=design_md, feedback=rejection_notes)
     raw = _http.call_agent("implementer", messages, agent=chosen_agent,
                      max_tokens=impl_max_tokens, meta=meta,
                      memory_query=spec_memory_query(spec_md),
                      language=core._spec_language(spec),
-                     frameworks=frameworks)
+                     frameworks=frameworks,
+                     memory_symbols=terms.symbols,
+                     memory_members=terms.members,
+                     memory_queries=terms.queries)
     common._note_truncation(db, spec, task, "implementer", meta, impl_max_tokens)
     if tally is not None:
         accumulate_agent_fields(tally, meta)
@@ -542,8 +550,11 @@ def _generate_via_manifest(
     # typo. Only an exhausted parse budget propagates to the caller.
     manifest: ManifestResult | ParseError | None = None
     # DEV-924: a manifest prompt carries no files, so the design's skeletons
-    # are the only code in it.
+    # are the only code in it. It carries no rejection note either, so the
+    # previous attempt's diagnostics are not looked up here; the per-file
+    # calls, which are shown the note, do that.
     frameworks = settings.covered_frameworks(design_md)
+    terms = retrieval_terms((), design=design_md)
     for parse_attempt in range(settings.MANIFEST_PARSE_RETRIES + 1):
         meta = {}
         manifest_raw = _http.call_agent(
@@ -553,6 +564,9 @@ def _generate_via_manifest(
             memory_query=spec_memory_query(spec_md),   # DEV-497
             language=core._spec_language(spec),
             frameworks=frameworks,
+            memory_symbols=terms.symbols,
+            memory_members=terms.members,
+            memory_queries=terms.queries,
         )
         common._note_truncation(db, spec, task, "manifest", meta,
                          settings.MANIFEST_MAX_TOKENS)
@@ -859,8 +873,9 @@ def _generate_one_file(
 
     # DEV-924: the code this prompt carries — the target as it exists, the
     # allocated references and the design. The same for every parse retry.
-    frameworks = settings.covered_frameworks(
-        design_md, existing_content, *(c for _, c in reference_files))
+    shown = [existing_content, *(c for _, c in reference_files)]
+    frameworks = settings.covered_frameworks(design_md, *shown)
+    terms = retrieval_terms(shown, design=design_md, feedback=rejection_notes)
     edit_errors = None
     for attempt in range(settings.PER_FILE_PARSE_RETRIES + 1):
         meta: dict = {}
@@ -871,6 +886,9 @@ def _generate_one_file(
             memory_query=file_memory_query(entry),
             language=core._spec_language(spec),
             frameworks=frameworks,
+            memory_symbols=terms.symbols,
+            memory_members=terms.members,
+            memory_queries=terms.queries,
         )
         # Counted before any early return below: a truncated or unparseable
         # call still spent the GPU time and the tokens, and an attempt's cost

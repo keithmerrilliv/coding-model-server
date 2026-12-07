@@ -69,7 +69,9 @@ def _record_rag(outcome: Optional[dict], kind: str, *, agent: Optional[str] = No
                 query: Optional[str] = None, hits: Optional[int] = None,
                 best_distance: Optional[float] = None,
                 sources: Optional[list] = None,
-                frameworks: Optional[list] = None) -> None:
+                frameworks: Optional[list] = None,
+                exact_hits: Optional[int] = None,
+                queries: Optional[int] = None) -> None:
     """Record a retrieval outcome to the in-process ring AND, when the caller
     supplied one, to ``outcome`` so it can ride the response (DEV-657 part 2).
 
@@ -97,6 +99,12 @@ def _record_rag(outcome: Optional[dict], kind: str, *, agent: Optional[str] = No
         # frameworks' pages and an "empty" from the whole corpus are different
         # findings, and only this tells them apart afterwards.
         outcome["frameworks"] = list(frameworks)
+    # DEV-924: present only when the request named symbols or extra queries.
+    # A zero is recorded: "looked the titles up and matched none" is a finding.
+    if exact_hits is not None:
+        outcome["exact_hits"] = exact_hits
+    if queries is not None:
+        outcome["queries"] = queries
 
 
 async def _maybe_inject_rag_context(
@@ -152,7 +160,14 @@ async def _maybe_inject_rag_context(
     # the search to them. Passed only when set, so every other request makes
     # the call it always has.
     frameworks = request.memory_frameworks or None
-    filter_kwargs = {"frameworks": frameworks} if frameworks else {}
+    filter_kwargs: dict = {"frameworks": frameworks} if frameworks else {}
+    # The symbols, members and extra queries a framework-scoped caller names
+    # (DEV-924), handed on under the same rule.
+    for name, value in (("symbols", request.memory_symbols),
+                        ("members", request.memory_members),
+                        ("queries", request.memory_queries)):
+        if value:
+            filter_kwargs[name] = value
     retrieval = asyncio.ensure_future(
         asyncio.to_thread(memory_service.get_context_string, query,
                           stats=rag_stats, **filter_kwargs)
@@ -192,12 +207,16 @@ async def _maybe_inject_rag_context(
         _record_rag(outcome, "empty", query=query, agent=request.model,
                     hits=rag_stats.get("hits"),
                     best_distance=rag_stats.get("best_distance"),
-                    frameworks=frameworks)
+                    frameworks=frameworks,
+                    exact_hits=rag_stats.get("exact_hits"),
+                    queries=rag_stats.get("queries"))
         return system_prompt, ""
     _record_rag(outcome, "injected", query=query, agent=request.model,
                 hits=rag_stats.get("hits"),
                 best_distance=rag_stats.get("best_distance"),
-                sources=rag_stats.get("sources"), frameworks=frameworks)
+                sources=rag_stats.get("sources"), frameworks=frameworks,
+                exact_hits=rag_stats.get("exact_hits"),
+                queries=rag_stats.get("queries"))
     logger.info("Injecting memory context for query: %s...", query[:50])
     rag_suffix = (
         "\n\n"

@@ -6,6 +6,7 @@ handlers see whatever lifespan published rather than capturing None at import.
 """
 import logging
 import os
+import time
 
 from fastapi import APIRouter, Depends, HTTPException
 
@@ -14,7 +15,7 @@ from coding_model_server.config import Config
 from coding_model_server.runtime import verify_admin_key
 from coding_model_server.schemas import (
     DeepDocRequest, FileUploadRequest, IngestRequest, MemoryDeleteRequest,
-    MemoryRequest, SearchRequest,
+    MemoryRequest, MemorySearchRequest, SearchRequest,
 )
 
 logger = logging.getLogger(__name__)
@@ -79,15 +80,48 @@ def delete_memory_endpoint(request: MemoryDeleteRequest):
     return result
 
 
+# The fields that select the detailed search (DEV-924).
+_DETAILED_SEARCH_FIELDS = ("frameworks", "symbols", "members", "queries")
+
+
 @router.post("/v1/memory/search", dependencies=[Depends(verify_admin_key)])
-def search_memory_endpoint(request: SearchRequest):
-    """Search for relevant memories in the long-term storage"""
+def search_memory_endpoint(request: MemorySearchRequest):
+    """Search for relevant memories in the long-term storage.
+
+    With `query` alone: the three nearest documents under the relevance
+    ceiling, as `{"results": [{"document", "distance"}]}`.
+
+    With any of `frameworks`, `symbols`, `members` or `queries` (DEV-924):
+    what the chat route would retrieve for the same inputs, before the context
+    budget is applied. Each hit is `{"title", "framework", "distance", "match",
+    "source"}`, title matches first with a null distance, and the response
+    also says how many of each ran. This exists so a query can be judged
+    against the corpus without a model call.
+    """
     if not runtime.services.memory:
         raise HTTPException(status_code=503, detail="Memory service not initialized")
 
     try:
-        results = runtime.services.memory.search_memory(request.query)
-        return {"results": results}
+        if all(getattr(request, name) is None
+               for name in _DETAILED_SEARCH_FIELDS):
+            results = runtime.services.memory.search_memory(request.query)
+            return {"results": results}
+        started = time.monotonic()
+        found = runtime.services.memory.retrieve(
+            request.query, frameworks=request.frameworks or None,
+            symbols=request.symbols, members=request.members,
+            queries=request.queries)
+        return {
+            "results": [
+                {"title": r["title"], "framework": r["framework"],
+                 "distance": r["distance"], "match": r["match"],
+                 "source": r["source"]}
+                for r in found["exact"] + found["hits"]],
+            "exact_hits": len(found["exact"]),
+            "queries": found["queries"],
+            # The chat route gives the same lookup two seconds.
+            "elapsed_ms": int((time.monotonic() - started) * 1000),
+        }
     except Exception as e:
         logger.error("Error searching memory: %s", e)
         raise HTTPException(status_code=500, detail=str(e))
