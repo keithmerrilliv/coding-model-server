@@ -269,9 +269,10 @@ def _run_synthesis(db: Database, spec: Spec, impl_task, spec_dir: Path,  # noqa:
         # each kept attempt's test summary, which is where the compiler output
         # travels. Newest first, since the terms are capped and the latest
         # failure is the one still standing.
-        terms = retrieval_terms(shown, design=design_md, feedback="\n".join(
-            [*reversed(review_notes),
-             *(att.get("test_summary") or "" for att in reversed(kept))]))
+        terms = retrieval_terms(
+            shown, design=design_md, spec=spec_md, feedback="\n".join(
+                [*reversed(review_notes),
+                 *(att.get("test_summary") or "" for att in reversed(kept))]))
         try:
             raw = _http.call_agent("implementer", messages, agent=_SYNTHESIS_AGENT,
                              max_tokens=synth_max_tokens, meta=meta,
@@ -449,7 +450,8 @@ def _run_synthesis(db: Database, spec: Spec, impl_task, spec_dir: Path,  # noqa:
     shown = [*(c for _, c in result.files), *(c for _, c in protected_files)]
     apple_frameworks = settings.covered_frameworks(design_md, *shown)
     # The repair's feedback is the merged artifact's own failing run.
-    terms = retrieval_terms(shown, design=design_md, feedback=test_output)
+    terms = retrieval_terms(shown, design=design_md, spec=spec_md,
+                            feedback=test_output)
     try:
         repair_raw = _http.call_agent("implementer", repair_messages,
                                 agent=_SYNTHESIS_AGENT,

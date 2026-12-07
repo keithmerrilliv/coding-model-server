@@ -474,6 +474,105 @@ class TestContextString:
         assert svc._collection.gets == [] and svc._collection.queries == []
 
 
+# ── a title match is injected as a card ─────────────────────────────────────
+
+LONG_PAGE = (
+    "# makeBuffer(length:options:)\n\nKind: Instance Method\n\n"
+    "Allocates a new zero-filled buffer of a given length.\n\n"
+    "```swift\nfunc makeBuffer(length: Int, options: MTLResourceOptions = []) "
+    "-> (any MTLBuffer)?\n```\n\n"
+    "Availability: iOS 8.0+, macOS 10.11+\n\n"
+    + "The device allocates the storage and returns the buffer. " * 40)
+
+
+class TestCard:
+    def test_a_short_page_is_untouched(self):
+        page = "# MTLOrigin\n\nKind: Structure\n\nThe location of a pixel.\n"
+        assert ms._card(page) == page
+        exactly = "x" * ms.EXACT_CARD_MAX_CHARS
+        assert ms._card(exactly) == exactly
+
+    def test_a_long_page_keeps_its_head_and_says_it_was_cut(self):
+        assert len(LONG_PAGE) > 2000
+        card = ms._card(LONG_PAGE)
+        assert len(card) <= ms.EXACT_CARD_MAX_CHARS == 700
+        assert card.endswith(" […]")
+        # Title, kind, abstract, declaration and availability all survive.
+        for kept in ("# makeBuffer(length:options:)", "Kind: Instance Method",
+                     "Allocates a new zero-filled buffer",
+                     "-> (any MTLBuffer)?\n```", "Availability: iOS 8.0+"):
+            assert kept in card
+
+    def test_the_cut_falls_on_a_sentence_end(self):
+        card = ms._card(LONG_PAGE)
+        assert card.endswith("returns the buffer. […]")
+
+    def test_the_cut_falls_on_a_line_break_when_that_is_the_boundary(self):
+        page = "# T\n\n" + "\n".join(f"- row {i} of the table" for i in range(200))
+        card = ms._card(page)
+        body = card[:-len(" […]")]
+        assert page.startswith(body + "\n- row"), "ends on a whole line"
+
+    def test_one_unbroken_line_is_cut_at_a_word(self):
+        page = "# T\n\n" + "word " * 600
+        card = ms._card(page)
+        assert len(card) <= 700 and card.endswith("word […]")
+        assert len(card) > 650, "not cut back to the heading"
+
+    def test_a_cut_inside_a_fence_closes_it(self):
+        # An open fence would swallow every entry after this one.
+        page = "# Options\n\n```swift\n" + "\n".join(
+            f"case option{i} = {i}" for i in range(300)) + "\n```\n"
+        card = ms._card(page)
+        assert len(card) <= 700
+        assert card.endswith("\n``` […]") and card.count("```") == 2
+
+    def test_five_cards_and_an_embedding_hit_fit_the_default_budget(self):
+        rows = [_page(f"t{i}", "Metal", f"MTLType{i}", f"metal/mtltype{i}",
+                      body="Kind: Class\n\n" + "A sentence about the type. " * 80)
+                for i in range(5)]
+        rows.append(_page("hit", "Metal", "Frame pacing", "metal/frame-pacing",
+                          body="A short article chunk. " * 12))
+        assert all(len(r["document"]) > 2000 for r in rows[:5])
+        svc = _service(rows=rows, nearest=[[("hit", 0.41)]])
+        stats: dict = {}
+        text = svc.get_context_string(
+            "pacing", stats=stats, frameworks=["Metal"],
+            symbols=[f"MTLType{i}" for i in range(5)])
+        assert len(text) <= 1000 * 4 + 1
+        assert [(s["title"], s["match"]) for s in stats["sources"]] == [
+            *((f"MTLType{i}", "title") for i in range(5)),
+            ("Frame pacing", "embedding")]
+        assert text.count(" […]") == 5
+        # The embedding hit is whole: its length handling has not changed.
+        assert rows[5]["document"] in text
+
+    def test_whole_pages_would_not_have_fitted(self):
+        """The reason for the card: two first chunks are the whole budget."""
+        rows = [_page(f"t{i}", "Metal", f"MTLType{i}", f"metal/mtltype{i}",
+                      body="A sentence about the type. " * 80) for i in range(2)]
+        assert sum(len(r["document"]) for r in rows) > 1000 * 4
+
+    def test_sources_are_unchanged_by_the_trim(self):
+        rows = [_page("mkb", "Metal", "makeBuffer(length:options:)",
+                      "metal/mtldevice/makebuffer(length:options:)")]
+        rows[0]["document"] = LONG_PAGE
+        svc = _service(rows=rows)
+        stats: dict = {}
+        svc.get_context_string("q", stats=stats, frameworks=["Metal"],
+                               members=["makeBuffer"])
+        assert stats["sources"] == [{"title": "makeBuffer(length:options:)",
+                                     "distance": None, "match": "title"}]
+
+    def test_an_embedding_hit_is_never_trimmed(self):
+        rows = [_page("long", "Metal", "Article", "metal/article",
+                      body="A sentence of the article. " * 60)]
+        svc = _service(rows=rows, nearest=[[("long", 0.4)]])
+        text = svc.get_context_string("q", frameworks=["Metal"],
+                                      queries=["another query"])
+        assert rows[0]["document"] in text and "[…]" not in text
+
+
 # ── the chat route ──────────────────────────────────────────────────────────
 
 def _memory(text="MEMORY", **found):

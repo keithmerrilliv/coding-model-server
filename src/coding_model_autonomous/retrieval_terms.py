@@ -9,13 +9,19 @@ corpus while prose sits at 0.41 to 0.48, and between 0.46 and 0.51 distance
 cannot tell signal from noise. The title also never changes, so every attempt
 on a spec used to get byte-identical context.
 
-So the call names what the code and the compiler name:
+So the call names what the spec, the design, the code and the compiler name,
+as candidates the server looks up by exact page title inside the gated
+frameworks. In priority order:
 
-* the type-like identifiers in the code the prompt carries (the design's
-  skeletons and the source files), which the server looks up by exact page
-  title inside the gated frameworks;
-* on a retry, the types and members the compiler's errors quote, ahead of
-  those, and up to three of the error messages as short queries of their own.
+1. on a retry, the types the compiler's errors quote (with the members, and
+   up to three of the messages as short queries of their own);
+2. the names the spec or the design writes as code that the shown source does
+   not use yet. That is the API about to be written, and it is the part a
+   model knows least: a spec about the Metal 4 command model names
+   `MTL4CommandQueue` in its text while every existing file still says
+   `MTLCommandQueue`;
+3. the names the spec or the design writes that the shown source already uses;
+4. the names only the shown source uses.
 
 Nothing here knows which candidate is a framework symbol. The server's title
 lookup, scoped to the frameworks the code imports, is the filter: a local
@@ -60,11 +66,15 @@ _STOP_NAMES = frozenset({
     "CustomStringConvertible", "Task", "MainActor", "TimeInterval", "Type",
     "Protocol", "Element", "Key", "Value", "Index", "Iterator", "Some",
     "None", "True", "False", "Test", "Suite", "Swift", "Foundation",
-    "MemoryLayout",
+    "MemoryLayout", "Testing", "PackageDescription",
 })
 # XCTestCase, XCTAssertEqual, XCTUnwrap and the rest; UnsafeMutableRawPointer
 # and its family.
 _STOP_PREFIXES = ("XCT", "Unsafe")
+# A test suite or test target, by the naming every archived project follows:
+# `LiveGenerationTests` was the commonest name "new to the code" in the
+# archive's specs (12 of 33), and no API type ends this way.
+_STOP_SUFFIXES = ("Tests",)
 
 # Words the compiler quotes that are not API members.
 _MEMBER_NOISE = frozenset({
@@ -89,6 +99,29 @@ _CODE_LINE = re.compile(
     r"|import|init|case|return|guard|if|for|switch)\b"
     r"|^[ \t]*(?:#import|#include|@interface|@implementation|@property|@import)\b",
     re.MULTILINE)
+# A single-backtick span, read after the fences are taken out (a fence's
+# own backticks would otherwise pair up as empty spans).
+_ANY_FENCE = re.compile(r"```.*?(?:```|\Z)", re.DOTALL)
+_INLINE_SPAN = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
+# What marks a span as a path rather than a symbol: a slash, or a file name.
+# The extensions are listed because `MTLDevice.label` has the same shape as
+# `Renderer.swift` and is exactly the kind of span to keep.
+_SOURCE_SUFFIXES = (".swift", ".m", ".mm", ".h", ".hpp", ".c", ".cc", ".cpp",
+                    ".metal")
+_FILE_SUFFIXES = _SOURCE_SUFFIXES + (
+    ".md", ".txt", ".json", ".yaml", ".yml", ".toml", ".plist", ".xcodeproj",
+    ".pbxproj", ".xcconfig", ".xcassets", ".entitlements", ".strings",
+    ".storyboard", ".xib", ".resolved", ".lock", ".sh", ".py", ".js", ".ts",
+    ".tsx", ".html", ".css", ".png", ".jpg", ".usda", ".usdz", ".gitignore")
+_PATH_WORD = re.compile(r"[\w.)]/[\w.(]")
+# The first word of a span that is a command line, not code.
+_COMMANDS = frozenset({
+    "swift", "xcodebuild", "xcrun", "git", "cd", "ls", "rm", "mv", "cp",
+    "mkdir", "cat", "echo", "export", "open", "make", "bash", "sh", "zsh",
+    "curl", "brew", "npm", "npx", "node", "python", "python3", "pip",
+    "pytest", "sudo", "docker", "$"})
+# Punctuation that makes a several-word span code and not a quoted sentence.
+_CODE_PUNCTUATION = frozenset("(){}<>:=[]")
 _BLOCK_COMMENT = re.compile(r"/\*.*?\*/", re.DOTALL)
 _IMPORT_LINE = re.compile(
     r"^[ \t]*(?:(?:@\w+[ \t]+)*(?:\w+[ \t]+)?import\b|#[ \t]*(?:import|include)\b"
@@ -135,12 +168,21 @@ class DiagnosticTerms:
     queries: list[str] = field(default_factory=list)
 
 
+# Where a symbol came from, which is also its priority.
+TIER_DIAGNOSTIC = 1      # quoted by a compiler error
+TIER_NEW_TO_CODE = 2     # written in the spec or design, not in the shown code
+TIER_NAMED_AND_USED = 3  # written in the spec or design, and in the shown code
+TIER_CODE_ONLY = 4       # only in the shown code
+
+
 @dataclass(frozen=True)
 class RetrievalTerms:
-    """One call's lookups, each list in priority order and already capped."""
+    """One call's lookups, each list in priority order and already capped.
+    ``tiers`` runs parallel to ``symbols``."""
     symbols: list[str] = field(default_factory=list)
     members: list[str] = field(default_factory=list)
     queries: list[str] = field(default_factory=list)
+    tiers: list[int] = field(default_factory=list)
 
 
 def _type_like(name: str) -> bool:
@@ -150,7 +192,8 @@ def _type_like(name: str) -> bool:
 
 
 def _stopped(name: str) -> bool:
-    return name in _STOP_NAMES or name.startswith(_STOP_PREFIXES)
+    return (name in _STOP_NAMES or name.startswith(_STOP_PREFIXES)
+            or name.endswith(_STOP_SUFFIXES))
 
 
 def _candidates(chain: str) -> list[str]:
@@ -170,16 +213,77 @@ def _candidates(chain: str) -> list[str]:
     return out
 
 
-def _design_code(design: "str | None") -> str:
-    """The code a design shows: its fenced blocks, less the ones that are not
-    code. Its prose is sentences, and a sentence opens with a capitalised
-    word; so do the rows of a file tree."""
+def _fenced_code(document: "str | None") -> str:
+    """The code a spec or design shows in fences, less the fences that are not
+    code. Prose is sentences, and a sentence opens with a capitalised word; so
+    do the rows of a file tree."""
     blocks = []
-    for tag, body in _FENCE.findall(design or ""):
+    for tag, body in _FENCE.findall(document or ""):
         tag = tag.strip().lower()
         if tag in _CODE_FENCE_TAGS or (not tag and _CODE_LINE.search(body)):
             blocks.append(body)
     return "\n".join(blocks)
+
+
+def _inline_spans(document: "str | None") -> list[str]:
+    """Every single-backtick span outside the fences."""
+    return _INLINE_SPAN.findall(_ANY_FENCE.sub("\n", document or ""))
+
+
+def _is_path(span: str) -> bool:
+    """`Sources/Render/Renderer.swift`, `README.md`, `Sources/Render`."""
+    span = span.strip()
+    if " " in span or "(" in span:
+        return False
+    return bool(_PATH_WORD.search(span)) or span.endswith(_FILE_SUFFIXES)
+
+
+def _is_code_span(span: str) -> bool:
+    """Whether a span is worth reading for symbols: not a path, not a command
+    line, and not a sentence someone put in backticks.
+
+    `swift test`, `Tests/RenderTests/HUDTests.swift` and `that direction is
+    dropped` are all real spans from archived specs. `struct RGBA: Equatable,
+    Hashable` is one too, and is code: it has the punctuation.
+    """
+    words = span.split()
+    if not words or _is_path(span):
+        return False
+    if len(words) > 1 and (words[0] in _COMMANDS or words[0].startswith("./")):
+        return False
+    if any(_PATH_WORD.search(word) for word in words[1:]):
+        return False          # `open docs/guide.md`, `-o build/out`
+    if len(words) >= 4 and not _CODE_PUNCTUATION & set(span):
+        return False
+    return True
+
+
+def _span_code(document: "str | None") -> str:
+    """The inline spans of a spec or design that read as code, one a line."""
+    return "\n".join(s for s in _inline_spans(document) if _is_code_span(s))
+
+
+def _path_names(document: "str | None") -> set[str]:
+    """The names a document's paths give away as the project's own.
+
+    `Sources/CentipedeRender/Metal4Renderer.swift` says three things are local:
+    the directory, the target and the type the file is named after. Without
+    this the type a spec asks for (`Metal4Renderer`, written nowhere yet)
+    would lead the list of names new to the code.
+    """
+    names: set[str] = set()
+    for span in _inline_spans(document):
+        if not _is_path(span):
+            continue
+        for part in span.strip().strip("/").split("/"):
+            stem = part
+            for suffix in _SOURCE_SUFFIXES:
+                if part.endswith(suffix):
+                    stem = part[:-len(suffix)]
+                    break
+            if stem.isidentifier():
+                names.add(stem)
+    return names
 
 
 def _bare_code(text: str) -> str:
@@ -192,26 +296,15 @@ def _bare_code(text: str) -> str:
     return _LINE_COMMENT.sub("", text)
 
 
-def _code_texts(sources: Iterable["str | None"],
-                design: "str | None") -> list[str]:
-    """The call's code, design first, each text reduced by ``_bare_code``."""
-    return [_bare_code(t) for t in (_design_code(design), *sources) if t]
-
-
-def _api_texts(sources: Iterable["str | None"],
-               design: "str | None") -> list[str]:
-    """The part of the call's code that can name a covered framework's API:
-    the design's skeletons, and the source files that import one.
-
-    A file that imports only Foundation cannot use a Metal type, and in a real
-    prompt such files are most of the text: measured on the archive, the game
-    logic's own `Position` and `Field` outranked every `MTL` name and filled
-    the cap. A project file or a README among the sources imports nothing and
-    drops out the same way.
-    """
-    return [_bare_code(t) for t in (
-        _design_code(design),
-        *(s for s in sources if s and settings.covered_frameworks(s))) if t]
+def _document_code(documents: Iterable["str | None"]) -> list[str]:
+    """What a spec and a design write as code: their code fences and their
+    inline spans. Nothing outside backticks or fences is read."""
+    out = []
+    for document in documents:
+        for text in (_bare_code(_fenced_code(document)), _span_code(document)):
+            if text.strip():
+                out.append(text)
+    return out
 
 
 def declared_names(*texts: "str | None") -> set[str]:
@@ -231,26 +324,68 @@ def _local(name: str, declared: "set[str] | frozenset[str]") -> bool:
     return name.split(".")[0] in declared
 
 
-def code_symbols(*sources: "str | None", design: "str | None" = None,
-                 limit: int = MAX_SYMBOLS) -> list[str]:
-    """Candidate API type names in the code, most frequent first.
-
-    *sources* are source files, read whole; *design* contributes its fenced
-    code only. Candidates come from the design and from the files that import
-    a covered framework (see ``_api_texts``). Names any of the code declares
-    are left out, as are the stop-list's. Ties keep the order of first
-    appearance, so the same code yields the same list.
-    """
-    declared = declared_names(*_code_texts(sources, design))
+def _count(texts: Iterable[str], declared: "set[str]") -> "Counter[str]":
+    """How often each candidate name is written in *texts*, local names and
+    the stop-list left out. Insertion order is order of first appearance."""
     counts: Counter[str] = Counter()
-    for text in _api_texts(sources, design):
+    for text in texts:
         for chain in _TYPE_CHAIN.findall(text):
             for name in _candidates(chain):
                 if not _local(name, declared):
                     counts[name] += 1
+    return counts
+
+
+def _by_count(counts: "Counter[str]") -> list[str]:
     # A Counter keeps insertion order and sorted() is stable, so equal counts
-    # stay in order of first appearance.
-    return sorted(counts, key=lambda name: -counts[name])[:limit]
+    # stay in order of first appearance and the same input gives the same list.
+    return sorted(counts, key=lambda name: -counts[name])
+
+
+def _local_names(sources: list[str],
+                 documents: Iterable["str | None"]) -> set[str]:
+    """Every name the call's own text declares: in a source file, in a spec's
+    or design's code, or as a path the documents mention."""
+    documents = list(documents)
+    names = declared_names(*(_bare_code(s) for s in sources),
+                           *_document_code(documents))
+    for document in documents:
+        names |= _path_names(document)
+    return names
+
+
+def document_symbols(*documents: "str | None") -> list[str]:
+    """Candidate API type names a spec or design writes as code, most
+    mentioned first.
+
+    Read from the code fences and from single-backtick spans; a span that is
+    a path, a command line or a quoted sentence is skipped (``_is_code_span``).
+    Names the documents declare, or name a file after, are left out, as are
+    the stop-list's.
+    """
+    return _by_count(_count(_document_code(documents),
+                            _local_names([], documents)))
+
+
+def code_symbols(*sources: "str | None",
+                 limit: int = MAX_SYMBOLS) -> list[str]:
+    """Candidate API type names in source files, most frequent first.
+
+    Only a file that imports a covered framework is read for candidates. A
+    file that imports only Foundation cannot use a Metal type, and in a real
+    prompt such files are most of the text: measured on the archive, the game
+    logic's own `Position` and `Field` outranked every `MTL` name and filled
+    the cap. A project file or a README among the sources imports nothing and
+    drops out the same way.
+
+    Names any of the files declares are left out, whichever file declares
+    them, as are the stop-list's. Ties keep the order of first appearance.
+    """
+    shown = [s for s in sources if s]
+    declared = _local_names(shown, ())
+    return _by_count(_count(
+        (_bare_code(s) for s in shown if settings.covered_frameworks(s)),
+        declared))[:limit]
 
 
 def _member_of(token: str) -> "str | None":
@@ -314,19 +449,47 @@ def diagnostic_terms(feedback: "str | None",
 
 def retrieval_terms(sources: Iterable["str | None"], *,
                     design: "str | None" = None,
+                    spec: "str | None" = None,
                     feedback: "str | None" = None) -> RetrievalTerms:
     """Everything one call sends beside its query.
 
     *sources* and *design* are the texts ``settings.covered_frameworks`` was
-    given for the same call; *feedback* is the previous attempt's build
-    feedback, when the call is a retry that has one. What the compiler named
-    comes first: it is the one part of the prompt known to be wrong.
+    given for the same call, *spec* is the spec the call is shown, and
+    *feedback* is the previous attempt's build feedback when the call is a
+    retry that has one.
+
+    The symbols come in four tiers (``TIER_*``), each in its own order:
+
+    1. what the compiler named, in the order it named it. It is the one part
+       of the prompt known to be wrong;
+    2. what the spec or design writes as code and no shown file uses, by
+       mention count: the API about to be written;
+    3. what the spec or design writes and a shown file already uses, by
+       mention count;
+    4. what only the shown files use, by frequency, from the files that
+       import a covered framework (``code_symbols``).
+
+    The cap falls on the whole list, so it is tier 4 that it cuts first.
     """
-    sources = [s for s in sources if s]
-    declared = declared_names(*_code_texts(sources, design))
+    shown = [s for s in sources if s]
+    documents = (spec, design)
+    declared = _local_names(shown, documents)
     diag = diagnostic_terms(feedback, declared)
-    symbols = list(diag.types)
-    for name in code_symbols(*sources, design=design):
-        if name not in symbols:
-            symbols.append(name)
-    return RetrievalTerms(symbols[:MAX_SYMBOLS], diag.members, diag.queries)
+    named = _count(_document_code(documents), declared)
+    # "Uses" is any shown file, importing or not: a name already written in
+    # the project is not new to it, wherever it is written.
+    used = _count((_bare_code(s) for s in shown), declared)
+    in_code = _count(
+        (_bare_code(s) for s in shown if settings.covered_frameworks(s)),
+        declared)
+
+    ranked: dict[str, int] = {name: TIER_DIAGNOSTIC for name in diag.types}
+    for tier, names in (
+            (TIER_NEW_TO_CODE, [n for n in _by_count(named) if n not in used]),
+            (TIER_NAMED_AND_USED, [n for n in _by_count(named) if n in used]),
+            (TIER_CODE_ONLY, _by_count(in_code))):
+        for name in names:
+            ranked.setdefault(name, tier)
+    symbols = list(ranked)[:MAX_SYMBOLS]
+    return RetrievalTerms(symbols, diag.members, diag.queries,
+                          [ranked[name] for name in symbols])

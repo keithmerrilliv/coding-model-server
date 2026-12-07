@@ -28,10 +28,11 @@ BUILD = ("/Users/admin/w/Sources/Renderer.swift:4:9: error: value of type "
          "'MTLDevice' has no member 'makeFence'\n")
 
 
-def _spec_dir(root, name, *, language, title, design=DESIGN, files=None):
+def _spec_dir(root, name, *, language, title, design=DESIGN, files=None,
+              body="Body prose."):
     d = root / name
     d.mkdir(parents=True)
-    (d / "spec.md").write_text(f"# {title}\n\nBody prose.\n")
+    (d / "spec.md").write_text(f"# {title}\n\n{body}\n")
     if language is not None:
         (d / "plan.yaml").write_text(f"title: t\nlanguage: {language}\n")
     if design:
@@ -51,6 +52,8 @@ def archive(tmp_path, monkeypatch):
     root = tmp_path / "specs"
     metal = _spec_dir(root, "spec_metal", language="swift",
                       title="Draw a frame",
+                      body="Submit through `MTL4CommandQueue`; the "
+                           "`MTLDevice` stays.",
                       files={"Sources/Renderer.swift": RENDERER})
     # An older failure, a newer one, and a newest output with no error in it.
     for n, text in ((0, BUILD.replace("makeFence", "olderMember")), (1, BUILD)):
@@ -81,9 +84,17 @@ def test_the_three_requests_for_a_gated_spec(archive):
                                       "frameworks": ["Metal"]}
     assert entry["requests"]["C"] == {
         "query": "Draw a frame", "frameworks": ["Metal"],
-        "symbols": ["MTLDevice", "MTLCommandQueue"],
+        "symbols": ["MTLDevice", "MTL4CommandQueue", "MTLCommandQueue"],
         "members": ["makeFence"],
         "queries": ["value of type 'MTLDevice' has no member 'makeFence'"]}
+
+
+def test_the_spec_text_feeds_the_symbols_and_each_has_its_tier(archive):
+    entry = rq.spec_inputs(archive / "spec_metal")
+    # The error names MTLDevice (1); the spec and the design name two the
+    # shown file does not use (2). Nothing is left for tiers 3 and 4.
+    assert list(zip(entry["symbols"], entry["tiers"])) == [
+        ("MTLDevice", 1), ("MTL4CommandQueue", 2), ("MTLCommandQueue", 2)]
 
 
 def test_diagnostics_come_from_the_newest_output_that_has_an_error(archive):
@@ -114,14 +125,19 @@ def test_dry_run_prints_the_inputs_and_writes_them(archive, tmp_path, capsys,
     assert "frameworks: Metal" in printed
     assert "(none: gated off, A only)" in printed
     assert "C would send:" in printed and "spec_python" not in printed
+    # Each symbol is shown with the tier it came from, and the split.
+    assert ("symbols:    3 (t1 1, t2 2, t3 0, t4 0): MTLDevice[1], "
+            "MTL4CommandQueue[2], MTLCommandQueue[2]") in printed
+    assert "symbols:    0 (t1 0, t2 0, t3 0, t4 0): -" in printed
     assert ("2 of 4 archived specs are in a covered language; 1 import a "
-            "covered framework") in printed
+            "covered framework (1 of those with symbols, 1 with a symbol the "
+            "spec or design names and the code does not use") in printed
     data = json.loads(out.read_text())
     assert data["dry_run"] is True
     assert data["summary"] == {
         "specs_in_archive": 4, "specs_covered": 2, "with_frameworks": 1,
-        "with_diagnostics": 1, "with_symbols": 1, "with_members": 1,
-        "with_extra_queries": 1}
+        "with_diagnostics": 1, "with_symbols": 1, "with_new_to_code": 1,
+        "with_members": 1, "with_extra_queries": 1}
     assert [e["spec_id"] for e in data["specs"]] == ["spec_logic", "spec_metal"]
 
 

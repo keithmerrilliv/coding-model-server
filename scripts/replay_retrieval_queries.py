@@ -10,8 +10,9 @@ and the memory search endpoint is asked for each:
 
 * **A** today's architect query: the spec title, no filter;
 * **B** the title with the framework filter (the gate as first shipped);
-* **C** the filter plus what the code and the compiler name: candidate
-  symbols, diagnostic members, and the diagnostic messages as further queries.
+* **C** the filter plus what the spec, the design, the code and the compiler
+  name: candidate symbols, diagnostic members, and the diagnostic messages as
+  further queries.
 
 B and C need a covered framework. A spec without one prints A alone and is
 marked as gated off, which is what the pipeline would do with it.
@@ -25,6 +26,11 @@ built by the functions the pipeline calls, so a change to the extraction
 changes this comparison with it. What the pipeline's own call would add, a
 budget that may drop files from the prompt, is not replayed: every archived
 file counts.
+
+Each symbol is printed with the tier it came from, which is its priority:
+1 a compiler error named it; 2 the spec or design names it and no shown file
+uses it; 3 the spec or design names it and a shown file uses it; 4 only the
+shown files use it.
 
 ``--dry-run`` prints the inputs and contacts nothing. Otherwise the admin key
 is read from ``ADMIN_API_KEY`` or the repository ``.env``, as
@@ -118,9 +124,11 @@ def spec_inputs(spec_dir: Path) -> "dict | None":
         (text for text in (_read(r / "design.md") for r in retries) if text), "")
     sources = list(shown_files(spec_dir, retries).values())
     feedback, feedback_from = last_build_feedback(spec_dir, retries)
-    title = spec_memory_query(_read(spec_dir / "spec.md"))
+    spec_md = _read(spec_dir / "spec.md")
+    title = spec_memory_query(spec_md)
     frameworks = settings.covered_frameworks(design, *sources)
-    terms = retrieval_terms(sources, design=design, feedback=feedback)
+    terms = retrieval_terms(sources, design=design, spec=spec_md,
+                            feedback=feedback)
 
     requests_by_variant = {"A": {"query": title, "frameworks": []}}
     if frameworks:
@@ -135,6 +143,7 @@ def spec_inputs(spec_dir: Path) -> "dict | None":
         "title": title,
         "frameworks": frameworks,
         "symbols": terms.symbols,
+        "tiers": terms.tiers,
         "members": terms.members,
         "queries": terms.queries,
         "feedback_from": feedback_from or None,
@@ -185,6 +194,11 @@ def _preview(values: list[str], count: int) -> str:
     return (", ".join(values[:count]) or "-") + more
 
 
+def _tier_counts(tiers: list[int]) -> str:
+    """`t1 0, t2 9, t3 4, t4 27`: how the whole list divides."""
+    return ", ".join(f"t{tier} {tiers.count(tier)}" for tier in (1, 2, 3, 4))
+
+
 def render(entry: dict, *, dry_run: bool) -> str:
     lines = [
         f"== {entry['spec_id']}  [{entry['language']}]",
@@ -193,7 +207,9 @@ def render(entry: dict, *, dry_run: bool) -> str:
         f"   inputs:     {entry['files_shown']} file(s) shown, "
         f"{'design' if entry['has_design'] else 'no design'}, "
         f"diagnostics from {entry['feedback_from'] or 'nothing'}",
-        f"   symbols:    {len(entry['symbols'])}: {_preview(entry['symbols'], 12)}",
+        f"   symbols:    {len(entry['symbols'])} ({_tier_counts(entry['tiers'])}): "
+        + _preview([f"{name}[{tier}]" for name, tier
+                    in zip(entry["symbols"], entry["tiers"])], 12),
         f"   members:    {_preview(entry['members'], 6)}",
     ]
     lines += [f"   query +{i}:   {q}" for i, q in enumerate(entry["queries"], 1)]
@@ -264,14 +280,17 @@ def main(argv: "list[str] | None" = None) -> int:
         "with_frameworks": len(gated_on),
         "with_diagnostics": sum(1 for e in entries if e["feedback_from"]),
         "with_symbols": sum(1 for e in gated_on if e["symbols"]),
+        "with_new_to_code": sum(1 for e in gated_on if 2 in e["tiers"]),
         "with_members": sum(1 for e in gated_on if e["members"]),
         "with_extra_queries": sum(1 for e in gated_on if e["queries"]),
     }
     print("{specs_covered} of {specs_in_archive} archived specs are in a covered "
           "language; {with_frameworks} import a covered framework "
-          "({with_symbols} of those with symbols, {with_members} with members, "
-          "{with_extra_queries} with extra queries); {with_diagnostics} have a "
-          "saved build output with a located error".format(**summary))
+          "({with_symbols} of those with symbols, {with_new_to_code} with a "
+          "symbol the spec or design names and the code does not use, "
+          "{with_members} with members, {with_extra_queries} with extra "
+          "queries); {with_diagnostics} have a saved build output with a "
+          "located error".format(**summary))
     if args.out:
         args.out.write_text(json.dumps(
             {"dry_run": args.dry_run, "summary": summary, "specs": entries},

@@ -204,10 +204,11 @@ def _generate_implementation(
     shown = [c for _, c in existing_files] + [c for _, c in reference_shown]
     frameworks = settings.covered_frameworks(design_md, *shown)
     # The title alone is the same query on every attempt and reads like
-    # product prose. The names in that code, and on a retry the names and
-    # messages in the compiler errors the rejection note carries, are what the
-    # corpus is indexed by.
-    terms = retrieval_terms(shown, design=design_md, feedback=rejection_notes)
+    # product prose. The names the spec and design write as code, the names in
+    # the shown files, and on a retry the names and messages in the compiler
+    # errors the rejection note carries, are what the corpus is indexed by.
+    terms = retrieval_terms(shown, design=design_md, spec=spec_md,
+                            feedback=rejection_notes)
     raw = _http.call_agent("implementer", messages, agent=chosen_agent,
                      max_tokens=impl_max_tokens, meta=meta,
                      memory_query=spec_memory_query(spec_md),
@@ -549,12 +550,13 @@ def _generate_via_manifest(
     # did, moe_implementer -> fast_implementer — spends capability to fix a
     # typo. Only an exhausted parse budget propagates to the caller.
     manifest: ManifestResult | ParseError | None = None
-    # DEV-924: a manifest prompt carries no files, so the design's skeletons
-    # are the only code in it. It carries no rejection note either, so the
-    # previous attempt's diagnostics are not looked up here; the per-file
-    # calls, which are shown the note, do that.
+    # DEV-924: a manifest prompt carries no files, so the imports come from
+    # the design's skeletons and the symbols from what the spec and design
+    # write as code. It carries no rejection note either, so the previous
+    # attempt's diagnostics are not looked up here; the per-file calls, which
+    # are shown the note, do that.
     frameworks = settings.covered_frameworks(design_md)
-    terms = retrieval_terms((), design=design_md)
+    terms = retrieval_terms((), design=design_md, spec=spec_md)
     for parse_attempt in range(settings.MANIFEST_PARSE_RETRIES + 1):
         meta = {}
         manifest_raw = _http.call_agent(
@@ -875,7 +877,8 @@ def _generate_one_file(
     # allocated references and the design. The same for every parse retry.
     shown = [existing_content, *(c for _, c in reference_files)]
     frameworks = settings.covered_frameworks(design_md, *shown)
-    terms = retrieval_terms(shown, design=design_md, feedback=rejection_notes)
+    terms = retrieval_terms(shown, design=design_md, spec=spec_md,
+                            feedback=rejection_notes)
     edit_errors = None
     for attempt in range(settings.PER_FILE_PARSE_RETRIES + 1):
         meta: dict = {}

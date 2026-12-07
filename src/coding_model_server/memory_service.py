@@ -71,9 +71,15 @@ def memory_title(document: str, limit: int = 80) -> str:
 EXACT_MAX_SYMBOLS = 60
 # Each member is two substring probes over document text, not an equality.
 EXACT_MAX_MEMBERS = 6
-# A page's first chunk is up to 2,000 characters, so five full ones are more
-# than the default 1,000-token budget holds; the budget is the usual limit.
+# With each page cut to a card (below), five fit the default 1,000-token
+# budget with room left over.
 EXACT_MAX_PAGES = 5
+# A title match is injected as the head of its page: title, kind, abstract,
+# declaration, availability and the opening of the discussion. A first chunk
+# runs to 2,000 characters, so whole pages meant one or two filled the
+# 4,000-character budget and nothing else was ever injected.
+EXACT_CARD_MAX_CHARS = 700
+_CARD_CUT_MARK = " […]"
 # A member is matched by a bare name, the least certain match of the three, so
 # it never takes the room of the types the same errors name.
 EXACT_MAX_MEMBER_PAGES = 2
@@ -125,6 +131,35 @@ def _row(doc_id: str, document: str, meta: Optional[Dict[str, Any]], *,
         "source": source,
         "page": source or doc_id,
     }
+
+
+def _card(document: str, limit: int = EXACT_CARD_MAX_CHARS) -> str:
+    """The head of a page, at most *limit* characters, marker included.
+
+    A page that fits is returned as it is. A longer one is cut at the last
+    line break or sentence end inside the limit, so the card ends on
+    something whole, and is marked so the reader knows there was more. A cut
+    with no such boundary in the last half of the room (one long unbroken
+    line) falls back to the last space.
+
+    A cut that lands inside a ``` fence closes it: the declaration is fenced,
+    and an open fence would swallow every entry after this one.
+    """
+    if len(document) <= limit:
+        return document
+    room = limit - len(_CARD_CUT_MARK)
+    head = document[:room]
+    cut = max(head.rfind("\n"),
+              max(head.rfind(end) for end in (". ", "! ", "? ")) + 1)
+    if cut < room // 2:
+        cut = head.rfind(" ")
+    if cut > 0:
+        head = head[:cut]
+    head = head.rstrip()
+    if head.count("```") % 2:
+        closing = "\n```"
+        head = head[:room - len(closing)].rstrip() + closing
+    return head + _CARD_CUT_MARK
 
 
 def _owner_segment(source: Optional[str]) -> str:
@@ -752,7 +787,9 @@ class MemoryService:
         title is one of the names come first, then the embedding hits of
         *query* and *queries* together. All of it shares *max_tokens*; an
         entry that does not fit is passed over so a shorter one behind it can
-        still use the room. *stats* then also carries ``exact_hits`` and
+        still use the room. A title match is injected as a card, the head of
+        its page (``_card``); an embedding hit is injected whole, as it always
+        was. *stats* then also carries ``exact_hits`` and
         ``queries``, ``hits`` counts both kinds, each source says how it
         matched, and ``best_distance`` stays the best EMBEDDING distance: a
         title match has no distance and none is invented for it.
@@ -785,7 +822,9 @@ class MemoryService:
         context_str = header
         injected = []
         for mem in memories:
-            entry = f"{len(injected) + 1}. {mem['document']}\n"
+            body = (_card(mem["document"]) if mem.get("match") == "title"
+                    else mem["document"])
+            entry = f"{len(injected) + 1}. {body}\n"
             if len(context_str) + len(entry) > char_budget:
                 if detailed:
                     continue
