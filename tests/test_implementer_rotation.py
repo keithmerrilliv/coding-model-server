@@ -120,10 +120,21 @@ def test_the_eval_only_arms_can_be_named_but_never_picked():
         cfg = Config.AGENTS[arm]["model_config"]
         # the incumbent's window, so the same golden cases are eligible
         assert cfg["n_ctx"] == Config.AGENTS["implementer"]["model_config"]["n_ctx"]
-        assert "--reasoning-budget" not in cfg["server_extra_args"]
         assert Config.AGENTS[arm]["system_prompt"] == Config.AGENTS["implementer"]["system_prompt"]
         # qwen4's template answers HTTP 500 to reasoning_effort=medium
         assert "chat_template_kwargs" not in Config.AGENTS[arm]
+
+
+def test_flint_reasons_inside_a_budget_and_is_told_when_it_ends():
+    """Unbounded, Flint reasoned through the implementer's whole 16,000-token
+    output cap without answering; a bare budget cut it mid-draft and it
+    answered four times over. The closing message is what made one answer."""
+    args = Config.AGENTS["flint"]["model_config"]["server_extra_args"]
+    assert args[args.index("--reasoning-budget") + 1] == "8192"
+    message = args[args.index("--reasoning-budget-message") + 1]
+    assert "final answer once" in message
+    # qwen4 answered the same case in under 2,000 tokens with no budget
+    assert "--reasoning-budget" not in Config.AGENTS["qwen4"]["model_config"]["server_extra_args"]
 
 
 def test_each_eval_arm_bans_its_own_tool_call_tokens_and_escapes_think_tags():

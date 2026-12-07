@@ -570,11 +570,32 @@ _MOE_QWEN4 = _create_model_config(
 # 40 / 36 / 35, which is noise. Only prefill moves (2,070 -> 2,500 tok/s at
 # 36, about 1.5 s on a 20K prompt). Each layer costs 464 MiB; 35 dips to
 # 1,329 MiB free under load and 32 loads, then dies mid-answer.
+# --reasoning-budget 8192 with a closing message, from seven answers to one
+# small golden case (spec_acd7c282:r0, which `implementer` answers in about
+# 5,000 tokens; probes in ~/Dev/workspaces/dev1033/smoke, 2026-12-08). The
+# card asks for at least 32,768 output tokens "including reasoning"; the
+# implementer's cap is 16,000. Flint drafts and re-checks the whole answer
+# while it reasons, then closes its reasoning and writes the answer once:
+# * unbounded: 16,000 tokens, still reasoning, no answer (a 502, DEV-617);
+# * budget 8192 alone: the close lands mid-draft; it answered, then closed
+#   its reasoning three more times and re-answered each time (4 copies);
+# * budget 4096 alone: it never opened a reasoning block and deliberated in
+#   the open to the cap; 4096 with the message: three redrafts after the cut;
+# * budget 0 (twice): 10K tokens of open deliberation, its own close tag, a
+#   clean answer, 11,600 and 12,800 tokens, unbounded on a larger task;
+# * budget 8192 with the message: one clean answer, 9,742 tokens.
+# The daemon's allocator reserves the 8,192 out of the prompt window, as for
+# the Ornith rungs, so the largest prompts may shed protected files earlier
+# than on `implementer`.
+_FLINT_BUDGET_MESSAGE = ('\n\nI have reasoned enough. I will now give the final answer once, '
+                         'in the required output format, and then stop.')
 _MOE_FLINT = _create_model_config(
     'MODEL_PATH_FLINT',
     f'{_MODELS_ROOT}/unsloth/flint-v1.1-GGUF/flint-v1.1-UD-Q4_K_XL.gguf',
     50, 65536, 4608,
-    server_extra_args=['--jinja', '--reasoning-format', 'none', '--swa-full'],
+    server_extra_args=['--jinja', '--reasoning-format', 'none', '--swa-full',
+                       '--reasoning-budget', '8192',
+                       '--reasoning-budget-message', _FLINT_BUDGET_MESSAGE],
     type_k=8, type_v=8,
     cpu_moe=True, n_ubatch=4608,
     repeat_penalty=1.0,
@@ -815,7 +836,7 @@ AGENTS = {
         executor=True
     ),
     'flint': _create_agent_config(
-        'Implementer — Flint 1.1 UD-Q4_K_XL (~2.5B/40B MoE, 64K ctx Q8_0, ngl=50 cpu_moe ~38 tok/s, publisher sampling temp 1.0 top_k 20, eval-only since DEV-1033)',
+        'Implementer — Flint 1.1 UD-Q4_K_XL (~2.5B/40B MoE, 64K ctx Q8_0, ngl=50 cpu_moe ~38 tok/s, --reasoning-budget 8192, publisher sampling temp 1.0 top_k 20, eval-only since DEV-1033)',
         _IMPLEMENTER_SYSTEM_PROMPT,
         _MOE_FLINT,
         executor=True
