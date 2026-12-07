@@ -2,6 +2,7 @@
 import time
 import os
 import csv
+import glob
 import shutil
 from datetime import datetime
 
@@ -30,7 +31,15 @@ INTERVAL = 5.0
 # The server samples the same fields for the dashboard, but only in memory.
 GPU_STATE_COLUMNS = ["gpu_temp_c", "gpu_util_pct", "vram_used_mib",
                      "gpu_clock_mhz", "gpu_mem_clock_mhz"]
-HEADER = ["timestamp", "gpu_watts", "cpu_watts", "rag_db_bytes", *GPU_STATE_COLUMNS]
+# The CPU's side of the same question: the package temperature, and the mean
+# and the fastest core's frequency (one mean would blur a hybrid chip's
+# performance and efficiency cores together).
+CPU_STATE_COLUMNS = ["cpu_temp_c", "cpu_freq_mhz", "cpu_freq_max_mhz"]
+STATE_COLUMNS = [*GPU_STATE_COLUMNS, *CPU_STATE_COLUMNS]
+HEADER = ["timestamp", "gpu_watts", "cpu_watts", "rag_db_bytes", *STATE_COLUMNS]
+HWMON_ROOT = os.getenv("CODING_MODEL_HWMON_ROOT", "/sys/class/hwmon")
+CPUFREQ_ROOT = os.getenv(
+    "CODING_MODEL_CPUFREQ_ROOT", "/sys/devices/system/cpu/cpufreq")
 MAX_LOG_SIZE_MB = 10  # Rotate when log exceeds this size
 MAX_ROTATED_FILES = 3  # Keep this many rotated files
 
@@ -175,6 +184,74 @@ def get_cpu_energy():
         _sensor_failed("cpu", e)
         return None
 
+# The package sensor's file, found once. hwmon numbers its devices in probe
+# order, so the path is looked up by driver name and label, never written
+# down, and looked up again after any failed read.
+_cpu_temp_path = None
+
+
+def _read_text(path: str) -> str:
+    with open(path, "r") as f:
+        return f.read().strip()
+
+
+def _find_cpu_temp_path() -> str:
+    for device in sorted(glob.glob(os.path.join(HWMON_ROOT, "hwmon*"))):
+        try:
+            if _read_text(os.path.join(device, "name")) != "coretemp":
+                continue
+        except OSError:
+            continue
+        for label in sorted(glob.glob(os.path.join(device, "temp*_label"))):
+            if _read_text(label).startswith("Package id"):
+                return label[:-len("_label")] + "_input"
+    raise FileNotFoundError(f"no coretemp package sensor under {HWMON_ROOT}")
+
+
+def get_cpu_temp():
+    """CPU package temperature in whole degrees C, or None if unreadable."""
+    global _cpu_temp_path
+    try:
+        if _cpu_temp_path is None:
+            _cpu_temp_path = _find_cpu_temp_path()
+        millidegrees = int(_read_text(_cpu_temp_path))
+    except Exception as e:
+        _cpu_temp_path = None
+        _sensor_failed("cpu_temp_c", e)
+        return None
+    _sensor_ok("cpu_temp_c")
+    return round(millidegrees / 1000)
+
+
+def get_cpu_freq():
+    """(mean, fastest core) in whole MHz at this instant, or (None, None).
+
+    One cpufreq policy per core under intel_pstate. A core that is offline
+    has no readable frequency and is left out; none readable is unknown.
+    """
+    try:
+        khz = []
+        for path in glob.glob(os.path.join(CPUFREQ_ROOT, "policy*", "scaling_cur_freq")):
+            try:
+                khz.append(int(_read_text(path)))
+            except OSError:
+                continue
+        if not khz:
+            raise FileNotFoundError(f"no readable scaling_cur_freq under {CPUFREQ_ROOT}")
+    except Exception as e:
+        _sensor_failed("cpu_freq_mhz", e)
+        return None, None
+    _sensor_ok("cpu_freq_mhz")
+    return round(sum(khz) / len(khz) / 1000), round(max(khz) / 1000)
+
+
+def get_cpu_state():
+    """The CPU_STATE_COLUMNS for one sample; None per value that is unknown."""
+    mean_mhz, max_mhz = get_cpu_freq()
+    return {"cpu_temp_c": get_cpu_temp(), "cpu_freq_mhz": mean_mhz,
+            "cpu_freq_max_mhz": max_mhz}
+
+
 def get_db_size():
     """Calculate total size of DB_PATH using os.walk (no subprocess)."""
     total = 0
@@ -238,12 +315,13 @@ def _pad_log(extra: int) -> None:
           f"new columns blank.", flush=True)
 
 
-def format_row(timestamp, gpu_watts, cpu_watts, db_size, gpu_state):
-    """One CSV row in HEADER's order; an unknown value is an empty cell."""
+def format_row(timestamp, gpu_watts, cpu_watts, db_size, state):
+    """One CSV row in HEADER's order; an unknown value is an empty cell.
+    `state` holds the STATE_COLUMNS, GPU's and CPU's together."""
     def cell(value, fmt="{}"):
         return "" if value is None else fmt.format(value)
     return [timestamp, cell(gpu_watts, "{:.2f}"), cell(cpu_watts, "{:.2f}"), db_size,
-            *(cell(gpu_state.get(name)) for name in GPU_STATE_COLUMNS)]
+            *(cell(state.get(name)) for name in STATE_COLUMNS)]
 
 def rotate_log():
     """Rotate log file when it exceeds MAX_LOG_SIZE_MB."""
@@ -300,13 +378,14 @@ def main():
                     cpu_watts = energy_delta / time_delta
 
             gpu_watts = get_gpu_power()
-            gpu_state = get_gpu_state()  # after the power read: it owns the handle
+            # get_gpu_state after the power read: that read owns the handle
+            state = {**get_gpu_state(), **get_cpu_state()}
             db_size = get_db_size()
             timestamp = datetime.now().isoformat()
 
             with open(LOG_FILE, "a", newline="") as f:
                 csv.writer(f).writerow(
-                    format_row(timestamp, gpu_watts, cpu_watts, db_size, gpu_state))
+                    format_row(timestamp, gpu_watts, cpu_watts, db_size, state))
 
             last_energy = current_energy
             last_time = current_time
