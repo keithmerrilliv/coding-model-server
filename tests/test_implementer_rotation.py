@@ -97,12 +97,41 @@ def test_moe_implementer_runs_ornith_122b_as_measured():
 
 
 def test_retired_arms_are_gone():
-    """DEV-979 retired MiniMax M2.5, the eval-only arms and Muse-Glimmer; their
-    GGUFs were deleted, so a name that survived would fail at load."""
-    for gone in ("qwen4", "ornith122", "ornith122_card", "glimmer_implementer"):
+    """DEV-979 retired MiniMax M2.5, its eval-only arms and Muse-Glimmer; their
+    GGUFs were deleted, so a name that survived would fail at load. (qwen4
+    returned in DEV-1033 with a fresh download.)"""
+    for gone in ("ornith122", "ornith122_card", "glimmer_implementer"):
         assert gone not in Config.AGENTS
         assert gone not in _IMPLEMENTER_ROTATION
     for cfg in (a["model_config"] for a in Config.AGENTS.values()):
         assert "MiniMax" not in cfg["path"]
         assert "Glimmer" not in cfg["path"]
-        assert "Qwen4-35B" not in cfg["path"]
+
+
+def test_the_eval_only_arms_can_be_named_but_never_picked():
+    """DEV-1033: qwen4 (back from its DEV-979 retirement, for the golden set)
+    and flint are served by name and reachable by no tier, recommendation or
+    retry."""
+    for arm in ("qwen4", "flint"):
+        assert arm in Config.AGENTS
+        assert arm not in _IMPLEMENTER_ROTATION
+        assert arm not in ALLOWED_IMPLEMENTER_AGENTS
+        assert arm not in TIER_TO_IMPLEMENTER.values()
+        cfg = Config.AGENTS[arm]["model_config"]
+        # the incumbent's window, so the same golden cases are eligible
+        assert cfg["n_ctx"] == Config.AGENTS["implementer"]["model_config"]["n_ctx"]
+        assert "--reasoning-budget" not in cfg["server_extra_args"]
+        assert Config.AGENTS[arm]["system_prompt"] == Config.AGENTS["implementer"]["system_prompt"]
+        # qwen4's template answers HTTP 500 to reasoning_effort=medium
+        assert "chat_template_kwargs" not in Config.AGENTS[arm]
+
+
+def test_each_eval_arm_bans_its_own_tool_call_tokens_and_escapes_think_tags():
+    """The two tokenizers number the tags differently, and Flint's template
+    deletes a quoted think tag unless the escape reaches it first."""
+    escape = {"<think>": "< think >", "</think>": "< /think >"}
+    qwen4 = Config.AGENTS["qwen4"]["model_config"]
+    flint = Config.AGENTS["flint"]["model_config"]
+    assert qwen4["logit_bias"] == [[248058, -100.0], [248059, -100.0]]
+    assert flint["logit_bias"] == [[150010, -100.0], [150011, -100.0]]
+    assert qwen4["escape_in_prompt"] == escape and flint["escape_in_prompt"] == escape

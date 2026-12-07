@@ -512,6 +512,77 @@ _MOE_ORNITH122 = _create_model_config(
     escape_in_prompt={'<think>': '< think >', '</think>': '< /think >'},
 )
 
+# QWEN4-35B-A3B UD-Q4_K_M (DEV-1033) — eval-only challenger to `implementer`,
+# back for the golden set. DEV-979 measured it at UD-Q4_K_XL on the 8-task
+# blind eval (4-3-1 over `implementer` at 1.6x the tokens and 2.7x the wall
+# time) and retired it on 2026-12-06 before the DEV-978 instrument existed, so
+# it has never had a pass rate. Apache-2.0, arch qwen4exp: 35B/3B MoE (41
+# blocks, 256 experts / 8 used) plus an 11.5 GB per-layer token table (shard
+# 2, kept on the CPU like Flash-Next's); the MTP head is not wired. Its
+# template takes reasoning_effort xhigh, high (default), low or off and
+# answers HTTP 500 to `medium`, so this agent passes none.
+# Rung, measured on this file on v1.1.1, 2026-12-08, desktop ~0.4 GiB
+# (scripts/sweep_cpu_moe.py, then a 20K-token prompt): each layer of experts
+# on the GPU costs 464 MiB and buys little decode. n_cpu_moe 26 -> 2,687 MiB
+# free idle and 2,229 at the lowest point of a 20K-token answer, 43 tok/s on a
+# short prompt and 40 at 20K, prefill ~2,960 tok/s. 24 idles at 1,759 MiB but
+# dips to 1,301 under that prompt, below the 1,400 swap floor, for +3% decode,
+# so the idle figure alone would have picked a rung that does not hold. 22
+# idles at 831. All experts on the CPU decodes at 41 tok/s. 26 is also where
+# DEV-979's sweep of the larger UD-Q4_K_XL landed.
+# Sampling is the card's thinking-mode recipe (DEV-989's rule: a publisher's
+# sampling belongs to the model): temperature 1.0, top_p 0.95, top_k 20,
+# min_p 0.0, presence_penalty 0.0, repetition_penalty 1.0. The DEV-979 arm ran
+# at the caller's temperature and repeat_penalty 1.05.
+# The tokenizer keeps Qwen3.5's ids: <think>/</think> are single tokens
+# (248068/248069), so the DEV-934 escape applies, and the native
+# <tool_call>/</tool_call> (248058/248059) are banned as on the other rungs.
+_MOE_QWEN4 = _create_model_config(
+    'MODEL_PATH_QWEN4',
+    f'{_MODELS_ROOT}/unsloth/Qwen4-35B-A3B-GGUF/UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf',
+    41, 65536, 4608,
+    server_extra_args=['--jinja', '--reasoning-format', 'none', '--swa-full'],
+    type_k=8, type_v=8,
+    cpu_moe=True, n_cpu_moe=26, n_ubatch=4608,
+    repeat_penalty=1.0,
+    sampling={'temperature': 1.0, 'top_p': 0.95, 'top_k': 20, 'min_p': 0.0,
+              'presence_penalty': 0.0},
+    escape_in_prompt={'<think>': '< think >', '</think>': '< /think >'},
+    logit_bias=[[248058, -100.0], [248059, -100.0]],
+)
+
+# FLINT 1.1 UD-Q4_K_XL (DEV-1033) — eval-only challenger to `implementer`.
+# Recursive's coding-agent model, Apache-2.0, arch flint: 49 blocks (2 leading
+# dense), 256 experts / 6 used, 4 KV heads, 262144 native window, 25.1 GB.
+# The card's sampling is temperature 1.0, top_p 0.95, top_k 20; it names no
+# repetition penalty, so 1.0. The template has no thinking switch.
+# Its chat template DELETES a literal <think> or </think> from every message
+# before the model sees it, which would silently change any source file that
+# quotes the tags (this repository's own does), so the DEV-934 escape runs
+# first and the model reads `< think >` like the other escaped rungs.
+# Its own tokens: <think>/</think> 150006/150007, <tool_call>/</tool_call>
+# 150010/150011; the tool-call pair is banned as on the other rungs, since
+# the pipeline speaks markers, not native calls.
+# Rung, measured on v1.1.1, 2026-12-08: every expert stays on the CPU,
+# because moving them buys no decode. Short-prompt decode is 47.9 tok/s with
+# all experts on the CPU (8,095 MiB free) and 48.3 / 49.1 / 48.7 at n_cpu_moe
+# 44 / 40 / 36; at a 20K-token prompt it is 38.0 against 35.7 / 38.4 / 35.6 at
+# 40 / 36 / 35, which is noise. Only prefill moves (2,070 -> 2,500 tok/s at
+# 36, about 1.5 s on a 20K prompt). Each layer costs 464 MiB; 35 dips to
+# 1,329 MiB free under load and 32 loads, then dies mid-answer.
+_MOE_FLINT = _create_model_config(
+    'MODEL_PATH_FLINT',
+    f'{_MODELS_ROOT}/unsloth/flint-v1.1-GGUF/flint-v1.1-UD-Q4_K_XL.gguf',
+    50, 65536, 4608,
+    server_extra_args=['--jinja', '--reasoning-format', 'none', '--swa-full'],
+    type_k=8, type_v=8,
+    cpu_moe=True, n_ubatch=4608,
+    repeat_penalty=1.0,
+    sampling={'temperature': 1.0, 'top_p': 0.95, 'top_k': 20},
+    escape_in_prompt={'<think>': '< think >', '</think>': '< /think >'},
+    logit_bias=[[150010, -100.0], [150011, -100.0]],
+)
+
 # Ornith-1.5 is back ON EVAL as _MOE_ORNITH below (DEV-929). The 1.0 record:
 # Retired 2026-07-14: _MOE_ORNITH (Ornith-1.0-35B Q4_K_M, DeepReinforce, MIT)
 # backed an `ornith` agent added ON EVAL in DEV-88 to test the lab's self-
@@ -730,6 +801,23 @@ AGENTS = {
         'Implementer — Ornith-1.5-122B Q4_K_M (~10B/125B MoE, 128K ctx Q8_0, ngl=49 cpu_moe, --reasoning-budget 8192)',
         _IMPLEMENTER_SYSTEM_PROMPT,
         _MOE_ORNITH122,
+        executor=True
+    ),
+    # Eval-only arms (DEV-1033): in AGENTS so the golden-set replay can name
+    # them, and in no rotation, allowed list or tier, so the pipeline never
+    # picks them. Same prompt, executor wiring and 64K window as `implementer`,
+    # so the model and its publisher's sampling are the only variables and the
+    # same golden cases are eligible.
+    'qwen4': _create_agent_config(
+        'Implementer — Qwen4-35B-A3B UD-Q4_K_M (3B/35B MoE, 64K ctx Q8_0, ngl=41 n_cpu_moe=26 ~40 tok/s, publisher sampling temp 1.0 top_k 20, eval-only since DEV-1033)',
+        _IMPLEMENTER_SYSTEM_PROMPT,
+        _MOE_QWEN4,
+        executor=True
+    ),
+    'flint': _create_agent_config(
+        'Implementer — Flint 1.1 UD-Q4_K_XL (~2.5B/40B MoE, 64K ctx Q8_0, ngl=50 cpu_moe ~38 tok/s, publisher sampling temp 1.0 top_k 20, eval-only since DEV-1033)',
+        _IMPLEMENTER_SYSTEM_PROMPT,
+        _MOE_FLINT,
         executor=True
     ),
     # ── Qwen3.6 agents (replaced retired Qwen3.5 architect tier) ──
