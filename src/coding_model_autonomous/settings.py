@@ -213,6 +213,19 @@ MANIFEST_MAX_TOKENS = int(os.getenv("AUTONOMOUS_MANIFEST_MAX_TOKENS", "8000"))
 PER_FILE_MAX_TOKENS = int(os.getenv("AUTONOMOUS_PER_FILE_MAX_TOKENS", "16000"))
 PER_FILE_PARSE_RETRIES = int(os.getenv("AUTONOMOUS_PER_FILE_PARSE_RETRIES", "2"))
 
+# A single-call attempt that is complete except for a file or two is finished
+# in the same attempt instead of being charged and regenerated whole.
+# CARRY_CITED_OUTPUTS: on a retry, a planned file the feedback cited and the
+# model did not re-emit comes forward from the previous attempt, and the build
+# check decides whether it needed changing. A build error often cites a file
+# that is correct (an ImportError surfaces in the test, the fix is in the
+# source), so "cited" is not "must change".
+# FOLLOW_UP_FILES: how many files one attempt may ask for again, each in one
+# short call: a planned file that exists nowhere, or an existing file whose
+# edit blocks did not apply (asked for whole). 0 turns both off.
+CARRY_CITED_OUTPUTS = os.getenv("AUTONOMOUS_CARRY_CITED_OUTPUTS", "1").strip().lower() not in ("0", "false", "no", "off")
+FOLLOW_UP_FILES = int(os.getenv("AUTONOMOUS_FOLLOW_UP_FILES", "2"))
+
 # DEV-604: a large existing file cannot be faithfully re-emitted whole inside
 # PER_FILE_MAX_TOKENS — runs 18 and 19 shipped fragments (33 of 117 lines;
 # 43 of 5,804) exactly this way. When a manifest entry already exists, edit

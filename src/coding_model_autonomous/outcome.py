@@ -69,7 +69,13 @@ class FailureClass(str, Enum):
     SHUTDOWN = "shutdown"                      # SIGTERM between calls
     UNKNOWN_EXCEPTION = "unknown_exception"    # a daemon bug, not a judgement
     # verdict
-    PARSE_FAILURE = "parse_failure"
+    PARSE_FAILURE = "parse_failure"            # output no parser could read
+    # A readable response that left out a file the plan's implement phase
+    # declares. Its own class because it is not a format fault and its remedies
+    # differ from one: `sub_causes` on the event says, per path, whether the
+    # file existed in an earlier attempt (`not_re_emitted`) or never has
+    # (`never_emitted`).
+    MISSING_OUTPUT = "missing_output"
     UNAPPLIABLE_EDITS = "unappliable_edits"
     BUILD_FAILURE = "build_failure"
     TESTS_FAILED = "tests_failed"
@@ -89,7 +95,8 @@ NO_VERDICT_CLASSES = frozenset({
     FailureClass.UNKNOWN_EXCEPTION,
 })
 VERDICT_CLASSES = frozenset({
-    FailureClass.PARSE_FAILURE, FailureClass.UNAPPLIABLE_EDITS,
+    FailureClass.PARSE_FAILURE, FailureClass.MISSING_OUTPUT,
+    FailureClass.UNAPPLIABLE_EDITS,
     FailureClass.BUILD_FAILURE, FailureClass.TESTS_FAILED,
     FailureClass.REVIEW_REJECTED,
 })
@@ -891,6 +898,7 @@ def terminate(db: Any, spec: Any, task: Any, failure: Failure) -> Disposition:
 
 _GATE_HEADINGS = {
     FailureClass.PARSE_FAILURE: "## Automated parse-failure retry",
+    FailureClass.MISSING_OUTPUT: "## Automated missing-output retry (DEV-645)",
     FailureClass.UNAPPLIABLE_EDITS: "## Automated unappliable-edit retry (DEV-581)",
     FailureClass.BUILD_FAILURE: "## Automated build-failure retry (DEV-429)",
     FailureClass.TESTS_FAILED: "## Automated test failure — retry",

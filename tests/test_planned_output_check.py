@@ -140,7 +140,7 @@ def test_an_uncited_planned_file_comes_forward_from_the_previous_attempt(
     spec_dir = db.spec_dir(spec.id)
     _write(spec_dir, "src/pkg/mod.py", "new = 1\n")
     with caplog.at_level("INFO"):
-        carried = implementer_stage._carry_forward_uncited_outputs(
+        carried = implementer_stage._carry_forward_planned_outputs(
             db, spec, retry_task, spec_dir, NOTES_CITING_MOD)
     assert carried == [("tests/test_mod.py", "def test(): pass\n")]
     assert (spec_dir / "tests/test_mod.py").read_text() == "def test(): pass\n"
@@ -158,13 +158,40 @@ def test_an_uncited_planned_file_comes_forward_from_the_previous_attempt(
     assert rows and rows[-1].action == ACTION_RESTORED and rows[-1].retry == 1
 
 
-def test_a_cited_file_that_was_not_re_emitted_is_still_missing(db, spec, retry_task):
-    """Asked for, not produced: DEV-645's verdict stands."""
+def test_a_cited_file_that_was_not_re_emitted_comes_forward_too(db, spec, retry_task):
+    """A citation says where an error surfaced, not where its fix belongs: an
+    ImportError names the test file while the fix is in the source. The cited
+    file comes forward and the build check decides whether it needed changing."""
     spec_dir = db.spec_dir(spec.id)
     _write(spec_dir, "tests/test_mod.py")
-    carried = implementer_stage._carry_forward_uncited_outputs(
+    carried = implementer_stage._carry_forward_planned_outputs(
         db, spec, retry_task, spec_dir, NOTES_CITING_MOD)
-    assert carried == []
+    assert carried == [("src/pkg/mod.py", "old = 1\n")]
+    assert implementer_stage._missing_planned_outputs(spec, spec_dir) == []
+    ev = [json.loads(e.payload_json) for e in db.list_events_by_kind(
+        spec_id=spec.id, kind=d.EventKind.AGENT_RAN)]
+    anomaly = [e for e in ev if e.get("anomaly") == "outputs_carried_forward"]
+    assert anomaly[0]["carried_cited"] == ["src/pkg/mod.py"]
+
+
+def test_a_cited_file_no_attempt_produced_is_still_missing(db, spec, retry_task):
+    """Cited, absent and in no snapshot: there is nothing to carry, so the
+    missing-output verdict stands."""
+    spec_dir = db.spec_dir(spec.id)
+    (spec_dir / "retry_history/retry_0/src/pkg/mod.py").unlink()
+    _write(spec_dir, "tests/test_mod.py")
+    assert implementer_stage._carry_forward_planned_outputs(
+        db, spec, retry_task, spec_dir, NOTES_CITING_MOD) == []
+    assert implementer_stage._missing_planned_outputs(spec, spec_dir) == ["src/pkg/mod.py"]
+
+
+def test_the_cited_carry_can_be_switched_off(db, spec, retry_task, monkeypatch):
+    from coding_model_autonomous import settings
+    monkeypatch.setattr(settings, "CARRY_CITED_OUTPUTS", False)
+    spec_dir = db.spec_dir(spec.id)
+    _write(spec_dir, "tests/test_mod.py")
+    assert implementer_stage._carry_forward_planned_outputs(
+        db, spec, retry_task, spec_dir, NOTES_CITING_MOD) == []
     assert implementer_stage._missing_planned_outputs(spec, spec_dir) == ["src/pkg/mod.py"]
 
 
@@ -172,7 +199,7 @@ def test_a_file_no_attempt_ever_produced_is_still_missing(db, spec, retry_task):
     spec_dir = db.spec_dir(spec.id)
     (spec_dir / "retry_history/retry_0/tests/test_mod.py").unlink()
     _write(spec_dir, "src/pkg/mod.py")
-    assert implementer_stage._carry_forward_uncited_outputs(
+    assert implementer_stage._carry_forward_planned_outputs(
         db, spec, retry_task, spec_dir, NOTES_CITING_MOD) == []
     assert implementer_stage._missing_planned_outputs(spec, spec_dir) == ["tests/test_mod.py"]
 
@@ -182,7 +209,7 @@ def test_nothing_cited_carries_every_omitted_planned_file(db, spec, retry_task):
     tells the model to fix what it names and leave the rest; the rest comes
     forward."""
     spec_dir = db.spec_dir(spec.id)
-    carried = implementer_stage._carry_forward_uncited_outputs(
+    carried = implementer_stage._carry_forward_planned_outputs(
         db, spec, retry_task, spec_dir, "Please tighten the error handling.")
     assert sorted(p for p, _ in carried) == ["src/pkg/mod.py", "tests/test_mod.py"]
     assert implementer_stage._missing_planned_outputs(spec, spec_dir) == []
@@ -193,7 +220,7 @@ def test_attempt_zero_has_nothing_to_carry(db, spec):
     task = db.create_task(spec_id=spec.id, agent="implementer",
                           role="implementer", title="implement")
     _write(spec_dir, "retry_history/retry_0/tests/test_mod.py")
-    assert implementer_stage._carry_forward_uncited_outputs(db, spec, task, spec_dir, None) == []
+    assert implementer_stage._carry_forward_planned_outputs(db, spec, task, spec_dir, None) == []
     assert implementer_stage._missing_planned_outputs(spec, spec_dir) == [
         "src/pkg/mod.py", "tests/test_mod.py"]
 
@@ -202,7 +229,7 @@ def test_manifest_mode_keeps_its_own_restore(db, spec, retry_task):
     spec_dir = db.spec_dir(spec.id)
     (spec_dir / "manifest.json").write_text(json.dumps(
         [{"path": "src/pkg/mod.py", "purpose": "x"}]))
-    assert implementer_stage._carry_forward_uncited_outputs(
+    assert implementer_stage._carry_forward_planned_outputs(
         db, spec, retry_task, spec_dir, NOTES_CITING_MOD) == []
     assert not (spec_dir / "tests/test_mod.py").exists()
 
@@ -221,3 +248,88 @@ def test_the_feedback_no_longer_claims_the_workspace_is_reset(db, spec, retry_ta
     fb = captured["f"].feedback
     assert "workspace is reset" not in fb
     assert "carried forward" in fb and "tests/test_mod.py" in fb
+
+
+# ── the failure class and its two sub-causes ─────────────────────────────────
+
+def _routed(db, spec, task, monkeypatch, missing, **kw):
+    captured = {}
+    monkeypatch.setattr(core, "_dispose", lambda db_, s, t, f, **k: captured.setdefault("f", f))
+
+    def no_fetch(*a, **k):
+        raise RuntimeError("no fetch")
+    monkeypatch.setattr(planning, "_spec_context", no_fetch)
+    implementer_stage._route_missing_planned_outputs(db, spec, task, "# spec", missing, **kw)
+    return captured["f"]
+
+
+def test_a_missing_output_is_its_own_class_not_a_parse_failure(db, spec, retry_task, monkeypatch):
+    """`parse_failure` means output no parser could read. A readable response
+    that left a planned file out is a different event with different remedies."""
+    f = _routed(db, spec, retry_task, monkeypatch, ["tests/test_mod.py"])
+    from coding_model_autonomous.outcome import FailureClass
+    assert f.cls is FailureClass.MISSING_OUTPUT
+    assert f.outcome.value == "verdict"
+
+
+def test_the_sub_cause_says_whether_the_file_ever_existed(db, spec, retry_task, monkeypatch):
+    spec_dir = db.spec_dir(spec.id)
+    (spec_dir / "retry_history/retry_0/tests/test_mod.py").unlink()
+    f = _routed(db, spec, retry_task, monkeypatch,
+                ["src/pkg/mod.py", "tests/test_mod.py"], spec_dir=spec_dir,
+                follow_up={"asked": ["tests/test_mod.py"], "supplied": []})
+    assert f.extra["sub_causes"] == {"src/pkg/mod.py": "not_re_emitted",
+                                     "tests/test_mod.py": "never_emitted"}
+    assert f.extra["follow_up"]["supplied"] == []
+
+
+def test_the_feedback_says_cited_files_come_forward_as_well(db, spec, retry_task, monkeypatch):
+    fb = _routed(db, spec, retry_task, monkeypatch, ["tests/test_mod.py"]).feedback
+    assert "whether or not the feedback cited it" in fb
+    assert "exists in no attempt" in fb
+
+
+# ── one follow-up call for a file that exists nowhere ────────────────────────
+
+def test_a_follow_up_asks_once_per_file_and_stops_at_the_first_refusal(db, spec, retry_task, monkeypatch):
+    from coding_model_autonomous import settings
+    from types import SimpleNamespace
+    from coding_model_server.daemon import code_generation
+    asked = []
+
+    class Ctx:
+        def select(self, role, planned):
+            return SimpleNamespace(existing_by_path={}, reference_files=[], unknown_files=[])
+    monkeypatch.setattr(planning, "_spec_context", lambda *a, **k: Ctx())
+    monkeypatch.setattr(core, "_approved_gate_conditions", lambda *a, **k: None)
+
+    def one_file(db_, spec_, task_, spec_md, design_md, entries, entry, written, agent, *a, **kw):
+        asked.append((entry.path, kw["parse_retries"], kw["whole_file"], [p for p, _ in written]))
+        return "x = 2\n" if entry.path == "src/pkg/mod.py" else None
+    monkeypatch.setattr(code_generation, "_generate_one_file", one_file)
+    monkeypatch.setattr(settings, "FOLLOW_UP_FILES", 2)
+    got = implementer_stage._follow_up_files(
+        db, spec, retry_task, "# spec", "design", ["src/pkg/mod.py", "tests/test_mod.py"],
+        [("README.md", "hi")], "implementer", [], None, {})
+    assert got == [("src/pkg/mod.py", "x = 2\n")]
+    # one call each, and the second call was shown the first one's file
+    assert asked == [("src/pkg/mod.py", 0, False, ["README.md"]),
+                     ("tests/test_mod.py", 0, False, ["README.md", "src/pkg/mod.py"])]
+
+
+def test_the_follow_up_asks_for_no_more_than_the_cap(db, spec, retry_task, monkeypatch):
+    from coding_model_autonomous import settings
+    from types import SimpleNamespace
+    from coding_model_server.daemon import code_generation
+
+    class Ctx:
+        def select(self, role, planned):
+            return SimpleNamespace(existing_by_path={}, reference_files=[], unknown_files=[])
+    monkeypatch.setattr(planning, "_spec_context", lambda *a, **k: Ctx())
+    monkeypatch.setattr(core, "_approved_gate_conditions", lambda *a, **k: None)
+    monkeypatch.setattr(code_generation, "_generate_one_file", lambda *a, **k: "ok\n")
+    monkeypatch.setattr(settings, "FOLLOW_UP_FILES", 1)
+    got = implementer_stage._follow_up_files(
+        db, spec, retry_task, "# spec", "design", ["src/pkg/mod.py", "tests/test_mod.py"],
+        [], "implementer", [], None, {})
+    assert [p for p, _ in got] == ["src/pkg/mod.py"]

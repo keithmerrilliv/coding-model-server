@@ -72,6 +72,29 @@ def common_cases(rows: list[dict]) -> set[str]:
     return set.intersection(*per_agent.values()) if per_agent else set()
 
 
+def failure_of(row: dict) -> str:
+    """A failed row's class. Rows written before ``missing_output`` existed
+    recorded that event as ``parse_failure``; they are read as what they
+    were, so a report over old and new rows counts one thing one way."""
+    cls = row.get("failure") or "?"
+    if cls == "parse_failure" and "planned implement output(s) not produced" in (
+            row.get("failure_detail") or ""):
+        return "missing_output"
+    return cls
+
+
+def missing_sub_causes(row: dict) -> list[str]:
+    """Per missing file, whether it was in an earlier attempt and not
+    re-emitted, or has never existed. An older row did not record it: a first
+    attempt (``:r0``) can only be ``never_emitted``, a retry is ``unrecorded``."""
+    if failure_of(row) != "missing_output":
+        return []
+    sub = row.get("failure_sub")
+    if isinstance(sub, dict) and sub:
+        return [str(v) for v in sub.values()]
+    return ["never_emitted" if str(row.get("case", "")).endswith(":r0") else "unrecorded"]
+
+
 def summarise(rows: list[dict]) -> dict:
     rows = latest(rows)
     common = common_cases(rows)
@@ -110,8 +133,12 @@ def summarise(rows: list[dict]) -> dict:
             "unreproducible": sum(1 for r in rs if r.get("status") == "unreproducible"),
             "ineligible": sum(1 for r in rs if r.get("status") == "ineligible"),
             "cases": len({r["case"] for r in rs}),
-            "failures": dict(Counter(r.get("failure") or "?" for r in scored
+            "failures": dict(Counter(failure_of(r) for r in scored
                                      if r.get("result") != "pass").most_common()),
+            "missing_output": dict(Counter(
+                c for r in scored if r.get("result") != "pass"
+                for c in missing_sub_causes(r)).most_common()),
+            "assists": _assists(scored),
             "median_model_s": _median([r.get("model_s") for r in scored]),
             "median_wall_s": _median([r.get("wall_s") for r in scored]),
             "median_tokens": _median([r.get("tokens") for r in scored]),
@@ -121,6 +148,27 @@ def summarise(rows: list[dict]) -> dict:
                        "rate": round(common_passed / len(on_common), 3) if on_common else None},
             "by_tier": by_tier,
         }
+    return out
+
+
+def _assists(scored: list[dict]) -> dict:
+    """How many scored replays the daemon completed, and how many of those
+    passed: a cited file carried forward, a left-out file supplied by a
+    follow-up call, a file asked for whole after its edit blocks missed."""
+    out: dict = {}
+    for r in scored:
+        a = r.get("assists") or {}
+        used = []
+        if a.get("carried_cited"):
+            used.append("carried_cited")
+        if (a.get("follow_up") or {}).get("supplied"):
+            used.append("follow_up")
+        if (a.get("edit_fallback") or {}).get("supplied"):
+            used.append("edit_fallback")
+        for name in used:
+            slot = out.setdefault(name, {"n": 0, "passed": 0})
+            slot["n"] += 1
+            slot["passed"] += r.get("result") == "pass"
     return out
 
 
@@ -150,6 +198,14 @@ def markdown(summary: dict) -> str:
             model_min = "–" if t["median_model_s"] is None else f"{t['median_model_s'] / 60:.1f}"
             lines.append(f"Window tier (`{agent}` on `{tier}`): {t['passed']}/{t['n']} passed, "
                          f"median {model_min} model min")
+    for agent, s in summary.items():
+        if s["missing_output"]:
+            lines.append(f"Missing output (`{agent}`), per file: "
+                         + ", ".join(f"{k} {v}" for k, v in s["missing_output"].items()))
+    for agent, s in summary.items():
+        if s["assists"]:
+            lines.append(f"Completed by the daemon (`{agent}`): " + ", ".join(
+                f"{k} {v['n']} ({v['passed']} passed)" for k, v in s["assists"].items()))
     lines.append(f"Negative control (`{EMPTY_AGENT}`): "
                  + ("not run" if empty is None else
                     f"{empty['passed']}/{empty['scored']} passed "

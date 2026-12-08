@@ -203,6 +203,8 @@ markers) gets re-asked rather than failing the spec:
 | `AUTONOMOUS_REVIEWER_PARSE_RETRIES` | `1` |
 | `AUTONOMOUS_PER_FILE_PARSE_RETRIES` | `2` |
 | `AUTONOMOUS_MANIFEST_PARSE_RETRIES` | `2` |
+| `AUTONOMOUS_CARRY_CITED_OUTPUTS` | `1` |
+| `AUTONOMOUS_FOLLOW_UP_FILES` | `2` |
 
 **Daemon and storage**
 

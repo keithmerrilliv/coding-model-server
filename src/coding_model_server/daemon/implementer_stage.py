@@ -4,6 +4,7 @@ Moved out of orchestrator_daemon.py (DEV-1007).
 """
 from __future__ import annotations
 
+import dataclasses
 import logging
 import os
 from pathlib import Path
@@ -28,6 +29,7 @@ from coding_model_autonomous.retry_policy import (
     record_attempt_plan,)
 from coding_model_autonomous.parsers import (
     _strip_thinking,
+    ManifestEntry,
     ParseError,
 )
 from coding_model_autonomous.messages import (
@@ -192,6 +194,10 @@ def _run_implementer(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa:
         agent_event_fields(tally).get("agent") or chosen_agent or task.agent,
         result, tally)
 
+    # One follow-up round per attempt, shared by the two paths that can ask
+    # for one, so an attempt's cost stays bounded.
+    followed_up = False
+
     if isinstance(result, ParseError):
         logger.error("spec %s: implementer response unparseable: %s",
                      spec.id, result.reason)
@@ -245,9 +251,18 @@ def _run_implementer(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa:
                 extra={"agent": tally.get("agent"),
                        "max_tokens": tally.get("max_tokens")}))
             return
-        _route_unappliable_edits(db, spec, task, result.apply_errors,
-                                 failures=getattr(result, "apply_failures", None))
-        return
+        # One file's anchors missing is no reason to throw away the rest of
+        # the attempt: ask for that file whole, once, and judge the union.
+        recovered = _recover_unappliable_files(
+            db, spec, task, spec_dir, spec_md, design_md, result,
+            agent_event_fields(tally).get("agent") or chosen_agent,
+            clarifications, rejection_notes, tally)
+        if recovered is None:
+            _route_unappliable_edits(db, spec, task, result.apply_errors,
+                                     failures=getattr(result, "apply_failures", None))
+            return
+        result = recovered
+        followed_up = True
 
     # Deterministically fix boilerplate the reviewer checks — unpinned deps,
     # and a Swift file missing `import Foundation` — so the most mechanical
@@ -284,11 +299,36 @@ def _run_implementer(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa:
     # the feedback never cited — correct and untouched since attempt 0 — was
     # charged as a missing output. Uncited planned files come forward from
     # the previous attempt's snapshot before anything is judged missing.
-    carried = _carry_forward_uncited_outputs(db, spec, task, spec_dir,
+    carried = _carry_forward_planned_outputs(db, spec, task, spec_dir,
                                              rejection_notes)
     if carried:
         result.files = list(result.files) + carried
     missing_planned = _missing_planned_outputs(spec, spec_dir)
+    follow_up: "dict | None" = None
+    if (missing_planned and not tally.get("truncated") and not followed_up
+            and settings.FOLLOW_UP_FILES > 0):
+        # The response was complete and readable; it left a planned file out.
+        # Asking for that file costs one short call, where charging the
+        # attempt costs a regeneration of every file it did produce.
+        got = _follow_up_files(
+            db, spec, task, spec_md, design_md, missing_planned,
+            list(result.files),
+            agent_event_fields(tally).get("agent") or chosen_agent,
+            clarifications, rejection_notes, tally)
+        follow_up = {"asked": missing_planned[:settings.FOLLOW_UP_FILES],
+                     "supplied": [p for p, _ in got]}
+        if got:
+            got = build_check._normalize_generated_files(
+                db, spec, task, got, "implementer",
+                protected_files=protected_files)
+            landed, more_outcomes = core._write_role_files(
+                db, spec, task, spec_dir, got, role="implementer")
+            result.files = list(result.files) + list(landed)
+            write_outcomes = list(write_outcomes) + list(more_outcomes)
+        common._anomaly(db, spec, task, "implementer",
+                        anomaly="missing_output_follow_up",
+                        retry=task.retry_count, **follow_up)
+        missing_planned = _missing_planned_outputs(spec, spec_dir)
     if missing_planned and tally.get("truncated"):
         # DEV-691: the outputs are missing because OUR budget cut the response
         # off, not because the model chose not to emit them. DEV-623 closed
@@ -323,7 +363,8 @@ def _run_implementer(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa:
         # Not truncated: the model finished and chose not to emit them. That
         # is a verdict on real output, which is exactly what DEV-645 is for.
         _route_missing_planned_outputs(db, spec, task, spec_md, missing_planned,
-                                       result.marker_anomalies)
+                                       result.marker_anomalies,
+                                       spec_dir=spec_dir, follow_up=follow_up)
         return
 
     check = build_check._pre_gate_build_check(db, spec, task, spec_dir, result.files,
@@ -704,31 +745,35 @@ def _route_unappliable_edits(db: Database, spec: Spec, task,
         extra={"blocks": len(errors)}))
 
 
-def _carry_forward_uncited_outputs(db: Database, spec: Spec, task, spec_dir,
+def _carry_forward_planned_outputs(db: Database, spec: Spec, task, spec_dir,
                                    rejection_notes: "str | None"
                                    ) -> "list[tuple[str, str]]":
-    """Planned implement outputs a retry was told to leave alone, restored
-    from the previous attempt (DEV-677). Returns the ``(path, content)``
-    pairs that came forward.
+    """Planned implement outputs a retry did not re-emit, restored from the
+    previous attempt (DEV-677). Returns the ``(path, content)`` pairs that
+    came forward.
 
-    The retry contract has two halves that used to contradict each other
-    from the model's side. The prompt (DEV-539's targeted regeneration, the
-    edit-mode task line, `_reemit_instruction`) says: fix the files the
-    feedback cites, leave every other file untouched. The workspace, though,
-    is wiped for every retry (`_clean_spec_dir_for_retry`), so "untouched"
-    meant "gone", and DEV-645's planned-output check then charged the model
-    for the file it had been told not to emit. Run 32 lost retries 2 and 4
-    to exactly this, and the feedback it produced ("re-emit all files")
-    pushed retry 3 into a 32,000-token truncation.
+    The workspace is wiped for every retry (`_clean_spec_dir_for_retry`)
+    while the retry prompt says "fix what the feedback cites, leave every
+    other file untouched", so a file the model rightly left alone would be
+    gone, and DEV-645's planned-output check would charge the model for it.
 
-    A planned output is missing only when it exists NOWHERE, or when the
-    feedback cited it for regeneration and the retry did not re-emit it. The
-    cited set is the same positional/fenced/prose ladder manifest mode uses
-    (`_cite_paths`); the source is the newest snapshot that has the file
-    (the previous attempt's workspace, which already includes anything IT
-    carried forward). The write goes through the ledger's `restore` so the
-    row says where the bytes came from. Manifest mode keeps its own DEV-106
-    restore; attempt 0 has nothing to carry.
+    That holds for a file the feedback CITED as well. A citation says where
+    an error surfaced, not where its fix belongs: `ImportError: cannot import
+    name X` names the test file while the fix is to add `X` to the source
+    file. A retry that fixes the source and leaves the cited test alone is
+    correct, and only the build check can tell it from one that ignored the
+    feedback: if the cited file did need changing, the build fails again
+    with the compiler's own words, which is better feedback than "you did
+    not emit it". So with ``CARRY_CITED_OUTPUTS`` on, a planned output is
+    missing only when it exists NOWHERE.
+
+    The cited set is the same positional/fenced/prose ladder manifest mode
+    uses (`_cite_paths`) and is kept on the event; the source is the newest
+    snapshot that has the file (the previous attempt's workspace, which
+    already includes anything IT carried forward). The write goes through
+    the ledger's `restore` so the row says where the bytes came from.
+    Manifest mode keeps its own DEV-106 restore; attempt 0 has nothing to
+    carry.
     """
     if task.retry_count == 0 or (spec_dir / "manifest.json").is_file():
         return []
@@ -738,10 +783,11 @@ def _carry_forward_uncited_outputs(db: Database, spec: Spec, task, spec_dir,
         return []
     cited = build_feedback._parse_cited_paths(rejection_notes or "", planned)
     carried: "list[tuple[str, str]]" = []
+    carried_cited: "list[str]" = []
     unrecoverable: "list[str]" = []
     for rel in absent:
-        if rel in cited:
-            continue   # asked for, not produced — DEV-645's verdict stands
+        if rel in cited and not settings.CARRY_CITED_OUTPUTS:
+            continue   # asked for, not produced: DEV-645's verdict stands
         content = core._newest_snapshot_content(spec_dir, rel)
         if content is None:
             unrecoverable.append(rel)
@@ -750,15 +796,147 @@ def _carry_forward_uncited_outputs(db: Database, spec: Spec, task, spec_dir,
             rel, content, role="implementer", task_id=task.id,
             retry=task.retry_count)
         carried.append((rel, content))
+        if rel in cited:
+            carried_cited.append(rel)
     if carried:
-        logger.info("spec %s: retry %d — %d planned output(s) the feedback did "
-                    "not cite carried forward from the previous attempt: %s "
-                    "(DEV-677)", spec.id, task.retry_count, len(carried),
-                    ", ".join(p for p, _ in carried))
+        logger.info("spec %s: retry %d: %d planned output(s) not re-emitted "
+                    "carried forward from the previous attempt: %s (%d of "
+                    "them cited by the feedback; the build check decides) "
+                    "(DEV-677)",
+                    spec.id, task.retry_count, len(carried),
+                    ", ".join(p for p, _ in carried), len(carried_cited))
         common._anomaly(db, spec, task, "implementer", anomaly="outputs_carried_forward",
                  carried=[p for p, _ in carried], cited=sorted(cited),
+                 carried_cited=carried_cited,
                  unrecoverable=unrecoverable, retry=task.retry_count)
     return carried
+
+
+def _follow_up_files(db: Database, spec: Spec, task, spec_md: str,
+                     design_md: str, paths: "list[str]",
+                     written: "list[tuple[str, str]]", agent: "str | None",
+                     clarifications: list, rejection_notes: "str | None",
+                     tally: "dict | None", *, whole_file: bool = False,
+                     bases: "dict[str, str] | None" = None,
+                     ) -> "list[tuple[str, str]]":
+    """Ask for files a single-call attempt still needs, one short call each.
+
+    The per-file generator manifest mode uses does the asking: it shows the
+    spec, the design, the interfaces of what this attempt already wrote and
+    the target's current content, budgets the prompt, and refuses to
+    re-emit a file too large to come back whole. Each file gets exactly one
+    call, and at most ``FOLLOW_UP_FILES`` files are asked for; the calls'
+    tokens and time land in the attempt's tally.
+
+    ``whole_file`` asks for an existing file whole (its edit blocks have
+    just failed to apply); ``bases`` adds content the edits were anchored
+    on that the repository does not have (a previous attempt's new file).
+    Returns the ``(path, content)`` pairs that came back. Stops at the
+    first file that does not: the attempt is then charged as it would have
+    been, so a second call for a later file would be wasted.
+    """
+    planned = core._planned_implement_outputs(spec)
+    try:
+        view = planning._spec_context(db, spec, spec_md, role="implementer").select(
+            "implementer", planned=planned)
+        existing = dict(view.existing_by_path)
+        reference = list(view.reference_files)
+        unknown = set(view.unknown_files)
+    except Exception as exc:
+        logger.warning("spec %s: no follow-up: the repository state could "
+                       "not be read (%s: %s)", spec.id, type(exc).__name__, exc)
+        return []
+    for base_path, base in (bases or {}).items():
+        # Only for a path the repository does not have: an existing file was
+        # shown to the model as it stands at base_ref, and is asked for so.
+        existing.setdefault(base_path, base)
+    names = list(dict.fromkeys(list(planned) + [p for p, _ in written] + list(paths)))
+    entries = [ManifestEntry(path=p, purpose="declared by the approved plan's "
+                             "implement phase", exports="") for p in names]
+    by_path = {e.path: e for e in entries}
+    conditions = core._approved_gate_conditions(db, spec.id, GateType.DESIGN_APPROVAL)
+    got: "list[tuple[str, str]]" = []
+    for path in paths[:settings.FOLLOW_UP_FILES]:
+        if path in unknown:
+            # Whether it exists is not known, so neither form can be asked for.
+            break
+        try:
+            content = code_generation._generate_one_file(
+                db, spec, task, spec_md, design_md, entries, by_path[path],
+                list(written) + got, agent, clarifications, rejection_notes,
+                existing_by_path=existing, tally=tally,
+                reference_files=reference, approval_conditions=conditions,
+                parse_retries=0, whole_file=whole_file)
+        except (requests.RequestException, RunnerOutage, _outcome.PromptTooLarge) as exc:
+            logger.warning("spec %s: follow-up for %s failed (%s: %s)",
+                           spec.id, path, type(exc).__name__, exc)
+            break
+        if content is None:
+            break
+        got.append((path, content))
+    logger.info("spec %s: follow-up asked for %d file(s), %d supplied: %s",
+                spec.id, min(len(paths), settings.FOLLOW_UP_FILES), len(got),
+                ", ".join(p for p, _ in got) or "none")
+    return got
+
+
+# Why an edit set did not apply, for the reasons a whole-file follow-up can
+# answer: the path is a real file and the anchors missed. A placeholder or
+# mislabelled path names no file, so there is nothing to ask for.
+_RECOVERABLE_APPLY_REASONS = frozenset({
+    "not_found", "ambiguous", "empty_search", "malformed", "no_base"})
+
+
+def _recover_unappliable_files(db: Database, spec: Spec, task, spec_dir,
+                               spec_md: str, design_md: str, result,
+                               agent: "str | None", clarifications: list,
+                               rejection_notes: "str | None",
+                               tally: "dict | None"):
+    """An attempt whose edit blocks did not all apply, completed by asking
+    for each affected file whole. Returns the result to carry on with, or
+    None when the attempt must be charged as before.
+
+    Nothing has been written at this point, and ``result.files`` holds only
+    what did resolve, so the union of that and the follow-up's files is a
+    complete attempt in which no file was partially applied.
+    """
+    if settings.FOLLOW_UP_FILES <= 0 or (spec_dir / "manifest.json").is_file():
+        return None
+    failures = list(getattr(result, "apply_failures", None) or [])
+    if not failures or len(failures) != len(result.apply_errors):
+        return None
+    if any(f.get("reason") not in _RECOVERABLE_APPLY_REASONS or not f.get("path")
+           for f in failures):
+        return None
+    paths = list(dict.fromkeys(f["path"] for f in failures))
+    planned = set(core._planned_implement_outputs(spec))
+    if len(paths) > settings.FOLLOW_UP_FILES or not set(paths) <= planned:
+        return None
+    resolved = [(p, c) for p, c in result.files if p not in paths]
+    # A new file of an earlier attempt is served as editable on a retry
+    # (DEV-790), so its content is the base the failed edits were aimed at.
+    bases = {}
+    for path in paths:
+        prior = core._newest_snapshot_content(spec_dir, path)
+        if prior is not None:
+            bases[path] = prior
+    got = _follow_up_files(
+        db, spec, task, spec_md, design_md, paths, resolved, agent,
+        clarifications, rejection_notes, tally, whole_file=True, bases=bases)
+    reasons: "dict[str, int]" = {}
+    for f in failures:
+        reasons[f["reason"]] = reasons.get(f["reason"], 0) + 1
+    common._anomaly(db, spec, task, "implementer", anomaly="edit_fallback",
+                    asked=paths, supplied=[p for p, _ in got], reasons=reasons,
+                    errors=[e.splitlines()[0] for e in result.apply_errors[:8]],
+                    retry=task.retry_count)
+    if len(got) != len(paths):
+        return None
+    logger.info("spec %s: %d edit block(s) did not apply; %s came back whole "
+                "in a follow-up and the attempt goes on to the build check",
+                spec.id, len(failures), ", ".join(paths))
+    return dataclasses.replace(result, files=resolved + got, apply_errors=[],
+                               apply_failures=[])
 
 
 def _missing_planned_outputs(spec: Spec, spec_dir) -> "list[str]":
@@ -786,6 +964,8 @@ def _missing_planned_outputs(spec: Spec, spec_dir) -> "list[str]":
 def _route_missing_planned_outputs(db: Database, spec: Spec, task,
                                    spec_md: str, missing: "list[str]",
                                    marker_anomalies: "list[str] | None" = None,
+                                   *, spec_dir=None,
+                                   follow_up: "dict | None" = None,
                                    ) -> None:
     """An incomplete attempt is a verdict on real output, charged and rotated.
 
@@ -867,26 +1047,40 @@ def _route_missing_planned_outputs(db: Database, spec: Spec, task,
             "on its line, and every FILE line needs its own END_FILE line. "
             "Where a file's content must show a marker line of its own, indent "
             "it or build the string from parts.")
-    # DEV-677: the sentence and the check now agree. A file listed above
-    # exists nowhere, or the feedback cited it and this attempt did not
-    # re-emit it; planned files the feedback did not cite come forward from
-    # the previous attempt on their own.
-    lines.append("\nEmit every file listed above. A file the feedback did not "
-                 "cite is carried forward from your previous attempt by the "
-                 "daemon; a file listed here exists nowhere, or was cited for "
-                 "regeneration and not re-emitted.")
+    # The sentence and the check agree (DEV-677): what the retry is told
+    # about untouched files is what `_carry_forward_planned_outputs` does.
+    if settings.CARRY_CITED_OUTPUTS:
+        lines.append("\nEmit every file listed above. A planned file you do "
+                     "not re-emit is carried forward from your previous "
+                     "attempt by the daemon, whether or not the feedback "
+                     "cited it; a file listed here exists in no attempt.")
+    else:
+        lines.append("\nEmit every file listed above. A file the feedback did "
+                     "not cite is carried forward from your previous attempt "
+                     "by the daemon; a file listed here exists nowhere, or was "
+                     "cited for regeneration and not re-emitted.")
+    # Which of the two events this is, per path: the file was in an earlier
+    # attempt and this one did not re-emit it, or it has never existed.
+    sub_causes = {
+        path: ("not_re_emitted" if spec_dir is not None and
+               core._newest_snapshot_content(spec_dir, path) is not None
+               else "never_emitted")
+        for path in missing}
 
     logger.error("spec %s: attempt produced %d of %d planned implement "
                  "output(s) — missing %s; charging the implementer without a "
                  "build check (DEV-645)", spec.id, len(planned) - len(missing),
                  len(planned), ", ".join(missing))
     common._anomaly(db, spec, task, "implementer", anomaly="missing_planned_outputs",
-             missing=missing, planned=planned, retry=task.retry_count)
+             missing=missing, planned=planned, sub_causes=sub_causes,
+             retry=task.retry_count)
     core._dispose(db, spec, task, Failure(
-        FailureClass.PARSE_FAILURE, "implementer", "parse",
+        FailureClass.MISSING_OUTPUT, "implementer", "parse",
         f"{len(missing)} planned implement output(s) not produced: "
         + ", ".join(missing),
-        feedback="\n".join(lines), extra={"missing": missing}))
+        feedback="\n".join(lines),
+        extra={"missing": missing, "sub_causes": sub_causes,
+               "follow_up": follow_up}))
 
 
 def _route_existing_test_regression(db: Database, spec: Spec, task, spec_dir,
