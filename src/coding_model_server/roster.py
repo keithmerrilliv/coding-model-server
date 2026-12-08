@@ -592,14 +592,25 @@ _MOE_QWEN4 = _create_model_config(
 #   clean answer, 11,600 and 12,800 tokens, unbounded on a larger task;
 # * budget 8192 with the message: one clean answer, 9,742 tokens.
 # The daemon's allocator reserves the 8,192 out of the prompt window, as for
-# the Ornith rungs, so the largest prompts may shed protected files earlier
-# than on `implementer`.
+# the Ornith rungs.
+# Window 128K since 2026-12-09 (Keith: "adjust its configuration to attempt a
+# better result"). On golden set v1 at 64K with the implementer's 16,000-token
+# cap, 24 of its 56 failures were answers cut off or empty: the cap counts the
+# reasoning, so 8,192 of budget left about 7,800 tokens for the answer. The
+# re-baseline runs it at the card's 32,768 output tokens, set for that eval
+# process only (AUTONOMOUS_IMPLEMENTER_MAX_TOKENS and
+# AUTONOMOUS_PER_FILE_MAX_TOKENS; see ~/Dev/workspaces/dev978/run_rebaseline.sh),
+# and this window keeps the prompt its room beside that: 131,072 - 32,768 -
+# 8,192 leaves 90K, against 40K before. The reasoning budget and its message
+# are unchanged, being the one probed setting that gave a single clean answer.
+# Every expert still on the CPU; free VRAM at this window is measured before
+# the batch and recorded on DEV-1033.
 _FLINT_BUDGET_MESSAGE = ('\n\nI have reasoned enough. I will now give the final answer once, '
                          'in the required output format, and then stop.')
 _MOE_FLINT = _create_model_config(
     'MODEL_PATH_FLINT',
     f'{_MODELS_ROOT}/unsloth/flint-v1.1-GGUF/flint-v1.1-UD-Q4_K_XL.gguf',
-    50, 65536, 4608,
+    50, 131072, 4608,
     server_extra_args=['--jinja', '--reasoning-format', 'none', '--swa-full',
                        '--reasoning-budget', '8192',
                        '--reasoning-budget-message', _FLINT_BUDGET_MESSAGE],
@@ -871,7 +882,7 @@ AGENTS = {
         executor=True
     ),
     'flint': _create_agent_config(
-        'Implementer — Flint 1.1 UD-Q4_K_XL (~2.5B/40B MoE, 64K ctx Q8_0, ngl=50 cpu_moe ~38 tok/s, --reasoning-budget 8192, publisher sampling temp 1.0 top_k 20, eval-only since DEV-1033)',
+        'Implementer — Flint 1.1 UD-Q4_K_XL (~2.5B/40B MoE, 128K ctx Q8_0, ngl=50 cpu_moe, --reasoning-budget 8192, run at 32,768 output tokens in the golden-set re-baseline, publisher sampling temp 1.0 top_k 20, eval-only since DEV-1033)',
         _IMPLEMENTER_SYSTEM_PROMPT,
         _MOE_FLINT,
         executor=True
