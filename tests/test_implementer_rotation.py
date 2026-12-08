@@ -118,8 +118,13 @@ def test_the_eval_only_arms_can_be_named_but_never_picked():
         assert arm not in ALLOWED_IMPLEMENTER_AGENTS
         assert arm not in TIER_TO_IMPLEMENTER.values()
         cfg = Config.AGENTS[arm]["model_config"]
-        # the incumbent's window, so the same golden cases are eligible
-        assert cfg["n_ctx"] == Config.AGENTS["implementer"]["model_config"]["n_ctx"]
+        # qwen36 keeps the incumbent's window, so the same golden cases are
+        # eligible. flint has 128K since 2026-12-09: at 64K with a 16,000-token
+        # cap, 24 of its 56 golden-set failures were answers cut off or empty,
+        # so it is re-measured at its card's 32,768 output tokens and needs
+        # the window to hold them.
+        incumbent = Config.AGENTS["implementer"]["model_config"]["n_ctx"]
+        assert cfg["n_ctx"] == (131072 if arm == "flint" else incumbent)
         assert Config.AGENTS[arm]["system_prompt"] == Config.AGENTS["implementer"]["system_prompt"]
         assert "chat_template_kwargs" not in Config.AGENTS[arm]
 
