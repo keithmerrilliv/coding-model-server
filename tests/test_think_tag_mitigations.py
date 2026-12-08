@@ -114,7 +114,9 @@ def test_flash_next_lists_the_two_tags():
     from coding_model_server.roster import AGENTS
     for name in ("deep_reviewer", "synthesizer"):
         assert AGENTS[name]["model_config"]["escape_in_prompt"] == ESCAPES
-    assert "escape_in_prompt" not in AGENTS["implementer"]["model_config"]
+    # a model whose tokenizer splits the tags needs no escape (Qwen3.6, Coder-30B)
+    for name in ("qwen36", "fast_implementer"):
+        assert "escape_in_prompt" not in AGENTS[name]["model_config"]
 
 
 # With thinking known off, a hybrid template emits the answer with no tags at

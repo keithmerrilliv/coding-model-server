@@ -54,7 +54,16 @@ def in_flight(db: Path = ri.ARCHIVE_DB) -> list[str]:
         conn.close()
 
 
-def done_keys(out: Path) -> set[tuple[str, str, int]]:
+def done_keys(out: Path, tiers: "dict[str, list[str]] | None" = None) -> set[tuple[str, str, int]]:
+    """The (agent, case, run) keys already answered in *out*.
+
+    DEV-1036: an ``ineligible`` row written before its agent had window tiers
+    (it has no ``tiers_tried``) is not an answer any more, since a larger
+    window may now hold the case, so it is left out and the replay runs again.
+    The report reads the later row for a key.
+    """
+    if tiers is None:
+        from coding_model_server.roster import IMPLEMENTER_WINDOW_TIERS as tiers
     keys = set()
     if out.is_file():
         for line in out.read_text().splitlines():
@@ -62,7 +71,12 @@ def done_keys(out: Path) -> set[tuple[str, str, int]]:
                 row = json.loads(line)
             except ValueError:
                 continue
-            keys.add((row["agent"], row["case"], int(row["run"])))
+            key = (row["agent"], row["case"], int(row["run"]))
+            if (row.get("status") == "ineligible" and tiers.get(row["agent"])
+                    and "tiers_tried" not in row):
+                keys.discard(key)
+                continue
+            keys.add(key)
     return keys
 
 

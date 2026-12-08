@@ -81,7 +81,41 @@ class TestUnappliableEdits:
         hist = db.spec_dir(spec.id) / "retry_history" / "retry_0"
         assert "apply_errors: 1" in (hist / "implementer_response.md").read_text()
         # The retry prompt carries the diagnostic.
-        assert "SEARCH" in model.calls[1].messages[-1]["content"]
+        assert "SEARCH" in model.calls_for("implementer")[1].messages[-1]["content"]
+        # The whole-file follow-up was asked first and supplied nothing, which
+        # is why the attempt was charged.
+        fallback = events(db, spec.id, EventKind.AGENT_RAN, anomaly="edit_fallback")
+        assert fallback[0]["asked"] == [DAEMON_PATH] and fallback[0]["supplied"] == []
+        assert fallback[0]["reasons"] == {"not_found": 1}
+        assert len(model.calls_for("per_file")) == 1
+
+    def test_a_file_whose_edits_miss_is_asked_for_whole_and_the_attempt_goes_on(
+            self, db, model, runner, edit_mode):
+        """One file's anchors missing does not discard the attempt: that file
+        is asked for whole in one follow-up call, and the union of it and what
+        did resolve goes to the build check uncharged."""
+        spec = _impl_ready(db, model, runner)
+        model.script("implementer",
+                     Reply(implementer_edit_reply(BAD_EDITS, {TEST_PATH: TEST_FILE})))
+        model.script("per_file", Reply(file_blocks({DAEMON_PATH: DAEMON_STUB_IMPLEMENTED})))
+
+        out = drive(db, spec.id, model, wait_at(GateType.CODE_REVIEW), runner=runner)
+
+        assert out.reason == "waiting"
+        assert out.task("implementer").retry_count == 0
+        assert rejected_gates(db, spec.id) == []
+        assert len(model.calls_for("implementer")) == 1
+        assert len(model.calls_for("per_file")) == 1
+        fallback = events(db, spec.id, EventKind.AGENT_RAN, anomaly="edit_fallback")
+        assert fallback[0]["supplied"] == [DAEMON_PATH]
+        files = workspace_files(db, spec.id)
+        assert files[DAEMON_PATH] == DAEMON_STUB_IMPLEMENTED
+        assert files[TEST_PATH] == TEST_FILE
+        assert len(runner.test_calls) == 1      # the build check ran on the union
+        # The follow-up was shown the file as the repository has it, and was
+        # asked for it whole, not as edit blocks.
+        prompt = model.calls_for("per_file")[0].messages[-1]["content"]
+        assert "ALREADY EXISTS" in prompt and "Reproduce every declaration" in prompt
 
     def test_exhaustion_hands_to_synthesis(self, db, model, runner, edit_mode,
                                            monkeypatch):
@@ -1123,6 +1157,43 @@ class TestPlannedOutputs:
                          anomaly="missing_planned_outputs")
         assert anomaly and anomaly[0]["missing"] == [DAEMON_PATH]
 
+    def test_a_skipped_planned_file_is_asked_for_in_the_same_attempt(
+            self, db, model, runner):
+        """A complete response that left out a file no attempt has produced
+        gets one follow-up call for that file; when it arrives the build check
+        runs on the union and nothing is charged."""
+        spec = _impl_ready(db, model, runner)
+        model.script("implementer",
+                     Reply(implementer_reply({DAEMON_PATH: DAEMON_STUB_IMPLEMENTED})))
+        model.script("per_file", Reply(file_blocks({TEST_PATH: TEST_FILE})))
+
+        out = drive(db, spec.id, model, wait_at(GateType.CODE_REVIEW), runner=runner)
+
+        assert out.reason == "waiting"
+        assert out.task("implementer").retry_count == 0
+        assert rejected_gates(db, spec.id) == []
+        asked = events(db, spec.id, EventKind.AGENT_RAN, anomaly="missing_output_follow_up")
+        assert asked[0]["asked"] == [TEST_PATH] and asked[0]["supplied"] == [TEST_PATH]
+        assert workspace_files(db, spec.id)[TEST_PATH] == TEST_FILE
+        assert len(runner.test_calls) == 1
+        assert TEST_PATH in out.waiting_on[0].prompt_md
+
+    def test_a_follow_up_that_also_omits_the_file_is_charged_once(
+            self, db, model, runner):
+        spec = _impl_ready(db, model, runner)
+        model.script("implementer",
+                     Reply(implementer_reply({DAEMON_PATH: DAEMON_STUB_IMPLEMENTED})),
+                     Reply(implementer_reply()))
+
+        out = drive(db, spec.id, model, wait_at(GateType.CODE_REVIEW), runner=runner)
+
+        assert out.task("implementer").retry_count == 1
+        assert len(model.calls_for("per_file")) == 1
+        ev = events(db, spec.id, EventKind.FAILURE_CLASSIFIED)
+        assert [(e["cls"], e["disposition"]) for e in ev] == [("missing_output", "charge")]
+        assert ev[0]["sub_causes"] == {TEST_PATH: "never_emitted"}
+        assert ev[0]["follow_up"] == {"asked": [TEST_PATH], "supplied": []}
+
     def test_no_build_check_is_dispatched_for_an_incomplete_attempt(
             self, db, model, runner):
         """The verdict is decided before the build check, so the dispatch is
@@ -1562,6 +1633,7 @@ class TestTargetedRetryOutputs:
         assert carried == [{"role": "implementer", "model_call": False,
                             "anomaly": "outputs_carried_forward",
                             "carried": [TEST_PATH], "cited": [DAEMON_PATH],
+                            "carried_cited": [],
                             "unrecoverable": [], "retry": 1}]
         files = workspace_files(db, spec.id)
         assert files[TEST_PATH] == TEST_FILE
@@ -1646,7 +1718,7 @@ class TestTruncatedPlannedOutputs:
             "DEV-645 still charges a complete response that omitted a planned file")
         ev = events(db, spec.id, EventKind.FAILURE_CLASSIFIED)
         assert [(e["cls"], e["outcome"], e["disposition"]) for e in ev] == [
-            ("parse_failure", "verdict", "charge")]
+            ("missing_output", "verdict", "charge")]
 
     def test_a_truncated_attempt_that_produced_everything_is_untouched(
             self, db, model, runner):

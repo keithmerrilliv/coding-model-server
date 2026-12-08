@@ -355,7 +355,7 @@ question it asks is whether the model's output was ever evaluated:
 | Outcome | Classes | What happens |
 |---|---|---|
 | **no-verdict** | `transport`, `http_refusal`, `server_malformed`, `empty_completion`, `truncated`, `runner_outage`, `prompt_too_large`, `sandbox_provisioning`, `shutdown`, `unknown_exception` | The task goes back to PENDING with `retry_count` untouched. A 4xx, a truncation or an empty completion also advances the rotation (the next dispatch reaches a different agent) without spending the budget. After `AUTONOMOUS_NO_VERDICT_CAP` (5) consecutive no-verdicts on one attempt the task is parked behind a task-bound clarification gate that names the infrastructure; approve to re-run, reject to abort. Fetch-time runner outages are uncapped (DEV-620); the build-check outage keeps DEV-538's cap of three; `prompt_too_large` is capped at one, because nothing about the prompt changes between attempts (DEV-633). |
-| **verdict** | `parse_failure`, `unappliable_edits`, `build_failure`, `tests_failed`, `review_rejected` | Charged against `MAX_RETRIES` with a synthetic rejected `code_review` gate carrying the feedback (the diagram below); at exhaustion every verdict class reaches synthesis. A reviewer parse failure is charged to the reviewer's own re-run budget first, then to the implementer. An attempt missing a file the plan's implement phase declares is a `parse_failure` too, decided before the build check (DEV-645) — but only if the response finished: when it was cut off at `max_tokens` the missing files are our budget's doing, so it is a `truncated` no-verdict instead and the paths ride on the event as context (DEV-691). On a self-target spec the build check also runs the repository's own tests that import an edited module (`AUTONOMOUS_SELF_TARGET_EXISTING_TESTS`); one of them going red is a `tests_failed` verdict naming the test ids, decided before the gate (DEV-675). |
+| **verdict** | `parse_failure`, `missing_output`, `unappliable_edits`, `build_failure`, `tests_failed`, `review_rejected` | Charged against `MAX_RETRIES` with a synthetic rejected `code_review` gate carrying the feedback (the diagram below); at exhaustion every verdict class reaches synthesis. A reviewer parse failure is charged to the reviewer's own re-run budget first, then to the implementer. An attempt missing a file the plan's implement phase declares is a `parse_failure` too, decided before the build check (DEV-645) — but only if the response finished: when it was cut off at `max_tokens` the missing files are our budget's doing, so it is a `truncated` no-verdict instead and the paths ride on the event as context (DEV-691). On a self-target spec the build check also runs the repository's own tests that import an edited module (`AUTONOMOUS_SELF_TARGET_EXISTING_TESTS`); one of them going red is a `tests_failed` verdict naming the test ids, decided before the gate (DEV-675). |
 | **terminal** | `synthesis_failed`, `design_exhausted`, `aborted` | The only branch that fails a spec. It closes every task row with it, so a terminal spec never leaves a task claiming to be RUNNING (DEV-532). |
 
 Each disposition is one `failure_classified` event — the queryable taxonomy;
@@ -783,11 +783,30 @@ the same arithmetic with `AUTONOMOUS_MANIFEST_WHOLE_FILE_MAX_CHARS` (DEV-604).
 **The planned-output check.** The plan's implement phase declares the files
 the attempt will produce, and since DEV-645 the workspace is checked against
 that list once the writes have landed and before the build check. A missing
-file is a `parse_failure` verdict whose feedback names it and says which form
+file is a `missing_output` verdict whose feedback names it and says which form
 it needs — edit blocks under a `### path` header for a file that exists at
 `base_ref`, a whole `<<<FILE:>>>` block for a new one. Existence on disk is
 the test, not the response's path list, so a path the ledger refused or
-renamed counts as missing.
+renamed counts as missing. `parse_failure` is kept for output no parser could
+read; the event's `sub_causes` says, per missing path, whether an earlier
+attempt had the file (`not_re_emitted`) or none ever did (`never_emitted`).
+
+Two things happen before a file is judged missing, because a complete attempt
+short of one file is cheaper to finish than to regenerate:
+
+* **On a retry, a planned file the response did not re-emit comes forward**
+  from the newest snapshot that has it, whether or not the feedback cited it
+  (`AUTONOMOUS_CARRY_CITED_OUTPUTS`). A citation says where an error surfaced,
+  not where its fix belongs, so the build check decides whether the carried
+  file needed changing.
+* **A planned file that exists in no attempt is asked for once**, in a short
+  per-file call that sees the spec, the design and the interfaces of what the
+  attempt did write. The same call asks for an existing file whole when its
+  SEARCH/REPLACE blocks did not apply, so the rest of the attempt is not
+  thrown away. One attempt asks for at most `AUTONOMOUS_FOLLOW_UP_FILES`
+  files, in one round; a truncated response, a file too large to re-emit
+  (`AUTONOMOUS_MANIFEST_WHOLE_FILE_MAX_CHARS`) and a placeholder or
+  mislabelled path are charged as before.
 
 Manifest mode keeps DEV-106's own verification, which checks the *architect's*
 file list and can restore a dropped file from a retry snapshot; it detects

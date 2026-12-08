@@ -801,9 +801,17 @@ def _generate_one_file(
     tally: "dict | None" = None,
     reference_files: "list[tuple[str, str]] | None" = None,
     approval_conditions: "str | None" = None,
+    parse_retries: "int | None" = None,
+    whole_file: bool = False,
 ) -> "str | None":
     """Generate a single file's content, with bounded parse-retries. Returns the
     content (associated with the manifest's canonical path) or None on failure.
+
+    ``parse_retries`` overrides ``PER_FILE_PARSE_RETRIES`` (a follow-up inside
+    a single-call attempt gets exactly one call). ``whole_file`` asks for an
+    existing file whole even when diff-based edits are on: the caller has just
+    seen this model's edit blocks for it fail to apply. The size refusal below
+    still holds, so a file too large to re-emit is never asked for.
 
     When the target already exists and diff-based edits are on (DEV-581), the
     model is asked for SEARCH/REPLACE edit blocks and the content returned is
@@ -813,7 +821,8 @@ def _generate_one_file(
     written_summary = summarize_written_files(written)
     existing_content = (existing_by_path or {}).get(entry.path)
     existing_chars = len(existing_content) if existing_content is not None else 0
-    edit_mode = settings.DIFF_BASED_EDITS and existing_content is not None
+    edit_mode = (settings.DIFF_BASED_EDITS and existing_content is not None
+                 and not whole_file)
     oversized = (existing_content is not None
                  and settings.MANIFEST_WHOLE_FILE_MAX_CHARS
                  and existing_chars > settings.MANIFEST_WHOLE_FILE_MAX_CHARS)
@@ -824,8 +833,8 @@ def _generate_one_file(
         # fragment costs the file.
         logger.error(
             "spec %s: per-file:%s refused — file already exists with %d chars "
-            "and diff-based edits are off, so regeneration would re-emit it "
-            "whole and lose content (DEV-604); enable "
+            "and it would be re-emitted whole (diff-based edits off, or a "
+            "whole-file follow-up) and lose content (DEV-604); enable "
             "AUTONOMOUS_DIFF_BASED_EDITS or raise "
             "AUTONOMOUS_MANIFEST_WHOLE_FILE_MAX_CHARS",
             spec.id, entry.path, existing_chars)
@@ -877,7 +886,8 @@ def _generate_one_file(
     terms = retrieval_terms(shown, design=design_md, spec=spec_md,
                             feedback=rejection_notes)
     edit_errors = None
-    for attempt in range(settings.PER_FILE_PARSE_RETRIES + 1):
+    retries = settings.PER_FILE_PARSE_RETRIES if parse_retries is None else parse_retries
+    for attempt in range(retries + 1):
         meta: dict = {}
         raw = _http.call_agent(
             "implementer",

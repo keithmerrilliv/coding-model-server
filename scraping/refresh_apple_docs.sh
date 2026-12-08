@@ -65,6 +65,11 @@ CAPS=(
   # guess. Sized from the index at x0.7 fetchable x1.15 margin.
   "Xcode:500" "XCTest:600" "Testing:400" "PackageDescription:600"
   "Xcode-Release-Notes:100"
+  # DEV-1035: Centipede's game-controller specs (DEV-947) retrieved nothing,
+  # four times out of four, because the framework was not collected. Apple's
+  # index listed 1,113 Swift paths on 2026-12-08; the cap sits over the whole
+  # index since the crawl stops at exhaustion.
+  "GameController:1200"
 )
 
 # Optional framework filter: `refresh_apple_docs.sh Metal XCTest` refreshes

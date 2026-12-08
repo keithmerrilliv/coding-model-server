@@ -332,7 +332,10 @@ _MOE_FLASHNEXT = _create_model_config(
 
 # ── Qwen3.6 family (replaces Qwen3.5-35B implementer + 122B/397B architects) ──
 
-# Qwen3.6-35B-A3B UD-Q4_K_M — direct successor to Qwen3.5-35B-A3B (same
+# Qwen3.6-35B-A3B UD-Q4_K_M — the `implementer` model until 2026-12-08, when
+# Qwen4-35B-A3B took the slot (DEV-1033); since then the eval-only `qwen36`.
+# Where the notes below say `implementer`, they mean this model in that slot.
+# Direct successor to Qwen3.5-35B-A3B (same
 # MoE shape: 3B active, 35B total). Unsloth Dynamic 2.0 quant. 22.1 GB.
 # Released 2026-04-16. cpu_moe puts experts on CPU, attention on GPU.
 # Measurements (2026-04-24):
@@ -512,11 +515,15 @@ _MOE_ORNITH122 = _create_model_config(
     escape_in_prompt={'<think>': '< think >', '</think>': '< /think >'},
 )
 
-# QWEN4-35B-A3B UD-Q4_K_M (DEV-1033) — eval-only challenger to `implementer`,
-# back for the golden set. DEV-979 measured it at UD-Q4_K_XL on the 8-task
-# blind eval (4-3-1 over `implementer` at 1.6x the tokens and 2.7x the wall
-# time) and retired it on 2026-12-06 before the DEV-978 instrument existed, so
-# it has never had a pass rate. Apache-2.0, arch qwen4exp: 35B/3B MoE (41
+# QWEN4-35B-A3B UD-Q4_K_M — the `implementer` since 2026-12-08 (DEV-1033,
+# Keith's call). On golden set v1 (DEV-978) it scored 46% (37/81, interval
+# 35-56%) against 41% (33/81) for Qwen3.6-35B-A3B on the same 27 cases, at a
+# median 1.1 model minutes a replay against 2.7: no worse, at well under half
+# the model time, which is the DEV-978 rule for taking a slot. DEV-979 had
+# measured it at UD-Q4_K_XL on the 8-task blind eval (4-3-1 over the
+# incumbent at 1.6x the tokens and 2.7x the wall time) and retired it on
+# 2026-12-06 before that instrument existed; the full pipeline has not been
+# re-measured at this quantisation. Apache-2.0, arch qwen4exp: 35B/3B MoE (41
 # blocks, 256 experts / 8 used) plus an 11.5 GB per-layer token table (shard
 # 2, kept on the CPU like Flash-Next's); the MTP head is not wired. Its
 # template takes reasoning_effort xhigh, high (default), low or off and
@@ -585,14 +592,25 @@ _MOE_QWEN4 = _create_model_config(
 #   clean answer, 11,600 and 12,800 tokens, unbounded on a larger task;
 # * budget 8192 with the message: one clean answer, 9,742 tokens.
 # The daemon's allocator reserves the 8,192 out of the prompt window, as for
-# the Ornith rungs, so the largest prompts may shed protected files earlier
-# than on `implementer`.
+# the Ornith rungs.
+# Window 128K since 2026-12-09 (Keith: "adjust its configuration to attempt a
+# better result"). On golden set v1 at 64K with the implementer's 16,000-token
+# cap, 24 of its 56 failures were answers cut off or empty: the cap counts the
+# reasoning, so 8,192 of budget left about 7,800 tokens for the answer. The
+# re-baseline runs it at the card's 32,768 output tokens, set for that eval
+# process only (AUTONOMOUS_IMPLEMENTER_MAX_TOKENS and
+# AUTONOMOUS_PER_FILE_MAX_TOKENS; see ~/Dev/workspaces/dev978/run_rebaseline.sh),
+# and this window keeps the prompt its room beside that: 131,072 - 32,768 -
+# 8,192 leaves 90K, against 40K before. The reasoning budget and its message
+# are unchanged, being the one probed setting that gave a single clean answer.
+# Every expert still on the CPU; free VRAM at this window is measured before
+# the batch and recorded on DEV-1033.
 _FLINT_BUDGET_MESSAGE = ('\n\nI have reasoned enough. I will now give the final answer once, '
                          'in the required output format, and then stop.')
 _MOE_FLINT = _create_model_config(
     'MODEL_PATH_FLINT',
     f'{_MODELS_ROOT}/unsloth/flint-v1.1-GGUF/flint-v1.1-UD-Q4_K_XL.gguf',
-    50, 65536, 4608,
+    50, 131072, 4608,
     server_extra_args=['--jinja', '--reasoning-format', 'none', '--swa-full',
                        '--reasoning-budget', '8192',
                        '--reasoning-budget-message', _FLINT_BUDGET_MESSAGE],
@@ -763,13 +781,40 @@ _DENSE_27B_38 = _create_model_config(
 _DENSE_27B_38_160K = {**_DENSE_27B_38, 'n_ctx': 163840, 'n_cpu_ffn': 60}
 _DENSE_27B_38_192K = {**_DENSE_27B_38, 'n_ctx': 196608, 'n_cpu_ffn': 65}
 
+# Implementer window tiers (DEV-1036), for the golden-set replay only: the
+# same model, prompt, sampling and reasoning budget as the 64K agent, with a
+# larger window paid for by keeping more expert layers on the CPU. They exist
+# so `implementer` and `ornith` can be scored on the golden cases whose
+# editable file does not fit 64K (a 49K-token and a 118K-token file); live
+# routing still sends such a prompt to deep_implementer or moe_implementer.
+# Both files' trained windows cover 192K (Qwen4 1,048,576; Ornith 262,144).
+# Measured 2026-12-08 on v1.1.1, desktop ~0.4 GiB, with a prompt that nearly
+# fills the window (107,861 tokens at 128K, 173,763 at 192K;
+# ~/Dev/workspaces/dev1036/window_bench.py). "Free" is the lowest free VRAM
+# seen while answering, which is the figure to judge on (DEV-1033): the idle
+# figure reads about 460 MiB higher on Qwen4 and 185 on Ornith. Floor 1,400.
+#   Qwen4   128K  n_cpu_moe 28: 1,301 free (under)   29: 1,580   30: 2,230  <- 30
+#   Qwen4   192K  n_cpu_moe 32: 1,299 free (under)   33: 1,860              <- 33
+#   Ornith  128K  n_cpu_moe 23: 1,746 free           24: 2,177   25: 2,609  <- 24
+#   Ornith  192K  n_cpu_moe 26: 1,849 free           27: 2,281              <- 26
+# Decode at that depth, with the CPU otherwise idle: Qwen4 29.9 tok/s at
+# 128K and 24.2 at 192K (40 at a 20K-token prompt on the 64K agent); Ornith
+# 40.1 and 32.1. Prefill 2,600 to 3,100 tok/s, so a full 192K prompt
+# takes about 65 s before the first token. Qwen4 at 128K takes the rung with
+# the 64K agent's margin (2,229), not the tightest that clears the floor: one
+# layer bought no measurable decode.
+_MOE_QWEN4_128K = {**_MOE_QWEN4, 'n_ctx': 131072, 'n_cpu_moe': 30}
+_MOE_QWEN4_192K = {**_MOE_QWEN4, 'n_ctx': 196608, 'n_cpu_moe': 33}
+_MOE_ORNITH_128K = {**_MOE_ORNITH, 'n_ctx': 131072, 'n_cpu_moe': 24}
+_MOE_ORNITH_192K = {**_MOE_ORNITH, 'n_ctx': 196608, 'n_cpu_moe': 26}
+
 # ── Agent definitions ──
 # 'executor': True means few-shot + fallback extraction are enabled.
 AGENTS = {
     'implementer': _create_agent_config(
-        'Implementer — Qwen3.6-35B-A3B UD-Q4_K_M (3B/35B MoE, 64K ctx Q8_0, ngl=41 n_cpu_moe=22, default)',
+        'Implementer — Qwen4-35B-A3B UD-Q4_K_M (3B/35B MoE, 64K ctx Q8_0, ngl=41 n_cpu_moe=26 ~40 tok/s, publisher sampling temp 1.0 top_k 20, default since DEV-1033)',
         _IMPLEMENTER_SYSTEM_PROMPT,
-        _MOE_35B,
+        _MOE_QWEN4,
         executor=True
     ),
     # Same prompt and executor wiring as `implementer`, deliberately, so the
@@ -827,18 +872,46 @@ AGENTS = {
     # Eval-only arms (DEV-1033): in AGENTS so the golden-set replay can name
     # them, and in no rotation, allowed list or tier, so the pipeline never
     # picks them. Same prompt, executor wiring and 64K window as `implementer`,
-    # so the model and its publisher's sampling are the only variables and the
-    # same golden cases are eligible.
-    'qwen4': _create_agent_config(
-        'Implementer — Qwen4-35B-A3B UD-Q4_K_M (3B/35B MoE, 64K ctx Q8_0, ngl=41 n_cpu_moe=26 ~40 tok/s, publisher sampling temp 1.0 top_k 20, eval-only since DEV-1033)',
+    # so the model and its sampling are the only variables and the same golden
+    # cases are eligible. `qwen36` is the model `implementer` ran until
+    # 2026-12-08, kept so a later batch can time it beside its successor.
+    'qwen36': _create_agent_config(
+        'Implementer — Qwen3.6-35B-A3B UD-Q4_K_M (3B/35B MoE, 64K ctx Q8_0, ngl=41 n_cpu_moe=22, the implementer until DEV-1033, eval-only since)',
         _IMPLEMENTER_SYSTEM_PROMPT,
-        _MOE_QWEN4,
+        _MOE_35B,
         executor=True
     ),
     'flint': _create_agent_config(
-        'Implementer — Flint 1.1 UD-Q4_K_XL (~2.5B/40B MoE, 64K ctx Q8_0, ngl=50 cpu_moe ~38 tok/s, --reasoning-budget 8192, publisher sampling temp 1.0 top_k 20, eval-only since DEV-1033)',
+        'Implementer — Flint 1.1 UD-Q4_K_XL (~2.5B/40B MoE, 128K ctx Q8_0, ngl=50 cpu_moe, --reasoning-budget 8192, run at 32,768 output tokens in the golden-set re-baseline, publisher sampling temp 1.0 top_k 20, eval-only since DEV-1033)',
         _IMPLEMENTER_SYSTEM_PROMPT,
         _MOE_FLINT,
+        executor=True
+    ),
+    # Window tiers for the golden-set replay (DEV-1036): reached only through
+    # IMPLEMENTER_WINDOW_TIERS below, when a golden case does not fit the 64K
+    # agent. In no rotation, tier or allowed list.
+    'implementer_128k': _create_agent_config(
+        'Implementer — Qwen4-35B-A3B at 128K (n_cpu_moe=30), eval-only window tier for implementer (DEV-1036)',
+        _IMPLEMENTER_SYSTEM_PROMPT,
+        _MOE_QWEN4_128K,
+        executor=True
+    ),
+    'implementer_192k': _create_agent_config(
+        'Implementer — Qwen4-35B-A3B at 192K (n_cpu_moe=33), eval-only window tier for implementer (DEV-1036)',
+        _IMPLEMENTER_SYSTEM_PROMPT,
+        _MOE_QWEN4_192K,
+        executor=True
+    ),
+    'ornith_128k': _create_agent_config(
+        'Implementer — Ornith-1.5-35B-A3B at 128K (n_cpu_moe=24), eval-only window tier for ornith (DEV-1036)',
+        _IMPLEMENTER_SYSTEM_PROMPT,
+        _MOE_ORNITH_128K,
+        executor=True
+    ),
+    'ornith_192k': _create_agent_config(
+        'Implementer — Ornith-1.5-35B-A3B at 192K (n_cpu_moe=26), eval-only window tier for ornith (DEV-1036)',
+        _IMPLEMENTER_SYSTEM_PROMPT,
+        _MOE_ORNITH_192K,
         executor=True
     ),
     # ── Qwen3.6 agents (replaced retired Qwen3.5 architect tier) ──
@@ -875,6 +948,15 @@ AGENTS = {
         executor=True,
         chat_template_kwargs={'reasoning_effort': 'medium'},
     ),
+}
+
+# DEV-1036: the larger-window agents a golden-set replay steps to, in order,
+# when a case does not fit the agent it was asked to run on. Read by
+# scripts/replay_implementer.py and scripts/eval_repeat.py and by nothing in
+# the pipeline: live routing is unchanged (Keith, 2026-12-08).
+IMPLEMENTER_WINDOW_TIERS: dict[str, list[str]] = {
+    'implementer': ['implementer_128k', 'implementer_192k'],
+    'ornith': ['ornith_128k', 'ornith_192k'],
 }
 
 # Names that resolve to an agent on lookup; not listed in /v1/models.
