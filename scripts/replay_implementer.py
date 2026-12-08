@@ -159,8 +159,37 @@ def build_db(spec_id: str, retry: int, cutoff: str, dest: Path,
 
 
 def replay(case: dict, agent: str, scratch: Path, *, archive_db: Path = ARCHIVE_DB,
-           archive_specs: Path = ARCHIVE_SPECS) -> dict:
-    """Replay one golden case through *agent*; return the JSONL row."""
+           archive_specs: Path = ARCHIVE_SPECS, tiers: "dict[str, list[str]] | None" = None,
+           once=None) -> dict:
+    """Replay one golden case through *agent*; return the JSONL row.
+
+    DEV-1036: when the agent's window cannot hold the case and the roster
+    gives it larger-window tiers (the same model at 128K, then 192K), the case
+    is replayed on the next tier that can. The row keeps the agent that was
+    asked for and names the tier that answered in ``tier``, so a pass rate
+    stays one agent's, and ``tiers_tried`` lists the windows that were too
+    small. With every tier too small the row is ``ineligible`` as before.
+    """
+    if tiers is None:
+        from coding_model_server.roster import IMPLEMENTER_WINDOW_TIERS as tiers
+    once = once or _replay_once
+    row = once(case, agent, scratch, archive_db=archive_db, archive_specs=archive_specs)
+    tried: list[str] = []
+    for tier in tiers.get(agent, ()):
+        if row.get("status") != "ineligible":
+            break
+        tried.append(row["agent"])
+        row = once(case, tier, scratch, archive_db=archive_db, archive_specs=archive_specs)
+        row["tier"] = tier
+    if tried:
+        row["tiers_tried"] = tried
+    row["agent"] = agent
+    return row
+
+
+def _replay_once(case: dict, agent: str, scratch: Path, *, archive_db: Path = ARCHIVE_DB,
+                 archive_specs: Path = ARCHIVE_SPECS) -> dict:
+    """One replay on exactly *agent*, no window fallback."""
     from coding_model_autonomous import _http, retry_policy, settings, test_runner
     from coding_model_autonomous.db import Database
     from coding_model_server.daemon import build_check, core, implementer_stage

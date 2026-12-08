@@ -160,3 +160,44 @@ def test_qwen4_and_flint_ban_their_own_tool_call_tokens_and_escape_think_tags():
     assert qwen4["logit_bias"] == [[248058, -100.0], [248059, -100.0]]
     assert flint["logit_bias"] == [[150010, -100.0], [150011, -100.0]]
     assert qwen4["escape_in_prompt"] == escape and flint["escape_in_prompt"] == escape
+
+
+# ── implementer window tiers (DEV-1036) ──────────────────────────────────────
+
+def test_the_window_tiers_are_the_same_model_at_a_larger_window():
+    """A tier differs from its 64K agent in the window and the expert offload
+    that makes room for it, and in nothing else, so a case answered on a tier
+    is still that agent's answer."""
+    from coding_model_server.roster import IMPLEMENTER_WINDOW_TIERS
+    assert IMPLEMENTER_WINDOW_TIERS == {
+        "implementer": ["implementer_128k", "implementer_192k"],
+        "ornith": ["ornith_128k", "ornith_192k"],
+    }
+    for base_name, tiers in IMPLEMENTER_WINDOW_TIERS.items():
+        base = Config.AGENTS[base_name]
+        windows = [base["model_config"]["n_ctx"]]
+        for name in tiers:
+            agent = Config.AGENTS[name]
+            cfg = agent["model_config"]
+            diff = {k for k in set(cfg) | set(base["model_config"])
+                    if cfg.get(k) != base["model_config"].get(k)}
+            assert diff == {"n_ctx", "n_cpu_moe"}, (name, diff)
+            # a larger window is paid for by keeping more experts on the CPU
+            assert cfg["n_cpu_moe"] > base["model_config"]["n_cpu_moe"]
+            assert agent["system_prompt"] == base["system_prompt"]
+            assert agent.get("chat_template_kwargs") == base.get("chat_template_kwargs")
+            windows.append(cfg["n_ctx"])
+        assert windows == [65536, 131072, 196608]
+
+
+def test_the_window_tiers_are_for_the_replay_only():
+    """Keith's call (DEV-1036): live routing is unchanged, so a prompt too
+    large for a 64K agent still goes to deep_implementer or moe_implementer."""
+    from coding_model_autonomous import settings
+    from coding_model_server.roster import IMPLEMENTER_WINDOW_TIERS
+    for name in (t for tiers in IMPLEMENTER_WINDOW_TIERS.values() for t in tiers):
+        assert name in Config.AGENTS
+        assert name not in _IMPLEMENTER_ROTATION
+        assert name not in ALLOWED_IMPLEMENTER_AGENTS
+        assert name not in TIER_TO_IMPLEMENTER.values()
+        assert name not in settings.ARCHITECT_WINDOW_FALLBACKS

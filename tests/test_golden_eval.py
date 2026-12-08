@@ -198,3 +198,84 @@ def test_failure_class_comes_from_the_pipelines_own_event(tmp_path):
     assert replay_implementer._failure_detail(db, "s", "2026-12-06T09:00") == "no FILE blocks"
     assert replay_implementer._failure_class(db, "s", {"passed": False}, since="2026-12-06T11:00") \
         == "build_or_tests"
+
+
+# ── window tiers (DEV-1036) ──────────────────────────────────────────────────
+
+TIERS = {"x": ["x_128k", "x_192k"]}
+
+
+def _once(answers):
+    """A stand-in for one replay: *answers* maps an agent to its row status."""
+    seen = []
+
+    def once(case, agent, scratch, **kw):
+        seen.append(agent)
+        status = answers[agent]
+        row = {"case": "spec_a:r1", "agent": agent, "status": status}
+        if status == "scored":
+            row["result"] = "pass"
+        return row
+    return once, seen
+
+
+def test_a_case_the_window_cannot_hold_moves_up_one_tier_at_a_time(tmp_path):
+    once, seen = _once({"x": "ineligible", "x_128k": "ineligible", "x_192k": "scored"})
+    row = replay_implementer.replay(CASES[0], "x", tmp_path, tiers=TIERS, once=once)
+    assert seen == ["x", "x_128k", "x_192k"]
+    assert row["agent"] == "x" and row["tier"] == "x_192k" and row["status"] == "scored"
+    assert row["tiers_tried"] == ["x", "x_128k"]
+
+
+def test_a_case_that_fits_never_touches_a_tier(tmp_path):
+    once, seen = _once({"x": "scored"})
+    row = replay_implementer.replay(CASES[0], "x", tmp_path, tiers=TIERS, once=once)
+    assert seen == ["x"] and "tier" not in row and "tiers_tried" not in row
+
+
+def test_a_failed_attempt_is_not_retried_on_a_larger_window(tmp_path):
+    """Only a window that cannot hold the case moves it; a wrong answer or an
+    unreachable runner is that agent's result."""
+    once, seen = _once({"x": "unreproducible"})
+    row = replay_implementer.replay(CASES[0], "x", tmp_path, tiers=TIERS, once=once)
+    assert row["status"] == "unreproducible" and seen == ["x"]
+
+
+def test_no_tier_large_enough_is_still_ineligible(tmp_path):
+    once, seen = _once({"x": "ineligible", "x_128k": "ineligible", "x_192k": "ineligible"})
+    row = replay_implementer.replay(CASES[0], "x", tmp_path, tiers=TIERS, once=once)
+    assert row["status"] == "ineligible" and row["agent"] == "x"
+    assert row["tiers_tried"] == ["x", "x_128k"] and row["tier"] == "x_192k"
+
+
+def test_an_agent_without_tiers_is_replayed_once(tmp_path):
+    once, seen = _once({"y": "ineligible"})
+    row = replay_implementer.replay(CASES[0], "y", tmp_path, tiers=TIERS, once=once)
+    assert seen == ["y"] and row["status"] == "ineligible" and "tiers_tried" not in row
+
+
+def test_an_ineligible_row_from_before_the_tiers_is_run_again(tmp_path):
+    out = tmp_path / "runs.jsonl"
+    rows = [{"agent": "x", "case": "spec_a:r1", "run": 0, "status": "ineligible"},
+            {"agent": "x", "case": "spec_b:r0", "run": 0, "status": "ineligible",
+             "tiers_tried": ["x", "x_128k"]},
+            {"agent": "y", "case": "spec_a:r1", "run": 0, "status": "ineligible"}]
+    out.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    assert eval_repeat.done_keys(out, tiers=TIERS) == {("x", "spec_b:r0", 0), ("y", "spec_a:r1", 0)}
+
+
+def test_the_report_reads_the_later_row_and_names_the_tier():
+    rows = [_row("x", "big:r1", None, status="ineligible", run=0),
+            _row("x", "big:r1", "pass", run=0, tier="x_128k"),
+            _row("x", "a:r1", "fail", run=0),
+            _row("y", "a:r1", "pass", run=0),
+            _row("y", "big:r1", None, status="ineligible", run=0)]
+    s = eval_report.summarise(rows)
+    assert s["x"]["ineligible"] == 0 and s["x"]["scored"] == 2 and s["x"]["passed"] == 1
+    assert s["x"]["by_tier"] == {"x_128k": {"n": 1, "passed": 1, "median_model_s": 60}}
+    # the footing both agents share is the one case y could attempt
+    assert s["x"]["common"] == {"cases": 1, "n": 1, "passed": 0, "rate": 0.0}
+    assert s["y"]["common"]["rate"] == 1.0
+    text = eval_report.markdown(s)
+    assert "Window tier (`x` on `x_128k`): 1/1 passed" in text
+    assert "Common cases: the 1 every agent" in text
