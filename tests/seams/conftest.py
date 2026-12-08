@@ -26,7 +26,7 @@ os.environ.update(_env_before)
 from coding_model_autonomous import outcome, planner, retry_policy, settings  # noqa: E402
 from coding_model_autonomous.db import Database  # noqa: E402
 
-from seam_fakes import FakeModelServer, FakeRunner  # noqa: E402
+from seam_fakes import FakeModelServer, FakeRunner, Reply  # noqa: E402
 from seam_harness import DAEMON_PATH, DAEMON_STUB  # noqa: E402
 from coding_model_server.daemon import planning
 from coding_model_server.daemon import build_check
@@ -102,7 +102,13 @@ def db(tmp_path):
 
 @pytest.fixture
 def model(monkeypatch) -> FakeModelServer:
-    return FakeModelServer().install(monkeypatch)
+    server = FakeModelServer().install(monkeypatch)
+    # A single-call attempt that lacks a file asks for it in one follow-up
+    # call (role per_file). By default that call answers with no file, so a
+    # case about the charge that follows needs no script for it; a case about
+    # the follow-up itself scripts per_file.
+    server.always("per_file", Reply("I have nothing further to add."))
+    return server
 
 
 @pytest.fixture

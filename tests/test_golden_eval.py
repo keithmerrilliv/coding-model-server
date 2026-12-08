@@ -195,7 +195,8 @@ def test_failure_class_comes_from_the_pipelines_own_event(tmp_path):
     db = Db()
     db.db_path = db_path
     assert replay_implementer._failure_class(db, "s", None, since="2026-12-06T09:00") == "parse_failure"
-    assert replay_implementer._failure_detail(db, "s", "2026-12-06T09:00") == "no FILE blocks"
+    assert replay_implementer._classified(db, "s", "2026-12-06T09:00")["detail"] == "no FILE blocks"
+    assert replay_implementer._classified(db, "s", "2026-12-06T11:00") == {}
     assert replay_implementer._failure_class(db, "s", {"passed": False}, since="2026-12-06T11:00") \
         == "build_or_tests"
 
@@ -279,3 +280,60 @@ def test_the_report_reads_the_later_row_and_names_the_tier():
     text = eval_report.markdown(s)
     assert "Window tier (`x` on `x_128k`): 1/1 passed" in text
     assert "Common cases: the 1 every agent" in text
+
+
+def test_a_replay_records_what_the_daemon_did_to_complete_the_attempt(tmp_path):
+    """A pass that needed a carried file or a follow-up call is still a pass,
+    but a before/after comparison has to be able to count them."""
+    import sqlite3
+    db_path = tmp_path / "t.sqlite"
+    conn = sqlite3.connect(db_path)
+    conn.execute("CREATE TABLE events (spec_id, kind, payload_json, created_at)")
+    for payload in (
+            {"anomaly": "outputs_carried_forward", "carried": ["a.py", "t.py"], "carried_cited": ["t.py"]},
+            {"anomaly": "missing_output_follow_up", "asked": ["b.py"], "supplied": ["b.py"]},
+            {"anomaly": "edit_fallback", "asked": ["c.py"], "supplied": [], "reasons": {"not_found": 2}}):
+        conn.execute("INSERT INTO events VALUES ('s', 'agent_ran', ?, '2026-12-06T10:00')",
+                     (json.dumps(payload),))
+    conn.execute("INSERT INTO events VALUES ('s', 'agent_ran', ?, '2026-12-06T08:00')",
+                 (json.dumps({"anomaly": "edit_fallback", "asked": ["old.py"], "supplied": ["old.py"]}),))
+    conn.commit()
+    conn.close()
+
+    class Db:
+        pass
+    db = Db()
+    db.db_path = db_path
+    assert replay_implementer._assists(db, "s", "2026-12-06T09:00") == {
+        "carried_cited": ["t.py"],
+        "follow_up": {"asked": ["b.py"], "supplied": ["b.py"]},
+        "edit_fallback": {"asked": ["c.py"], "supplied": [], "reasons": {"not_found": 2}}}
+    assert replay_implementer._assists(db, "other", "2026-12-06T09:00") == {}
+
+
+def test_the_report_counts_a_missing_output_one_way_in_old_rows_and_new():
+    """Rows written before the class existed called it parse_failure; a report
+    over both must not show the same event under two names."""
+    def row(case, run, **kw):
+        return {"agent": "a", "case": case, "kind": "near_miss", "run": run,
+                "status": "scored", "result": "fail", **kw}
+    rows = [
+        row("s1:r2", 0, failure="parse_failure",
+            failure_detail="1 planned implement output(s) not produced: t.py"),
+        row("s2:r0", 0, failure="parse_failure",
+            failure_detail="1 planned implement output(s) not produced: t.py"),
+        row("s3:r1", 0, failure="missing_output", failure_sub={"t.py": "never_emitted"}),
+        row("s4:r0", 0, failure="parse_failure", failure_detail="No <<<FILE: path>>> blocks"),
+        {"agent": "a", "case": "s5:r1", "kind": "near_miss", "run": 0, "status": "scored",
+         "result": "pass", "assists": {"carried_cited": ["t.py"]}},
+        row("s6:r1", 0, failure="build_failure",
+            assists={"edit_fallback": {"asked": ["m.py"], "supplied": ["m.py"]}}),
+    ]
+    s = eval_report.summarise(rows)["a"]
+    assert s["failures"] == {"missing_output": 3, "parse_failure": 1, "build_failure": 1}
+    assert s["missing_output"] == {"never_emitted": 2, "unrecorded": 1}
+    assert s["assists"] == {"carried_cited": {"n": 1, "passed": 1},
+                            "edit_fallback": {"n": 1, "passed": 0}}
+    text = eval_report.markdown(eval_report.summarise(rows))
+    assert "Missing output (`a`), per file: never_emitted 2, unrecorded 1" in text
+    assert "carried_cited 1 (1 passed)" in text

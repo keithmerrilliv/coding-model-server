@@ -297,12 +297,18 @@ def _replay_once(case: dict, agent: str, scratch: Path, *, archive_db: Path = AR
             return {**row, "status": "ineligible", "reason": row["error"][:200]}
         if build is not None and build["requeued"]:
             return {**row, "status": "unreproducible", "reason": "runner unreachable"}
+        assists = _assists(db, spec_id, case["cutoff"])
+        if assists:
+            row["assists"] = assists
         if build is not None and build["passed"]:
             return {**row, "status": "scored", "result": "pass"}
         row["failure"] = _failure_class(db, spec_id, build, since=case["cutoff"])
-        detail = _failure_detail(db, spec_id, case["cutoff"])
+        classified = _classified(db, spec_id, case["cutoff"])
+        detail = (classified.get("detail") or "")[:300]
         if detail:
             row["failure_detail"] = detail
+        if classified.get("sub_causes"):
+            row["failure_sub"] = classified["sub_causes"]
         return {**row, "status": "scored", "result": "fail"}
     finally:
         db.close_all()
@@ -330,7 +336,8 @@ def _failure_class(db, spec_id: str, build: dict | None, since: str = "") -> str
     return "no_code_produced"
 
 
-def _failure_detail(db, spec_id: str, since: str) -> str | None:
+def _classified(db, spec_id: str, since: str) -> dict:
+    """The replay's own ``failure_classified`` payload, or {}."""
     conn = sqlite3.connect(db.db_path)
     try:
         row = conn.execute(
@@ -338,7 +345,38 @@ def _failure_detail(db, spec_id: str, since: str) -> str | None:
             "AND created_at >= ? ORDER BY created_at DESC LIMIT 1", (spec_id, since)).fetchone()
     finally:
         conn.close()
-    return (json.loads(row[0] or "{}").get("detail") or "")[:300] or None if row else None
+    return json.loads(row[0] or "{}") if row else {}
+
+
+# The recoveries an attempt may have leaned on, by the anomaly each records:
+# a pass that needed one is still a pass, but a before/after comparison has
+# to be able to say how many did.
+_ASSIST_ANOMALIES = ("outputs_carried_forward", "missing_output_follow_up", "edit_fallback")
+
+
+def _assists(db, spec_id: str, since: str) -> dict:
+    """What the daemon did to complete this attempt: files carried forward
+    although the feedback cited them, files a follow-up call supplied after
+    the response left them out, and files asked for whole after their edit
+    blocks did not apply. Empty when it did none of these."""
+    conn = sqlite3.connect(db.db_path)
+    try:
+        payloads = [json.loads(r[0] or "{}") for r in conn.execute(
+            "SELECT payload_json FROM events WHERE spec_id=? AND created_at >= ? "
+            "ORDER BY created_at", (spec_id, since))]
+    finally:
+        conn.close()
+    out: dict = {}
+    for p in payloads:
+        kind = p.get("anomaly")
+        if kind == "outputs_carried_forward" and p.get("carried_cited"):
+            out["carried_cited"] = p["carried_cited"]
+        elif kind == "missing_output_follow_up":
+            out["follow_up"] = {"asked": p.get("asked") or [], "supplied": p.get("supplied") or []}
+        elif kind == "edit_fallback":
+            out["edit_fallback"] = {"asked": p.get("asked") or [], "supplied": p.get("supplied") or [],
+                                    "reasons": p.get("reasons") or {}}
+    return out
 
 
 def load_case(golden: Path, spec_id: str, retry: int) -> dict:
