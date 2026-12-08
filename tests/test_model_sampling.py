@@ -46,14 +46,14 @@ def test_ornith_runs_at_its_publishers_recommendation():
     assert mc["escape_in_prompt"] == {"<think>": "< think >", "</think>": "< /think >"}
 
 
-def test_the_eval_arms_run_at_their_publishers_sampling():
+def test_qwen4_and_flint_run_at_their_publishers_sampling():
     """DEV-1033: both cards say temperature 1.0, top_p 0.95, top_k 20, and the
-    caller's 0.2 must not reach either model."""
-    for arm in ("qwen4", "flint"):
-        mc = Config.AGENTS[arm]["model_config"]
+    caller's 0.2 must not reach either model. Qwen4 is the `implementer`."""
+    for agent in ("implementer", "flint"):
+        mc = Config.AGENTS[agent]["model_config"]
         p = _payload(mc, temperature=0.2)
         assert (p["temperature"], p["top_p"], p["top_k"], p["repeat_penalty"]) == (1.0, 0.95, 20, 1.0)
-    q = _payload(Config.AGENTS["qwen4"]["model_config"], temperature=0.2)
+    q = _payload(Config.AGENTS["implementer"]["model_config"], temperature=0.2)
     assert q["min_p"] == 0.0 and q["presence_penalty"] == 0.0
 
 
