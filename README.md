@@ -226,7 +226,7 @@ for method, prefill figures, and the caveat about raw-vs-proxy numbers).
 
 | Agent | Role | Model | Active/Total | Context | KV | GPU offload | Decode tok/s |
 |-------|------|-------|--------------|---------|-----|-------------|-----:|
-| `implementer` | Default implementation | Qwen3.6-35B-A3B UD-Q4_K_M | 3B/35B | 64K | Q8_0 | ngl 41, n_cpu_moe 22 (DEV-940) | 73.6 ‡ |
+| `implementer` | Default implementation (Qwen4 since DEV-1033) | Qwen4-35B-A3B UD-Q4_K_M | 3B/35B + 11.5 GB n-gram table | 64K | Q8_0 | ngl 41, n_cpu_moe 26; publisher sampling: temperature 1.0, top_p 0.95, top_k 20 | 43 short, 40 at a 20K-token prompt (v1.1.1, 2026-12-08) |
 | `deep_implementer` | Deep reasoning | Qwen3-Coder-Next Q8_0 | 3B/80B | 256K | Q8_0 | ngl 48, cpu_moe, expert cache 3456 MiB at 0.95 CPU share (DEV-979) | 27.0 ¶ |
 | `fast_implementer` | Fast implementation | Qwen3-Coder-30B Q4_K_M | 3B/30B | 64K | Q8_0 | ngl 49, n_cpu_moe 26 | 58.2 |
 | `deep_reviewer` | Reviewer (DEV-935) | Qwen3.8-Flash-Next UD-Q4_K_XL | 6B/125B + 51B n-gram | 128K | Q8_0 | ngl 49, cpu_moe, expert cache 3456 MiB at 0.95 CPU share (DEV-979), `reasoning_effort=medium` | 25.0 ¶ |
@@ -264,6 +264,14 @@ a week is retired. DEV-839 retired eight that way (`reviewer`, `debugger`,
 with their model files. `qwen38_architect` came back as an eval arm at
 `reasoning_effort=medium` and won the design phase (DEV-928). A new model joins as an agent entry, gets evaluated,
 and leaves the same way if it does not earn a slot.
+
+`implementer` runs Qwen4-35B-A3B since 2026-12-08 (DEV-1033). On golden set v1
+(DEV-978) it passed 46% of 81 replays against 41% for Qwen3.6-35B-A3B on the
+same 27 cases, at a median 1.1 model minutes a replay against 2.7, which meets
+the instrument's rule for taking a slot: no worse, at 25% less model time or
+better. The previous model stays loadable as the eval-only `qwen36`, and
+`flint` (Flint 1.1, 31% at 5.2 minutes in the same run) as an eval-only arm;
+neither is in any rotation, tier or allowed list.
 
 `moe_implementer` runs Ornith-1.5-122B since DEV-979, which took the slot from
 MiniMax M2.5 on a blind eval (8–0 at these settings, 20–3–1 over three runs at

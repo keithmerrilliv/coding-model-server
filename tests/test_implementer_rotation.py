@@ -98,8 +98,8 @@ def test_moe_implementer_runs_ornith_122b_as_measured():
 
 def test_retired_arms_are_gone():
     """DEV-979 retired MiniMax M2.5, its eval-only arms and Muse-Glimmer; their
-    GGUFs were deleted, so a name that survived would fail at load. (qwen4
-    returned in DEV-1033 with a fresh download.)"""
+    GGUFs were deleted, so a name that survived would fail at load. (Qwen4
+    returned in DEV-1033 with a fresh download and took the implementer slot.)"""
     for gone in ("ornith122", "ornith122_card", "glimmer_implementer"):
         assert gone not in Config.AGENTS
         assert gone not in _IMPLEMENTER_ROTATION
@@ -109,10 +109,10 @@ def test_retired_arms_are_gone():
 
 
 def test_the_eval_only_arms_can_be_named_but_never_picked():
-    """DEV-1033: qwen4 (back from its DEV-979 retirement, for the golden set)
-    and flint are served by name and reachable by no tier, recommendation or
+    """DEV-1033: flint, and qwen36 (the implementer's model until Qwen4 took
+    the slot), are served by name and reachable by no tier, recommendation or
     retry."""
-    for arm in ("qwen4", "flint"):
+    for arm in ("qwen36", "flint"):
         assert arm in Config.AGENTS
         assert arm not in _IMPLEMENTER_ROTATION
         assert arm not in ALLOWED_IMPLEMENTER_AGENTS
@@ -121,8 +121,22 @@ def test_the_eval_only_arms_can_be_named_but_never_picked():
         # the incumbent's window, so the same golden cases are eligible
         assert cfg["n_ctx"] == Config.AGENTS["implementer"]["model_config"]["n_ctx"]
         assert Config.AGENTS[arm]["system_prompt"] == Config.AGENTS["implementer"]["system_prompt"]
-        # qwen4's template answers HTTP 500 to reasoning_effort=medium
         assert "chat_template_kwargs" not in Config.AGENTS[arm]
+
+
+def test_qwen4_holds_the_implementer_slot():
+    """DEV-1033, Keith's call on the golden-set result: `implementer` is
+    Qwen4-35B-A3B, and the name it was measured under is gone, so one model
+    has one name."""
+    cfg = Config.AGENTS["implementer"]["model_config"]
+    assert "Qwen4-35B-A3B" in cfg["path"]
+    assert cfg["n_cpu_moe"] == 26          # the measured rung, 2,229 MiB free under a 20K prompt
+    assert "qwen4" not in Config.AGENTS and "qwen4" not in Config.AGENT_ALIASES
+    assert "Qwen3.6-35B-A3B" in Config.AGENTS["qwen36"]["model_config"]["path"]
+    # its template answers HTTP 500 to reasoning_effort=medium, so it passes none
+    assert "chat_template_kwargs" not in Config.AGENTS["implementer"]
+    assert TIER_TO_IMPLEMENTER["medium"] == TIER_TO_IMPLEMENTER["high"] == "implementer"
+    assert _IMPLEMENTER_ROTATION[0] == "implementer"
 
 
 def test_flint_reasons_inside_a_budget_and_is_told_when_it_ends():
@@ -133,15 +147,15 @@ def test_flint_reasons_inside_a_budget_and_is_told_when_it_ends():
     assert args[args.index("--reasoning-budget") + 1] == "8192"
     message = args[args.index("--reasoning-budget-message") + 1]
     assert "final answer once" in message
-    # qwen4 answered the same case in under 2,000 tokens with no budget
-    assert "--reasoning-budget" not in Config.AGENTS["qwen4"]["model_config"]["server_extra_args"]
+    # Qwen4 answered the same case in under 2,000 tokens with no budget
+    assert "--reasoning-budget" not in Config.AGENTS["implementer"]["model_config"]["server_extra_args"]
 
 
-def test_each_eval_arm_bans_its_own_tool_call_tokens_and_escapes_think_tags():
+def test_qwen4_and_flint_ban_their_own_tool_call_tokens_and_escape_think_tags():
     """The two tokenizers number the tags differently, and Flint's template
     deletes a quoted think tag unless the escape reaches it first."""
     escape = {"<think>": "< think >", "</think>": "< /think >"}
-    qwen4 = Config.AGENTS["qwen4"]["model_config"]
+    qwen4 = Config.AGENTS["implementer"]["model_config"]
     flint = Config.AGENTS["flint"]["model_config"]
     assert qwen4["logit_bias"] == [[248058, -100.0], [248059, -100.0]]
     assert flint["logit_bias"] == [[150010, -100.0], [150011, -100.0]]
