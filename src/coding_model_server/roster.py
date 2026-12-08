@@ -332,7 +332,10 @@ _MOE_FLASHNEXT = _create_model_config(
 
 # ── Qwen3.6 family (replaces Qwen3.5-35B implementer + 122B/397B architects) ──
 
-# Qwen3.6-35B-A3B UD-Q4_K_M — direct successor to Qwen3.5-35B-A3B (same
+# Qwen3.6-35B-A3B UD-Q4_K_M — the `implementer` model until 2026-12-08, when
+# Qwen4-35B-A3B took the slot (DEV-1033); since then the eval-only `qwen36`.
+# Where the notes below say `implementer`, they mean this model in that slot.
+# Direct successor to Qwen3.5-35B-A3B (same
 # MoE shape: 3B active, 35B total). Unsloth Dynamic 2.0 quant. 22.1 GB.
 # Released 2026-04-16. cpu_moe puts experts on CPU, attention on GPU.
 # Measurements (2026-04-24):
@@ -512,11 +515,15 @@ _MOE_ORNITH122 = _create_model_config(
     escape_in_prompt={'<think>': '< think >', '</think>': '< /think >'},
 )
 
-# QWEN4-35B-A3B UD-Q4_K_M (DEV-1033) — eval-only challenger to `implementer`,
-# back for the golden set. DEV-979 measured it at UD-Q4_K_XL on the 8-task
-# blind eval (4-3-1 over `implementer` at 1.6x the tokens and 2.7x the wall
-# time) and retired it on 2026-12-06 before the DEV-978 instrument existed, so
-# it has never had a pass rate. Apache-2.0, arch qwen4exp: 35B/3B MoE (41
+# QWEN4-35B-A3B UD-Q4_K_M — the `implementer` since 2026-12-08 (DEV-1033,
+# Keith's call). On golden set v1 (DEV-978) it scored 46% (37/81, interval
+# 35-56%) against 41% (33/81) for Qwen3.6-35B-A3B on the same 27 cases, at a
+# median 1.1 model minutes a replay against 2.7: no worse, at well under half
+# the model time, which is the DEV-978 rule for taking a slot. DEV-979 had
+# measured it at UD-Q4_K_XL on the 8-task blind eval (4-3-1 over the
+# incumbent at 1.6x the tokens and 2.7x the wall time) and retired it on
+# 2026-12-06 before that instrument existed; the full pipeline has not been
+# re-measured at this quantisation. Apache-2.0, arch qwen4exp: 35B/3B MoE (41
 # blocks, 256 experts / 8 used) plus an 11.5 GB per-layer token table (shard
 # 2, kept on the CPU like Flash-Next's); the MTP head is not wired. Its
 # template takes reasoning_effort xhigh, high (default), low or off and
@@ -767,9 +774,9 @@ _DENSE_27B_38_192K = {**_DENSE_27B_38, 'n_ctx': 196608, 'n_cpu_ffn': 65}
 # 'executor': True means few-shot + fallback extraction are enabled.
 AGENTS = {
     'implementer': _create_agent_config(
-        'Implementer — Qwen3.6-35B-A3B UD-Q4_K_M (3B/35B MoE, 64K ctx Q8_0, ngl=41 n_cpu_moe=22, default)',
+        'Implementer — Qwen4-35B-A3B UD-Q4_K_M (3B/35B MoE, 64K ctx Q8_0, ngl=41 n_cpu_moe=26 ~40 tok/s, publisher sampling temp 1.0 top_k 20, default since DEV-1033)',
         _IMPLEMENTER_SYSTEM_PROMPT,
-        _MOE_35B,
+        _MOE_QWEN4,
         executor=True
     ),
     # Same prompt and executor wiring as `implementer`, deliberately, so the
@@ -827,12 +834,13 @@ AGENTS = {
     # Eval-only arms (DEV-1033): in AGENTS so the golden-set replay can name
     # them, and in no rotation, allowed list or tier, so the pipeline never
     # picks them. Same prompt, executor wiring and 64K window as `implementer`,
-    # so the model and its publisher's sampling are the only variables and the
-    # same golden cases are eligible.
-    'qwen4': _create_agent_config(
-        'Implementer — Qwen4-35B-A3B UD-Q4_K_M (3B/35B MoE, 64K ctx Q8_0, ngl=41 n_cpu_moe=26 ~40 tok/s, publisher sampling temp 1.0 top_k 20, eval-only since DEV-1033)',
+    # so the model and its sampling are the only variables and the same golden
+    # cases are eligible. `qwen36` is the model `implementer` ran until
+    # 2026-12-08, kept so a later batch can time it beside its successor.
+    'qwen36': _create_agent_config(
+        'Implementer — Qwen3.6-35B-A3B UD-Q4_K_M (3B/35B MoE, 64K ctx Q8_0, ngl=41 n_cpu_moe=22, the implementer until DEV-1033, eval-only since)',
         _IMPLEMENTER_SYSTEM_PROMPT,
-        _MOE_QWEN4,
+        _MOE_35B,
         executor=True
     ),
     'flint': _create_agent_config(

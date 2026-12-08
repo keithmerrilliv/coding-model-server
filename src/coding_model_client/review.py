@@ -2,7 +2,7 @@
 
 Sends the current uncommitted git diff to four reviewers in parallel —
 Claude (subscription), Gemini (subscription), the local Coding Model
-``implementer`` agent (Qwen3.6-35B-A3B; the ``reviewer`` agent that held this
+``implementer`` agent (Qwen4-35B-A3B; the ``reviewer`` agent that held this
 slot was retired by DEV-839), and the local Coding Model ``deep_reviewer``
 agent (Qwen3.5-122B-A10B) — and renders their verdicts as sequential
 vertical blocks with colored headers. The human reconciles; there is
