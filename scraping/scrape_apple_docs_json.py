@@ -62,6 +62,8 @@ DEFAULT_FRAMEWORKS = [
     # being new enough that model training data is thin. PackageDescription
     # because the specs are SwiftPM packages.
     "Xcode", "XCTest", "Testing", "PackageDescription", "Xcode-Release-Notes",
+    # DEV-1035: the game-controller specs retrieved nothing without it.
+    "GameController",
 ]
 
 
