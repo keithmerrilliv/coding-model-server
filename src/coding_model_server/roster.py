@@ -770,6 +770,33 @@ _DENSE_27B_38 = _create_model_config(
 _DENSE_27B_38_160K = {**_DENSE_27B_38, 'n_ctx': 163840, 'n_cpu_ffn': 60}
 _DENSE_27B_38_192K = {**_DENSE_27B_38, 'n_ctx': 196608, 'n_cpu_ffn': 65}
 
+# Implementer window tiers (DEV-1036), for the golden-set replay only: the
+# same model, prompt, sampling and reasoning budget as the 64K agent, with a
+# larger window paid for by keeping more expert layers on the CPU. They exist
+# so `implementer` and `ornith` can be scored on the golden cases whose
+# editable file does not fit 64K (a 49K-token and a 118K-token file); live
+# routing still sends such a prompt to deep_implementer or moe_implementer.
+# Both files' trained windows cover 192K (Qwen4 1,048,576; Ornith 262,144).
+# Measured 2026-12-08 on v1.1.1, desktop ~0.4 GiB, with a prompt that nearly
+# fills the window (107,861 tokens at 128K, 173,763 at 192K;
+# ~/Dev/workspaces/dev1036/window_bench.py). "Free" is the lowest free VRAM
+# seen while answering, which is the figure to judge on (DEV-1033): the idle
+# figure reads about 460 MiB higher on Qwen4 and 185 on Ornith. Floor 1,400.
+#   Qwen4   128K  n_cpu_moe 28: 1,301 free (under)   29: 1,580   30: 2,230  <- 30
+#   Qwen4   192K  n_cpu_moe 32: 1,299 free (under)   33: 1,860              <- 33
+#   Ornith  128K  n_cpu_moe 23: 1,746 free           24: 2,177   25: 2,609  <- 24
+#   Ornith  192K  n_cpu_moe 26: 1,849 free           27: 2,281              <- 26
+# Decode at that depth, with the CPU otherwise idle: Qwen4 29.9 tok/s at
+# 128K and 24.2 at 192K (40 at a 20K-token prompt on the 64K agent); Ornith
+# 40.1 and 32.1. Prefill 2,600 to 3,100 tok/s, so a full 192K prompt
+# takes about 65 s before the first token. Qwen4 at 128K takes the rung with
+# the 64K agent's margin (2,229), not the tightest that clears the floor: one
+# layer bought no measurable decode.
+_MOE_QWEN4_128K = {**_MOE_QWEN4, 'n_ctx': 131072, 'n_cpu_moe': 30}
+_MOE_QWEN4_192K = {**_MOE_QWEN4, 'n_ctx': 196608, 'n_cpu_moe': 33}
+_MOE_ORNITH_128K = {**_MOE_ORNITH, 'n_ctx': 131072, 'n_cpu_moe': 24}
+_MOE_ORNITH_192K = {**_MOE_ORNITH, 'n_ctx': 196608, 'n_cpu_moe': 26}
+
 # ── Agent definitions ──
 # 'executor': True means few-shot + fallback extraction are enabled.
 AGENTS = {
@@ -849,6 +876,33 @@ AGENTS = {
         _MOE_FLINT,
         executor=True
     ),
+    # Window tiers for the golden-set replay (DEV-1036): reached only through
+    # IMPLEMENTER_WINDOW_TIERS below, when a golden case does not fit the 64K
+    # agent. In no rotation, tier or allowed list.
+    'implementer_128k': _create_agent_config(
+        'Implementer — Qwen4-35B-A3B at 128K (n_cpu_moe=30), eval-only window tier for implementer (DEV-1036)',
+        _IMPLEMENTER_SYSTEM_PROMPT,
+        _MOE_QWEN4_128K,
+        executor=True
+    ),
+    'implementer_192k': _create_agent_config(
+        'Implementer — Qwen4-35B-A3B at 192K (n_cpu_moe=33), eval-only window tier for implementer (DEV-1036)',
+        _IMPLEMENTER_SYSTEM_PROMPT,
+        _MOE_QWEN4_192K,
+        executor=True
+    ),
+    'ornith_128k': _create_agent_config(
+        'Implementer — Ornith-1.5-35B-A3B at 128K (n_cpu_moe=24), eval-only window tier for ornith (DEV-1036)',
+        _IMPLEMENTER_SYSTEM_PROMPT,
+        _MOE_ORNITH_128K,
+        executor=True
+    ),
+    'ornith_192k': _create_agent_config(
+        'Implementer — Ornith-1.5-35B-A3B at 192K (n_cpu_moe=26), eval-only window tier for ornith (DEV-1036)',
+        _IMPLEMENTER_SYSTEM_PROMPT,
+        _MOE_ORNITH_192K,
+        executor=True
+    ),
     # ── Qwen3.6 agents (replaced retired Qwen3.5 architect tier) ──
     'dense_architect': _create_agent_config(
         'Architect — Qwen3.6-27B MTP Q4_K_M (27B dense, 64K Q4_0 ctx, ngl=66 n_cpu_ffn=33 + MTP spec-decode, default planner; the design phase moved to qwen38_architect in DEV-928)',
@@ -883,6 +937,15 @@ AGENTS = {
         executor=True,
         chat_template_kwargs={'reasoning_effort': 'medium'},
     ),
+}
+
+# DEV-1036: the larger-window agents a golden-set replay steps to, in order,
+# when a case does not fit the agent it was asked to run on. Read by
+# scripts/replay_implementer.py and scripts/eval_repeat.py and by nothing in
+# the pipeline: live routing is unchanged (Keith, 2026-12-08).
+IMPLEMENTER_WINDOW_TIERS: dict[str, list[str]] = {
+    'implementer': ['implementer_128k', 'implementer_192k'],
+    'ornith': ['ornith_128k', 'ornith_192k'],
 }
 
 # Names that resolve to an agent on lookup; not listed in /v1/models.
