@@ -42,6 +42,7 @@ from coding_model_autonomous.messages import (
 from coding_model_autonomous._http import (
     agent_event_fields,
 )
+from coding_model_autonomous.retrieval_terms import retrieval_terms
 from coding_model_server.daemon import common
 from coding_model_server.daemon import core
 from coding_model_server.daemon import budgeting
@@ -259,11 +260,28 @@ def _run_synthesis(db: Database, spec: Spec, impl_task, spec_dir: Path,  # noqa:
     while True:
         messages = _synthesis_prompt(kept, protected_files, omitted_protected)
         meta = {}
+        # DEV-924: this call runs under the implementer's role, so it is gated
+        # with it. Recomputed per pass because a 413 sheds attempts below.
+        shown = [*(c for _, c in protected_files),
+                 *(c for att in kept for c in att.get("files", {}).values())]
+        # The feedback a merge is shown: the reviewers' rejection notes and
+        # each kept attempt's test summary, which is where the compiler output
+        # travels. Newest first, since the terms are capped and the latest
+        # failure is the one still standing.
+        terms = retrieval_terms(
+            shown, design=design_md, spec=spec_md, feedback="\n".join(
+                [*reversed(review_notes),
+                 *(att.get("test_summary") or "" for att in reversed(kept))]))
         try:
             raw = _http.call_agent("implementer", messages, agent=_SYNTHESIS_AGENT,
                              max_tokens=synth_max_tokens, meta=meta,
                              memory_query=spec_memory_query(spec_md),  # DEV-497
-                             language=core._spec_language(spec))
+                             language=core._spec_language(spec),
+                             frameworks=terms.frameworks,
+                             implied_frameworks=terms.implied,
+                             memory_symbols=terms.symbols,
+                             memory_members=terms.members,
+                             memory_queries=terms.queries)
             break
         except Exception as exc:
             # Backstop: the allocator's chars/token estimate is a guess and
@@ -428,12 +446,22 @@ def _run_synthesis(db: Database, spec: Spec, impl_task, spec_dir: Path,  # noqa:
         cited_diagnostics=cited,
     )
     repair_meta: dict = {}
+    # DEV-924: gated with the implementer's role, on what the repair is shown.
+    shown = [*(c for _, c in result.files), *(c for _, c in protected_files)]
+    # The repair's feedback is the merged artifact's own failing run.
+    terms = retrieval_terms(shown, design=design_md, spec=spec_md,
+                            feedback=test_output)
     try:
         repair_raw = _http.call_agent("implementer", repair_messages,
                                 agent=_SYNTHESIS_AGENT,
                                 max_tokens=synth_max_tokens, meta=repair_meta,
                                 memory_query=spec_memory_query(spec_md),  # DEV-497
-                                language=core._spec_language(spec))
+                                language=core._spec_language(spec),
+                                frameworks=terms.frameworks,
+                                implied_frameworks=terms.implied,
+                                memory_symbols=terms.symbols,
+                                memory_members=terms.members,
+                                memory_queries=terms.queries)
     except Exception as exc:
         # DEV-651: `return False, test_output` used to fall through here, and
         # that is the signature of "the tests failed" — so a dead server on

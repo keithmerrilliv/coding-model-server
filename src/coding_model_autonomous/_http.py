@@ -229,6 +229,11 @@ def call_agent(
     meta: Optional[dict] = None,
     memory_query: str | None = None,
     language: str | None = None,
+    frameworks: list[str] | None = None,
+    implied_frameworks: list[str] | None = None,
+    memory_symbols: list[str] | None = None,
+    memory_members: list[str] | None = None,
+    memory_queries: list[str] | None = None,
 ) -> str:
     """Call an agent via the coding-model-server inference API.
 
@@ -256,6 +261,23 @@ def call_agent(
     with the entire spec and design — and the embedding model truncates at 256
     tokens, so the actual ask at the end never reaches retrieval (DEV-489).
     Ignored when the role has not opted into memory.
+
+    *frameworks* is the covered Apple frameworks the code in this prompt
+    imports (``settings.covered_frameworks``; DEV-924). A framework-gated role
+    retrieves only when it is non-empty, and whenever retrieval runs with one
+    the server searches those frameworks' pages and no others.
+
+    *implied_frameworks* is the part of *frameworks* that no shown code
+    imports: a tier-1 or tier-2 symbol's prefix implied it (see
+    ``retrieval_terms``). It changes nothing sent; it rides the retrieval
+    record so a search that only happened because of an inference can be told
+    from one the imports asked for.
+
+    *memory_symbols*, *memory_members* and *memory_queries* are what
+    ``retrieval_terms`` read from the same code and from the previous
+    attempt's compiler errors: names to match against page titles, and further
+    short queries. They are sent only alongside *frameworks*, because a title
+    match with no framework scope is how the wrong framework gets in.
     """
     agent = agent or role_to_agent(role)
     max_tokens = max_tokens or settings.ROLE_TO_MAX_TOKENS.get(role, 8000)
@@ -263,13 +285,18 @@ def call_agent(
 
     # RAG opt-in: the role AND the spec's language (DEV-657 part 1). Either
     # one alone was never the right condition — a corpus is about a subject,
-    # and a role is not a subject.
-    use_memory, rag_reason = retrieval_decision(role, language)
+    # and a role is not a subject. A framework-gated role also needs a covered
+    # framework in the code it is shown (DEV-924).
+    use_memory, rag_reason = retrieval_decision(role, language, frameworks)
 
     logger.info("calling agent=%s, role=%s, msg_count=%d, max_tokens=%d, "
-                "rag=%s (%s, language=%s)", agent, role, len(messages),
-                max_tokens, "on" if use_memory else "off", rag_reason,
-                language or "unknown")
+                "rag=%s (%s, language=%s, frameworks=%s), "
+                "symbols=%d, members=%d, extra_queries=%d", agent, role,
+                len(messages), max_tokens, "on" if use_memory else "off",
+                rag_reason, language or "unknown",
+                ",".join(frameworks) if frameworks else "none",
+                len(memory_symbols or ()), len(memory_members or ()),
+                len(memory_queries or ()))
     if rag_reason == "language_unknown" and role.lower() in settings.AUTONOMOUS_MEMORY_ROLES:
         # A role that opted in and got nothing is worth a line above INFO: it
         # is the one way this gate could silently switch retrieval off for
@@ -286,9 +313,19 @@ def call_agent(
     # in _http._BACKOFFS (Blackwell VRAM release takes 10-30s after exit).
     # Only sent when the role actually retrieves, so the payload doesn't carry
     # a query the server would ignore.
-    extra = {}
+    extra: dict = {}
     if use_memory and memory_query:
         extra["memory_query"] = memory_query
+    if use_memory and frameworks:
+        # DEV-924: the server searches these frameworks' pages only, so a
+        # query that happens to read like another framework's documentation
+        # cannot land there.
+        extra["memory_frameworks"] = list(frameworks)
+        for key, value in (("memory_symbols", memory_symbols),
+                           ("memory_members", memory_members),
+                           ("memory_queries", memory_queries)):
+            if value:
+                extra[key] = list(value)
     # Wall-clock over the whole call, backoff included (DEV-528). retry_5xx
     # means a model-swap OOM can spend 10-30s sleeping before the request that
     # finally succeeds, and that is real time the spec sat waiting — so it
@@ -353,6 +390,10 @@ def call_agent(
             meta["rag"] = {**rag, "gate": rag_reason}
         elif not use_memory:
             meta["rag"] = {"outcome": "not_requested", "gate": rag_reason}
+        # DEV-924: only on a call that retrieved. The server cannot know which
+        # of its filter's frameworks were imported and which inferred.
+        if use_memory and implied_frameworks and "rag" in meta:
+            meta["rag"]["implied_frameworks"] = list(implied_frameworks)
         if meta["truncated"]:
             logger.warning(
                 "agent=%s role=%s OUTPUT TRUNCATED (finish_reason=length) at "
@@ -476,4 +517,19 @@ def accumulate_agent_fields(tally: dict, meta: Optional[dict]) -> dict:
         if rag.get("gate"):
             gates = acc.setdefault("gates", {})
             gates[rag["gate"]] = gates.get(rag["gate"], 0) + 1
+        # DEV-924: which frameworks the attempt's searches were restricted to
+        # (calls per framework, since a manifest attempt's files differ) and
+        # how many pages matched by title. Without these the attempt's record
+        # cannot say whether the gate or the lookup did anything.
+        if isinstance(rag.get("frameworks"), list):
+            searched = acc.setdefault("frameworks", {})
+            for name in rag["frameworks"]:
+                searched[name] = searched.get(name, 0) + 1
+        if isinstance(rag.get("exact_hits"), int):
+            acc["exact_hits"] = acc.get("exact_hits", 0) + rag["exact_hits"]
+        # Calls whose filter held a framework nothing imported, per framework.
+        if isinstance(rag.get("implied_frameworks"), list):
+            implied = acc.setdefault("implied_frameworks", {})
+            for name in rag["implied_frameworks"]:
+                implied[name] = implied.get(name, 0) + 1
     return tally

@@ -68,7 +68,10 @@ def _maybe_inject_few_shot(request: ChatCompletionRequest, agent_config: dict) -
 def _record_rag(outcome: Optional[dict], kind: str, *, agent: Optional[str] = None,
                 query: Optional[str] = None, hits: Optional[int] = None,
                 best_distance: Optional[float] = None,
-                sources: Optional[list] = None) -> None:
+                sources: Optional[list] = None,
+                frameworks: Optional[list] = None,
+                exact_hits: Optional[int] = None,
+                queries: Optional[int] = None) -> None:
     """Record a retrieval outcome to the in-process ring AND, when the caller
     supplied one, to ``outcome`` so it can ride the response (DEV-657 part 2).
 
@@ -91,6 +94,17 @@ def _record_rag(outcome: Optional[dict], kind: str, *, agent: Optional[str] = No
     if sources:
         # DEV-834: the injected documents' titles and distances.
         outcome["sources"] = sources
+    if frameworks:
+        # DEV-924: the filter the search ran under. An "empty" from two
+        # frameworks' pages and an "empty" from the whole corpus are different
+        # findings, and only this tells them apart afterwards.
+        outcome["frameworks"] = list(frameworks)
+    # DEV-924: present only when the request named symbols or extra queries.
+    # A zero is recorded: "looked the titles up and matched none" is a finding.
+    if exact_hits is not None:
+        outcome["exact_hits"] = exact_hits
+    if queries is not None:
+        outcome["queries"] = queries
 
 
 async def _maybe_inject_rag_context(
@@ -142,9 +156,21 @@ async def _maybe_inject_rag_context(
     # dashboard can show hit counts and best distance rather than a bare
     # count that cannot tell good retrieval from confident nonsense (DEV-501).
     rag_stats: dict = {}
+    # DEV-924: a caller that knows which frameworks its code imports restricts
+    # the search to them. Passed only when set, so every other request makes
+    # the call it always has.
+    frameworks = request.memory_frameworks or None
+    filter_kwargs: dict = {"frameworks": frameworks} if frameworks else {}
+    # The symbols, members and extra queries a framework-scoped caller names
+    # (DEV-924), handed on under the same rule.
+    for name, value in (("symbols", request.memory_symbols),
+                        ("members", request.memory_members),
+                        ("queries", request.memory_queries)):
+        if value:
+            filter_kwargs[name] = value
     retrieval = asyncio.ensure_future(
         asyncio.to_thread(memory_service.get_context_string, query,
-                          stats=rag_stats)
+                          stats=rag_stats, **filter_kwargs)
     )
     try:
         # shield: the timeout must not mark the task cancelled — the worker
@@ -166,11 +192,13 @@ async def _maybe_inject_rag_context(
                             "(wasted CPU during prefill)")
 
         retrieval.add_done_callback(_log_late_completion)
-        _record_rag(outcome, "timeout", query=query, agent=request.model)
+        _record_rag(outcome, "timeout", query=query, agent=request.model,
+                    frameworks=frameworks)
         return system_prompt, ""
     except Exception as e:
         logger.error("Memory retrieval failed: %s", e)
-        _record_rag(outcome, "error", query=query, agent=request.model)
+        _record_rag(outcome, "error", query=query, agent=request.model,
+                    frameworks=frameworks)
         return system_prompt, ""
     if not context:
         # Ran, matched nothing above the ceiling. A healthy state — it is what
@@ -178,12 +206,17 @@ async def _maybe_inject_rag_context(
         # only if it is visibly different from "never ran" (DEV-494).
         _record_rag(outcome, "empty", query=query, agent=request.model,
                     hits=rag_stats.get("hits"),
-                    best_distance=rag_stats.get("best_distance"))
+                    best_distance=rag_stats.get("best_distance"),
+                    frameworks=frameworks,
+                    exact_hits=rag_stats.get("exact_hits"),
+                    queries=rag_stats.get("queries"))
         return system_prompt, ""
     _record_rag(outcome, "injected", query=query, agent=request.model,
                 hits=rag_stats.get("hits"),
                 best_distance=rag_stats.get("best_distance"),
-                sources=rag_stats.get("sources"))
+                sources=rag_stats.get("sources"), frameworks=frameworks,
+                exact_hits=rag_stats.get("exact_hits"),
+                queries=rag_stats.get("queries"))
     logger.info("Injecting memory context for query: %s...", query[:50])
     rag_suffix = (
         "\n\n"

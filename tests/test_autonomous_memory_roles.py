@@ -30,6 +30,10 @@ def _capture_call(role, language="swift"):
     ROLE half of the opt-in. Since DEV-657 both halves must hold, so a test
     of the role gate that passed no language would be measuring the language
     gate instead and would pass for the wrong reason.
+
+    A covered framework is passed for the same reason (DEV-924): the
+    implementer is framework-gated by default, and without one these would be
+    measuring that gate.
     """
     resp = mock.Mock()
     resp.raise_for_status.return_value = None
@@ -37,7 +41,7 @@ def _capture_call(role, language="swift"):
                                            "finish_reason": "stop"}]}
     with mock.patch.object(_http, "post_chat_completion", return_value=resp) as p:
         ex.call_agent(role, [{"role": "user", "content": "make an MTLDevice"}],
-                      language=language)
+                      language=language, frameworks=["Metal"])
     return p.call_args.kwargs
 
 

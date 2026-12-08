@@ -75,6 +75,22 @@ class ChatCompletionRequest(BaseModel):
     # know their real subject pass it here — e.g. the target file's path,
     # purpose and exports. Falls back to the last user message when unset.
     memory_query: Optional[str] = None
+    # Restrict retrieval to these frameworks' pages (the corpus's `framework`
+    # metadata, case-sensitive). A caller that knows what its code imports
+    # sends them so a query cannot land on another framework's documentation
+    # (DEV-924). Unset or empty searches the whole collection, as before.
+    memory_frameworks: Optional[List[str]] = None
+    # What a framework-scoped caller wants looked up beside its query
+    # (DEV-924). A spec title describes product behaviour and the corpus is
+    # API reference, so the caller also names what its code and its compiler
+    # errors name. `memory_symbols` are candidate type names in priority
+    # order and `memory_members` member names from diagnostics: both are
+    # matched against page TITLES inside `memory_frameworks`, and ignored
+    # without it. `memory_queries` are further short queries, searched after
+    # `memory_query` and merged with it. All unset is the request as it was.
+    memory_symbols: Optional[List[str]] = None
+    memory_members: Optional[List[str]] = None
+    memory_queries: Optional[List[str]] = None
     # Variables handed to llama-server's Jinja chat template, e.g.
     # {"enable_thinking": false} on a hybrid template like Qwen3.6's (DEV-556).
     # Overrides the agent's own `chat_template_kwargs` when present; when both
@@ -190,6 +206,23 @@ class MemoryDeleteRequest(BaseModel):
 class SearchRequest(BaseModel):
     """Request to search the web"""
     query: str
+
+
+class MemorySearchRequest(BaseModel):
+    """Request to search long-term memory.
+
+    `query` alone is the request this endpoint has always taken. Any of the
+    other fields (DEV-924) runs the search the chat route runs for a
+    framework-scoped caller and returns its hits in the detailed shape: see
+    `ChatCompletionRequest.memory_frameworks` and the three fields after it.
+    An empty list counts as given, so `frameworks: []` asks for the detailed
+    shape with no filter.
+    """
+    query: str
+    frameworks: Optional[List[str]] = None
+    symbols: Optional[List[str]] = None
+    members: Optional[List[str]] = None
+    queries: Optional[List[str]] = None
 
 
 class IngestRequest(BaseModel):

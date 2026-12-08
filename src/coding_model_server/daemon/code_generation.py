@@ -44,6 +44,7 @@ from coding_model_autonomous._http import (
     accumulate_agent_fields,
     agent_event_fields,
 )
+from coding_model_autonomous.retrieval_terms import retrieval_terms
 from coding_model_server.daemon import common
 from coding_model_server.daemon import core
 from coding_model_server.daemon import budgeting
@@ -184,8 +185,9 @@ def _generate_implementation(
             "spec %s: diff-based edits configured and the spec names existing "
             "files, but none were supplied — edit mode DISARMED, implementer "
             "will re-emit whole files", spec.id)
+    reference_shown = alloc.files(_context.SECTION_PROTECTED)
     messages = _implementer_prompt(
-        existing_files, alloc.files(_context.SECTION_PROTECTED),
+        existing_files, reference_shown,
         omitted_e=alloc.dropped(_context.SECTION_EDITABLE),
         omitted_r=alloc.not_shown(_context.SECTION_PROTECTED))
     logger.info("spec %s: single-call implementer budget=%d tokens (~%d files)%s",
@@ -195,10 +197,24 @@ def _generate_implementation(
     # DEV-497: the single-call path retrieved on its last user message — the
     # DEV-546 conditions block plus the spec preamble — the DEV-489 defect
     # back again. The title is the query, as the architect already does.
+    # DEV-924: retrieval is built from what this prompt carries — the
+    # ALLOCATED files, since a file the budget dropped is not in front of the
+    # model — with the design, the spec and, on a retry, the compiler errors
+    # in the rejection note. retrieval_terms decides the frameworks and the
+    # lookups together; the title alone is the same query on every attempt
+    # and reads like product prose.
+    shown = [c for _, c in existing_files] + [c for _, c in reference_shown]
+    terms = retrieval_terms(shown, design=design_md, spec=spec_md,
+                            feedback=rejection_notes)
     raw = _http.call_agent("implementer", messages, agent=chosen_agent,
                      max_tokens=impl_max_tokens, meta=meta,
                      memory_query=spec_memory_query(spec_md),
-                     language=core._spec_language(spec))
+                     language=core._spec_language(spec),
+                     frameworks=terms.frameworks,
+                     implied_frameworks=terms.implied,
+                     memory_symbols=terms.symbols,
+                     memory_members=terms.members,
+                     memory_queries=terms.queries)
     common._note_truncation(db, spec, task, "implementer", meta, impl_max_tokens)
     if tally is not None:
         accumulate_agent_fields(tally, meta)
@@ -532,6 +548,12 @@ def _generate_via_manifest(
     # did, moe_implementer -> fast_implementer — spends capability to fix a
     # typo. Only an exhausted parse budget propagates to the caller.
     manifest: ManifestResult | ParseError | None = None
+    # DEV-924: a manifest prompt carries no files, so the imports come from
+    # the design's skeletons and the symbols from what the spec and design
+    # write as code. It carries no rejection note either, so the previous
+    # attempt's diagnostics are not looked up here; the per-file calls, which
+    # are shown the note, do that.
+    terms = retrieval_terms((), design=design_md, spec=spec_md)
     for parse_attempt in range(settings.MANIFEST_PARSE_RETRIES + 1):
         meta = {}
         manifest_raw = _http.call_agent(
@@ -540,6 +562,11 @@ def _generate_via_manifest(
             meta=meta,
             memory_query=spec_memory_query(spec_md),   # DEV-497
             language=core._spec_language(spec),
+            frameworks=terms.frameworks,
+            implied_frameworks=terms.implied,
+            memory_symbols=terms.symbols,
+            memory_members=terms.members,
+            memory_queries=terms.queries,
         )
         common._note_truncation(db, spec, task, "manifest", meta,
                          settings.MANIFEST_MAX_TOKENS)
@@ -853,6 +880,11 @@ def _generate_one_file(
     reference_files = file_alloc.files(_context.SECTION_PROTECTED)
     omitted_reference = file_alloc.not_shown(_context.SECTION_PROTECTED)
 
+    # DEV-924: the code this prompt carries — the target as it exists, the
+    # allocated references and the design. The same for every parse retry.
+    shown = [existing_content, *(c for _, c in reference_files)]
+    terms = retrieval_terms(shown, design=design_md, spec=spec_md,
+                            feedback=rejection_notes)
     edit_errors = None
     retries = settings.PER_FILE_PARSE_RETRIES if parse_retries is None else parse_retries
     for attempt in range(retries + 1):
@@ -863,6 +895,11 @@ def _generate_one_file(
             agent=chosen_agent, max_tokens=settings.PER_FILE_MAX_TOKENS, meta=meta,
             memory_query=file_memory_query(entry),
             language=core._spec_language(spec),
+            frameworks=terms.frameworks,
+            implied_frameworks=terms.implied,
+            memory_symbols=terms.symbols,
+            memory_members=terms.members,
+            memory_queries=terms.queries,
         )
         # Counted before any early return below: a truncated or unparseable
         # call still spent the GPU time and the tokens, and an attempt's cost

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 
 # The language names are the language packs'; re-exported for callers of
 # the agent layer that already read them here.
@@ -124,7 +125,134 @@ AUTONOMOUS_MEMORY_LANGUAGES = {
     if normalize_language(x)}
 
 
-def retrieval_decision(role: str, language: "str | None") -> tuple[bool, str]:
+# DEV-924: the third condition, for roles whose query cannot say which
+# framework it is about. The implementer's retrieval was retired in October
+# because its query (the spec title) pulled chunks from the wrong framework:
+# RealityKit audio pages for an AVAudioSourceNode spec, `dismissImmersiveSpace`
+# for a CompositorServices one. More query text is not the fix (DEV-494: the
+# spec's opening paragraph is what brought the noise in); what the code
+# imports is the signal the title lacks. A role listed here retrieves only
+# when the source it is shown imports a framework the corpus covers, and the
+# search is then restricted to those frameworks.
+#
+# A refinement of the opt-in, not an opt-in: a role named here and absent
+# from AUTONOMOUS_MEMORY_ROLES still does not retrieve. Set it empty to lift
+# the gate.
+AUTONOMOUS_MEMORY_FRAMEWORK_GATED_ROLES = _parse_memory_roles(
+    os.getenv("AUTONOMOUS_MEMORY_FRAMEWORK_GATED_ROLES", "implementer"))
+
+
+def _parse_memory_frameworks(raw: str) -> set[str]:
+    """Split the env value into a framework set, case kept.
+
+    Not _parse_memory_roles: a framework name is case-sensitive and has to
+    equal the `framework` metadata the corpus was indexed with, since it is
+    sent to the server as the search filter.
+    """
+    return {f.strip() for f in (raw or "").split(",") if f.strip()}
+
+
+# The frameworks the gate counts. Foundation, Swift, XCTest, Testing and
+# PackageDescription are deliberately absent, although the corpus holds pages
+# for some of them: nearly every file imports or implies them, so a gate on
+# them is no gate.
+AUTONOMOUS_MEMORY_FRAMEWORKS = _parse_memory_frameworks(os.getenv(
+    "AUTONOMOUS_MEMORY_FRAMEWORKS",
+    "Metal,MetalKit,MetalFX,MetalPerformanceShaders,CompositorServices,"
+    "RealityKit,ARKit,ModelIO,GameController,SwiftUI"))
+
+# Line-anchored on purpose: `// import Metal` is a comment and prose that
+# mentions an import mid-sentence is not a statement. The module is the first
+# dotted component, so `import struct Metal.MTLOrigin` and
+# `import RealityKit.Entity` both name their framework.
+_SWIFT_IMPORT = re.compile(
+    r"^[ \t]*(?:@\w+[ \t]+)*"
+    r"(?:(?:public|package|internal|fileprivate|private)[ \t]+)?"
+    r"import[ \t]+"
+    r"(?:(?:typealias|struct|class|enum|protocol|let|var|func)[ \t]+)?"
+    r"([A-Za-z_]\w*)(?=\.|[ \t\r]*(?:$|;|//|/\*))", re.MULTILINE)
+_OBJC_INCLUDE = re.compile(
+    r"^[ \t]*#[ \t]*(?:import|include)[ \t]*<([A-Za-z_]\w*)/", re.MULTILINE)
+_OBJC_MODULE_IMPORT = re.compile(
+    r"^[ \t]*@import[ \t]+([A-Za-z_]\w*)[ \t]*[.;]", re.MULTILINE)
+
+
+def covered_frameworks(*texts: "str | None") -> list[str]:
+    """The covered frameworks imported by any of *texts*, sorted, no repeats.
+
+    Pure: the caller passes source it already holds (existing files, read-only
+    references, a design's code skeletons). Sorted so the same code yields the
+    same list, which is what the server filters on and what the event records.
+
+    A line inside a multi-line block comment still counts. Telling those apart
+    takes a lexer per language, and the cost of the miss is one filtered
+    retrieval, not an unfiltered one.
+    """
+    found: set[str] = set()
+    for text in texts:
+        if not text:
+            continue
+        for pattern in (_SWIFT_IMPORT, _OBJC_INCLUDE, _OBJC_MODULE_IMPORT):
+            found.update(pattern.findall(text))
+    return sorted(found & AUTONOMOUS_MEMORY_FRAMEWORKS)
+
+
+# DEV-924: the framework a type name belongs to, read off its prefix. An
+# import can only speak for code that exists: a spec that adopts
+# GameController for the first time names `GCController` while nothing
+# imports the framework yet, so the search was scoped to MetalKit and the one
+# page worth finding was outside it. Adopting a framework is exactly when its
+# pages help most.
+#
+# Longest prefix first, so `MTLFXSpatialScaler` is MetalFX and not Metal.
+# `MTL4` is listed although `MTL` would catch it, so the digit is part of a
+# prefix and not left to the rule below. CompositorServices, RealityKit and
+# SwiftUI have no prefix and stay import-only. A fact about Apple's naming,
+# not a deployment setting, so not an env knob.
+FRAMEWORK_TYPE_PREFIXES = (
+    ("MTLFX", "MetalFX"),
+    ("MTL4", "Metal"),
+    ("MTL", "Metal"),
+    ("MTK", "MetalKit"),
+    ("MPS", "MetalPerformanceShaders"),
+    ("MDL", "ModelIO"),
+    ("GC", "GameController"),
+    ("AR", "ARKit"),
+)
+# What must follow the prefix: a capitalised word (`GC` + `Controller`), with
+# digits allowed before it (`MTL` + `4` + `CommandQueue`). An uppercase letter
+# followed by another is refused, which is what keeps `ARCHITECTURE`, `MTLS`,
+# `MTLSContext` and `GCDQueue` out. It also refuses the few API names that
+# run two acronyms together (`MPSCNNConvolution`, `ARSCNView`,
+# `MTLIOCommandQueue`); those still count once their framework is imported.
+_AFTER_TYPE_PREFIX = re.compile(r"\d*[A-Z][a-z]")
+
+
+def framework_for_symbol(name: "str | None") -> "str | None":
+    """The covered framework a type name's prefix implies, or None.
+
+    Only the root of a dotted name is read (`MTLDeviceError.Code` is Metal),
+    and only frameworks in ``AUTONOMOUS_MEMORY_FRAMEWORKS`` are returned: a
+    prefix cannot widen what the corpus is said to cover.
+
+    A project's own `ARCade` reads exactly like `ARCamera` and is taken for
+    ARKit. Callers pass names the project does not declare, and the cost of
+    the miss is a title lookup that matches nothing.
+    """
+    root = (name or "").split(".")[0]
+    for prefix, framework in FRAMEWORK_TYPE_PREFIXES:
+        if root.startswith(prefix):
+            # The longest prefix decides, even when it refuses: `MTLFXx` is
+            # not handed down to `MTL`.
+            if (_AFTER_TYPE_PREFIX.match(root, len(prefix))
+                    and framework in AUTONOMOUS_MEMORY_FRAMEWORKS):
+                return framework
+            return None
+    return None
+
+
+def retrieval_decision(role: str, language: "str | None",
+                       frameworks: "list[str] | None" = None) -> tuple[bool, str]:
     """Whether RAG runs for this call, and the reason in either direction.
 
     The reason is returned rather than logged here so the caller can put it
@@ -139,6 +267,11 @@ def retrieval_decision(role: str, language: "str | None") -> tuple[bool, str]:
     has yet to establish. Every one of the 82 stored plans carries a readable
     language, so this branch is a guard, not a routine path — and it says so
     out loud rather than quietly disarming retrieval.
+
+    *frameworks* is what ``covered_frameworks`` found in the code the call is
+    shown (DEV-924). Only a framework-gated role needs it, and it is checked
+    last so a role that never opted in, or a Python spec, still reads as that
+    decision rather than as a missing framework.
     """
     if role.lower() not in AUTONOMOUS_MEMORY_ROLES:
         return False, "role_not_opted_in"
@@ -147,6 +280,8 @@ def retrieval_decision(role: str, language: "str | None") -> tuple[bool, str]:
         return False, "language_unknown"
     if lang not in AUTONOMOUS_MEMORY_LANGUAGES:
         return False, "language_not_covered"
+    if role.lower() in AUTONOMOUS_MEMORY_FRAMEWORK_GATED_ROLES and not frameworks:
+        return False, "no_covered_framework"
     return True, "retrieved"
 
 ARCHITECT_TIMEOUT = float(os.getenv("AUTONOMOUS_ARCHITECT_TIMEOUT", "2700"))
