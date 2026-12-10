@@ -699,7 +699,11 @@ class Database:
     # ── review gates ─────────────────────────────────────────────────────────
 
     def create_gate(self, *, spec_id: str, gate_type: GateType, prompt_md: str,
-                    task_id: Optional[str] = None) -> ReviewGate:
+                    task_id: Optional[str] = None,
+                    basis: Optional[dict] = None) -> ReviewGate:
+        """Open a gate. ``basis`` states, as data, what the gate was opened
+        on (DEV-980): the gate policy decides from it, never from the prompt's
+        wording, and a gate opened without one is always a person's."""
         gate_id = _new_id("gate")
         now = utc_now()
         # DEV-567 item 2 / DEV-583: a gate on a cancelled spec is an orphan by
@@ -731,7 +735,8 @@ class Database:
                 spec_id=spec_id,
                 task_id=task_id,
                 gate_id=gate_id,
-                payload={"gate_type": gate_type.value},
+                payload={"gate_type": gate_type.value,
+                         **({"basis": basis} if basis is not None else {})},
             )
         return ReviewGate(
             id=gate_id, spec_id=spec_id, task_id=task_id, gate_type=gate_type,
@@ -741,7 +746,8 @@ class Database:
         )
 
     def block_task_on_gate(self, *, spec_id: str, task_id: str,
-                           gate_type: GateType, prompt_md: str) -> ReviewGate:
+                           gate_type: GateType, prompt_md: str,
+                           basis: Optional[dict] = None) -> ReviewGate:
         """Park a task on a new gate, in one commit (DEV-919).
 
         Written as two commits, a crash between them left the task
@@ -751,7 +757,8 @@ class Database:
         with self.transaction():
             self.update_task_status(task_id, TaskStatus.BLOCKED_ON_REVIEW)
             return self.create_gate(spec_id=spec_id, task_id=task_id,
-                                    gate_type=gate_type, prompt_md=prompt_md)
+                                    gate_type=gate_type, prompt_md=prompt_md,
+                                    basis=basis)
 
     def get_gate(self, gate_id: str) -> Optional[ReviewGate]:
         row = self._conn().execute(
@@ -810,11 +817,20 @@ class Database:
                       else GateStatus.REJECTED)
         with self.transaction() as conn:
             row = conn.execute(
-                "SELECT spec_id, task_id FROM review_gates WHERE id = ?",
+                "SELECT spec_id, task_id, gate_type FROM review_gates WHERE id = ?",
                 (gate_id,),
             ).fetchone()
             if row is None:
                 raise KeyError(f"no gate {gate_id}")
+            # DEV-980: enforced here, under every caller. A policy may approve
+            # a plan or a release and nothing else, whatever asked it to.
+            if by_kind == "policy" and (
+                    decision != "approved"
+                    or row["gate_type"] not in (GateType.PLAN_APPROVAL.value,
+                                                GateType.RELEASE_APPROVAL.value)):
+                raise ValueError(
+                    f"a policy responder may only approve plan_approval and "
+                    f"release_approval gates, not {decision} a {row['gate_type']} gate")
             # Compare-and-set: only a still-pending gate may take a decision.
             # Two deciders can race here (CLI/HTTP vs the Jira reverse-sync
             # thread); without the status predicate the loser silently
@@ -949,6 +965,30 @@ class Database:
             "SELECT * FROM events WHERE spec_id = ? AND kind = ? "
             "ORDER BY id DESC LIMIT ?",
             (spec_id, kind.value, limit),
+        ).fetchall()
+        return [_row_to_event(r) for r in rows]
+
+    def gate_basis(self, gate_id: str) -> Optional[dict]:
+        """What a gate was opened on, as its GATE_CREATED event recorded it;
+        None when the opener stated nothing (DEV-980)."""
+        row = self._conn().execute(
+            "SELECT payload_json FROM events WHERE gate_id = ? AND kind = ? "
+            "ORDER BY id LIMIT 1",
+            (gate_id, EventKind.GATE_CREATED.value),
+        ).fetchone()
+        if row is None or not row["payload_json"]:
+            return None
+        try:
+            basis = json.loads(row["payload_json"]).get("basis")
+        except (ValueError, AttributeError):
+            return None
+        return basis if isinstance(basis, dict) else None
+
+    def list_events_of_kind(self, kind: EventKind, limit: int = 2000) -> list[Event]:
+        """Most-recent-first events of *kind* across every spec."""
+        rows = self._conn().execute(
+            "SELECT * FROM events WHERE kind = ? ORDER BY id DESC LIMIT ?",
+            (kind.value, limit),
         ).fetchall()
         return [_row_to_event(r) for r in rows]
 

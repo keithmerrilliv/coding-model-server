@@ -11,13 +11,14 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException
 
 from coding_model_server.runtime import get_autonomous_db, verify_admin_key
-from coding_model_autonomous import delivery
+from coding_model_autonomous import delivery, gate_policy
 from coding_model_autonomous.db import GateAlreadyDecidedError, SpecAlreadyTerminal
 from coding_model_autonomous.models import SpecStatus
 from coding_model_autonomous.models import (
     CALLER_RESPONDER_KINDS,
     CancelSpecRequest,
     GateRespondRequest,
+    RaiseTierRequest,
     SpecSummary,
     SubmitSpecRequest,
     SubmitSpecResponse,
@@ -108,6 +109,47 @@ def cancel_spec(spec_id: str, request: Optional[CancelSpecRequest] = None) -> di
         raise HTTPException(status_code=409, detail=str(e))
     logger.warning("Spec %s cancelled by operator: %s", spec_id, reason or "no reason")
     return summary
+
+
+@router.get("/v1/autonomous/specs/{spec_id}/tier",
+            dependencies=[Depends(verify_admin_key)])
+def get_spec_tier(spec_id: str) -> dict:
+    """The spec's consequence tier (DEV-980): the highest assigned, with its
+    reasons, and the floor the pipeline computed. ``tier`` is null for a spec
+    planned before tiers existed."""
+    db = get_autonomous_db()
+    if db.get_spec(spec_id) is None:
+        raise HTTPException(status_code=404, detail=f"spec {spec_id} not found")
+    tier = gate_policy.effective_tier(db, spec_id)
+    return {"spec_id": spec_id, "tier": tier.tier if tier else None,
+            "reasons": list(tier.reasons) if tier else [],
+            "computed": gate_policy.computed_tier(db, spec_id)}
+
+
+@router.post("/v1/autonomous/specs/{spec_id}/tier",
+             dependencies=[Depends(verify_admin_key)])
+def raise_spec_tier(spec_id: str, request: RaiseTierRequest) -> dict:
+    """Raise a spec's consequence tier (DEV-980). A tier is never lowered: a
+    request below the current one is refused with 409."""
+    by = request.responded_by
+    if by.kind not in CALLER_RESPONDER_KINDS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"responded_by.kind must be one of {list(CALLER_RESPONDER_KINDS)}")
+    db = get_autonomous_db()
+    if db.get_spec(spec_id) is None:
+        raise HTTPException(status_code=404, detail=f"spec {spec_id} not found")
+    try:
+        try:
+            policy = gate_policy.load_policy()
+        except gate_policy.PolicyError:
+            policy = None  # the tier is still recorded, without a policy version
+        tier = gate_policy.raise_tier(db, spec_id, request.tier, (by.kind, by.name),
+                                      request.reason or "", policy=policy)
+    except ValueError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    logger.info("Spec %s tier set to %s by %s:%s", spec_id, tier.tier, by.kind, by.name)
+    return {"spec_id": spec_id, "tier": tier.tier, "reasons": list(tier.reasons)}
 
 
 @router.post("/v1/autonomous/specs/{spec_id}/redeliver",

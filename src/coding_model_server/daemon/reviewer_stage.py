@@ -35,6 +35,7 @@ from coding_model_server.daemon import common
 from coding_model_server.daemon import core
 from coding_model_server.daemon import budgeting
 from coding_model_server.daemon import planning
+from coding_model_server.daemon import policy_gate
 from coding_model_autonomous.workspace import (
     ArtifactLedger,
 )
@@ -861,6 +862,15 @@ def _run_reviewer(db: Database, spec: Spec, task, spec_dir) -> None:
                 f"Approve to mark this spec as DONE, or reject to send "
                 f"back to the implementer.\n"
             ),
+            # DEV-980: what a policy rule may rely on. Anything the prompt
+            # above flags for a reader is a caveat, and a caveat keeps the
+            # gate with a person.
+            basis=policy_gate.release_basis(caveats=[
+                f"tests were not run: {tests_skipped_reason}" if tests_skipped_reason else "",
+                "non-exact edit applies" if tolerant_block else "",
+                "reviewer writes redirected or refused" if ledger_block else "",
+                "device leg did not run" if _device_leg_did_not_run(test_output) else "",
+            ]),
         )
         logger.info("spec %s: reviewer done, tests passed, "
                     "release_approval gate created", spec.id)
@@ -998,6 +1008,13 @@ def _harness_retry(db: Database, spec: Spec, task, spec_dir: Path,
     logger.info("spec %s: harness defect — free retry %d/%d issued (%s)",
                 spec.id, used + 1, _HARNESS_FREE_RETRIES, reason[:120])
     return True
+
+
+def _device_leg_did_not_run(test_output: str) -> bool:
+    """True when the reviewer's test output carries the device leg's "did
+    NOT run" note (`_run_device_leg` writes it when the device was
+    unavailable and the macOS verdict was left standing)."""
+    return "[device leg]" in (test_output or "") and "did NOT run" in test_output
 
 
 def _attempt_retry(db: Database, spec: Spec, task, failure_detail: str) -> None:

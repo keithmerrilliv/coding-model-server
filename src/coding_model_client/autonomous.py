@@ -269,6 +269,27 @@ def cmd_cancel(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_tier(args: argparse.Namespace) -> int:
+    """Show a spec's consequence tier, or raise it (DEV-980)."""
+    if not args.tier:
+        r = _request("GET", f"/v1/autonomous/specs/{args.spec_id}/tier")
+        if not r["tier"]:
+            print(_color(f"{args.spec_id}: no tier (planned before tiers existed)", _C.DIM))
+            return 0
+        print(f"{args.spec_id}: {_color(r['tier'].upper(), _C.BOLD)} — {'; '.join(r['reasons'])}")
+        if r.get("computed") and r["computed"] != r["tier"]:
+            print(_color(f"  computed by the pipeline: {r['computed']}", _C.DIM))
+        return 0
+    by_name = args.by_name or f"{getpass.getuser()}@{socket.gethostname()}"
+    body = {"tier": args.tier, "responded_by": {"kind": args.by_kind, "name": by_name}}
+    if args.reason:
+        body["reason"] = args.reason
+    r = _request("POST", f"/v1/autonomous/specs/{args.spec_id}/tier", json=body)
+    print(_color(f"✓ {r['spec_id']} is now {r['tier'].upper()} "
+                 f"(by {args.by_kind}:{by_name})", _C.GREEN))
+    return 0
+
+
 def cmd_redeliver(args: argparse.Namespace) -> int:
     result = _request("POST", f"/v1/autonomous/specs/{args.spec_id}/redeliver")
     if result["queued"]:
@@ -318,11 +339,21 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--reject", action="store_true")
     p.add_argument("--notes", help="markdown notes to attach")
     p.add_argument("--as", dest="by_kind", default="human",
-                   choices=["human", "session", "policy", "script"],
+                   choices=["human", "session", "script"],
                    help="who is answering (recorded on the gate; default human)")
     p.add_argument("--by", dest="by_name",
                    help="name within that kind (default: user@host)")
     p.set_defaults(func=cmd_review)
+
+    p = sub.add_parser("tier", help="show a spec's consequence tier, or raise it")
+    p.add_argument("spec_id")
+    p.add_argument("tier", nargs="?", choices=["low", "medium", "high"],
+                   help="the tier to raise it to (it cannot be lowered)")
+    p.add_argument("--reason", help="why, recorded with the tier")
+    p.add_argument("--as", dest="by_kind", default="human",
+                   choices=["human", "session", "script"])
+    p.add_argument("--by", dest="by_name", help="name within that kind (default: user@host)")
+    p.set_defaults(func=cmd_tier)
 
     p = sub.add_parser("events", help="tail the event log for a spec")
     p.add_argument("spec_id")

@@ -97,6 +97,18 @@ class EventKind(str, Enum):
     # served at base_ref for this spec, what it could not, and which role
     # triggered the fetch. Used to be an AGENT_RAN row with role=context.
     CONTEXT_ASSEMBLED = "context_assembled"
+    # DEV-980: a spec's consequence tier. One record each time the pipeline
+    # computes it (plan time, and from the delivered files before a release
+    # answer) and each time a person raises it. The spec's tier is the highest
+    # of them; nothing lowers one. Read through gate_policy.effective_tier.
+    TIER_ASSIGNED = "tier_assigned"
+    # DEV-980: an after-the-fact review of one policy answer. The payload names
+    # the gate, the reviewer and `verdict` (agree | disagree). A disagreement
+    # sends its tier back to human answers until the policy version changes.
+    POLICY_AUDITED = "policy_audited"
+    # DEV-973: a spec's spend crossed its ceiling. Its own kind so the stop is
+    # never read as a failure of whichever agent happened to be running.
+    SPEND_CEILING_REACHED = "spend_ceiling_reached"
 
 
 # ── Payload schemas for the taxonomy events (DEV-669) ────────────────────────
@@ -255,13 +267,16 @@ class Artifact(_Base):
     created_at: datetime
 
 
-# Who answered a gate (DEV-977). The API accepts the first four from callers;
-# `pipeline` is the daemon answering a gate it opened for its own bookkeeping
+# Who answered a gate (DEV-977). The API accepts `human`, `session` and
+# `script` from callers. `policy` is the daemon approving a plan or release
+# gate under a gate-policy rule (DEV-980), named `<rule>@<version>`; no caller
+# may claim it. `pipeline` is the daemon answering a gate it opened for its
+# own bookkeeping
 # (an automated retry, a guard rejection, a replan), and `unknown` is a past or
 # reverse-synced answer whose author the record cannot tell. Attribution, not
 # authentication: the caller states its kind.
 RESPONDER_KINDS = ("human", "session", "policy", "script", "pipeline", "unknown")
-CALLER_RESPONDER_KINDS = ("human", "session", "policy", "script")
+CALLER_RESPONDER_KINDS = ("human", "session", "script")
 ResponderKind = Literal["human", "session", "policy", "script", "pipeline", "unknown"]
 
 
@@ -334,6 +349,13 @@ class GateRespondRequest(BaseModel):
     decision: str  # 'approved' or 'rejected'
     notes: Optional[str] = None
     responded_by: Responder  # required (DEV-977); kind in CALLER_RESPONDER_KINDS
+
+
+class RaiseTierRequest(BaseModel):
+    """POST /v1/autonomous/specs/{id}/tier body (DEV-980)."""
+    tier: Literal["low", "medium", "high"]
+    reason: Optional[str] = None
+    responded_by: Responder  # kind in CALLER_RESPONDER_KINDS
 
 
 class CancelSpecRequest(BaseModel):
