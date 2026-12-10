@@ -3,8 +3,8 @@
 Run 61 (spec_360d8d96): fast_implementer's attempt 0 was five manifest-mode
 calls, 71,399 prompt tokens in SUM. The fit check read that as one prompt,
 added the 16,000 completion budget, ruled out every 64K agent and left
-[moe, deep]; `_rotation_pick` then skipped moe and sent retry 1 to
-deep_implementer. The retry's own budget line said ~18,357 prompt tokens —
+the two larger windows; `_rotation_pick` then skipped the first and sent
+retry 1 to deep_implementer. The retry's own budget line said ~18,357 prompt tokens —
 it fit everywhere.
 """
 
@@ -13,8 +13,7 @@ from coding_model_autonomous import retry_policy as rp
 from coding_model_autonomous.models import EventKind
 
 WINDOWS = {"implementer": 65536, "ornith": 65536,
-           "moe_implementer": 131072, "fast_implementer": 65536,
-           "deep_implementer": 262144}
+           "fast_implementer": 65536, "deep_implementer": 262144}
 COMPLETION = 16000
 RUN61_CALLS = [9_100, 18_357, 14_600, 14_742, 14_600]      # sums to 71,399
 
@@ -67,11 +66,16 @@ def test_run61_retry_now_fits_every_agent_and_rotates_normally():
     assert rp._rotation_pick("fast_implementer", 1, eligible=eligible) == "implementer"
 
 
-def test_run61_as_it_was_now_picks_moe_not_deep():
-    """Even with the inflated estimate, the first agent that fits goes first."""
-    eligible = rp.eligible_agents(71_399 + COMPLETION, WINDOWS.get)
-    assert set(eligible) == {"moe_implementer", "deep_implementer"}
-    assert rp._rotation_pick("fast_implementer", 1, eligible=eligible) == "moe_implementer"
+def test_run61_as_it_was_now_picks_the_first_fit_not_the_last(monkeypatch):
+    """Even with the inflated estimate, the first agent that fits goes first.
+    The chain then had a 128K agent ahead of deep_implementer; `wide` stands
+    in for it."""
+    monkeypatch.setattr(rp, "_IMPLEMENTER_ROTATION", [
+        "implementer", "fast_implementer", "ornith", "wide", "deep_implementer"])
+    windows = {**WINDOWS, "wide": 131072}
+    eligible = rp.eligible_agents(71_399 + COMPLETION, windows.get)
+    assert eligible == ["wide", "deep_implementer"]
+    assert rp._rotation_pick("fast_implementer", 1, eligible=eligible) == "wide"
 
 
 def test_an_eligible_initial_agent_keeps_the_old_offset():

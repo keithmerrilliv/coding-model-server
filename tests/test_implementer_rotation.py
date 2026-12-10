@@ -1,8 +1,7 @@
 """The implementer rotation, and what each slot in it runs.
 
 Retries walk the rotation cheapest-first; attempt 0 is chosen by tier or
-recommendation, and `ornith` can never make it (DEV-931). `moe_implementer`
-runs Ornith-1.5-122B since DEV-979, at the settings its eval measured.
+recommendation, and `ornith` can never make it (DEV-931).
 """
 from coding_model_server.config import Config
 from coding_model_autonomous.executor import (
@@ -13,12 +12,10 @@ from coding_model_autonomous.retry_policy import _IMPLEMENTER_ROTATION
 
 def test_the_rotation_is_ordered_by_what_an_attempt_costs():
     """The walk is failure-triggered, so every slot ahead of the one that
-    delivers is paid in full: the 35B decoders take the early retries, the
-    122B (about 16 tok/s, reasoning to 8192 tokens) the last one before the
-    window fallback."""
+    delivers is paid in full: the 35B decoders take the retries, ahead of
+    the window fallback."""
     assert _IMPLEMENTER_ROTATION == [
-        "implementer", "fast_implementer", "ornith", "moe_implementer",
-        "deep_implementer"]
+        "implementer", "fast_implementer", "ornith", "deep_implementer"]
 
 
 def test_every_rotation_agent_is_registered_with_a_readable_window():
@@ -30,18 +27,17 @@ def test_every_rotation_agent_is_registered_with_a_readable_window():
 
 def test_a_failed_first_attempt_is_retried_on_the_cheap_agents_first():
     from coding_model_autonomous import retry_policy as rp
-    assert [rp._rotation_pick("implementer", n) for n in (1, 2, 3, 4)] == [
-        "fast_implementer", "ornith", "moe_implementer", "deep_implementer"]
-    for first in ("fast_implementer", "moe_implementer"):
-        walk = [rp._rotation_pick(first, n) for n in (1, 2, 3, 4)]
-        assert walk[0] == "implementer"
-        assert walk[-1] == "deep_implementer"
+    assert [rp._rotation_pick("implementer", n) for n in (1, 2, 3)] == [
+        "fast_implementer", "ornith", "deep_implementer"]
+    walk = [rp._rotation_pick("fast_implementer", n) for n in (1, 2, 3)]
+    assert walk[0] == "implementer"
+    assert walk[-1] == "deep_implementer"
 
 
-def test_escalation_for_size_reaches_the_cheapest_window_that_fits():
+def test_escalation_for_size_reaches_the_first_window_that_fits():
     """The rotation is also plan_dispatch's candidate order: a prompt too big
     for the chosen agent goes to the first candidate that holds it. With the
-    live windows that is moe_implementer's 128K, ahead of anything slower."""
+    live windows that is deep_implementer's 256K, the only one past 64K."""
     from coding_model_autonomous import context as ctx
     windows = {a: int(Config.AGENTS[a]["model_config"]["n_ctx"])
                for a in _IMPLEMENTER_ROTATION}
@@ -51,7 +47,7 @@ def test_escalation_for_size_reaches_the_cheapest_window_that_fits():
         agent="implementer", candidates=_IMPLEMENTER_ROTATION,
         window_of=windows.get,
         sections=[ctx.Section(ctx.SECTION_EDITABLE, files, 400_000)])
-    assert alloc.agent == "moe_implementer"
+    assert alloc.agent == "deep_implementer"
     assert not alloc.dropped_any
 
 
@@ -63,7 +59,7 @@ def test_deep_is_the_window_fallback_not_a_retry_slot():
     assert _IMPLEMENTER_ROTATION[-1] == "deep_implementer"
     assert "deep_implementer" not in TIER_TO_IMPLEMENTER.values()
     windows = {"implementer": 65536, "ornith": 65536,
-               "moe_implementer": 131072, "fast_implementer": 65536,
+               "fast_implementer": 65536,
                "deep_implementer": 262144}
     assert rp.eligible_agents(200_000, windows.get) == ["deep_implementer"]
     assert rp._rotation_pick("implementer", 1,
@@ -77,23 +73,17 @@ def test_ornith_is_retry_only():
     assert "ornith" not in TIER_TO_IMPLEMENTER.values()
 
 
-def test_moe_implementer_runs_ornith_122b_as_measured():
-    """DEV-979 decided the slot on these settings: repeat_penalty 1.05, an 8192
-    reasoning budget, the think-tag escape and the <tool_call> ban. The card's
-    sampling was measured and not adopted, so there is no sampling block."""
-    agent = Config.AGENTS["moe_implementer"]
-    cfg = agent["model_config"]
-    assert "Ornith-1.5-122B" in cfg["path"]
-    assert cfg["n_ctx"] == 131072
-    assert cfg["repeat_penalty"] == 1.05
-    args = cfg["server_extra_args"]
-    assert args[args.index("--reasoning-budget") + 1] == "8192"
-    assert cfg["escape_in_prompt"] == {"<think>": "< think >",
-                                       "</think>": "< /think >"}
-    assert [248058, -100.0] in cfg["logit_bias"]
-    assert not cfg.get("sampling")
-    assert "extreme" in TIER_TO_IMPLEMENTER and \
-        TIER_TO_IMPLEMENTER["extreme"] == "moe_implementer"
+def test_the_hardest_tier_starts_on_the_implementer():
+    """DEV-1056 retired `moe_implementer` (Ornith-1.5-122B), the old `extreme`
+    pick: on golden set v1 it passed no case `implementer` fails, at about
+    four times the model time. The tier stays, so a design that names it still
+    gets an agent."""
+    assert TIER_TO_IMPLEMENTER["extreme"] == "implementer"
+    assert "moe_implementer" not in Config.AGENTS
+    assert "moe_implementer" not in _IMPLEMENTER_ROTATION
+    assert "moe_implementer" not in ALLOWED_IMPLEMENTER_AGENTS
+    for cfg in (a["model_config"] for a in Config.AGENTS.values()):
+        assert "Ornith-1.5-122B" not in cfg["path"]
 
 
 def test_retired_arms_are_gone():
@@ -183,7 +173,7 @@ def test_the_window_tiers_are_the_same_model_at_a_larger_window():
 
 def test_the_window_tiers_are_for_the_replay_only():
     """Keith's call (DEV-1036): live routing is unchanged, so a prompt too
-    large for a 64K agent still goes to deep_implementer or moe_implementer."""
+    large for a 64K agent still goes to deep_implementer."""
     from coding_model_autonomous import settings
     from coding_model_server.roster import IMPLEMENTER_WINDOW_TIERS
     for name in (t for tiers in IMPLEMENTER_WINDOW_TIERS.values() for t in tiers):

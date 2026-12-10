@@ -49,9 +49,9 @@ def _choose(db, spec, spec_dir, task, completion=8_000):
 def test_attempt_zero_takes_the_architects_recommendation(attempt):
     db, spec, spec_dir, at_retry = attempt
     (spec_dir / "complexity.json").write_text(
-        json.dumps({"tier": "low", "recommended_agent": "moe_implementer"}))
+        json.dumps({"tier": "low", "recommended_agent": "deep_implementer"}))
     c = _choose(db, spec, spec_dir, at_retry(0))
-    assert (c.agent, c.assignment) == ("moe_implementer", "recommended")
+    assert (c.agent, c.assignment) == ("deep_implementer", "recommended")
 
 
 def test_without_a_recommendation_the_anchor_is_the_role_default_not_the_task(

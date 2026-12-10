@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """DEV-978: repeated runs of the golden set through named agents.
 
-    venv/bin/python scripts/eval_repeat.py -a implementer -a moe_implementer \\
+    venv/bin/python scripts/eval_repeat.py -a implementer -a ornith \\
         [--runs 3] [--kind near_miss --kind done_first] [--out FILE]
 
 Each (agent, case, run) is one ``replay_implementer.replay`` and one JSONL row,

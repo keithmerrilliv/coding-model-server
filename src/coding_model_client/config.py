@@ -127,7 +127,6 @@ THEME_STYLES = {
     "deep_implementer":  {"color": COLORS['GREEN'],   "icon": "\U0001f9e0", "prompt": "Deep Impl"},
     "fast_implementer":  {"color": COLORS['GREEN'],   "icon": "\u23e9",     "prompt": "Fast Impl"},
     "qwen38_architect":  {"color": COLORS['HEADER'],  "icon": "\U0001f3d7\ufe0f", "prompt": "Architect"},
-    "moe_implementer":   {"color": COLORS['GREEN'],   "icon": "\U0001f319", "prompt": "MoE Impl"},
     "dense_architect":     {"color": COLORS['HEADER'],  "icon": "\U0001f3af", "prompt": "Dense Arch"},
     # DEV-154: this existed in the server registry but not here, so it
     # rendered with the default robot theme.

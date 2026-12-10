@@ -176,11 +176,13 @@ TIER_TO_IMPLEMENTER = {
     "low": "fast_implementer",
     "medium": "implementer",
     "high": "implementer",
-    "extreme": "moe_implementer",
+    # No agent on the roster passes a golden-set case `implementer` fails
+    # (DEV-978), so the hardest tier has nothing better to start on.
+    "extreme": "implementer",
 }
 
 ALLOWED_IMPLEMENTER_AGENTS = {
-    "fast_implementer", "implementer", "deep_implementer", "moe_implementer",
+    "fast_implementer", "implementer", "deep_implementer",
 }
 
 
@@ -220,19 +222,17 @@ def _select_implementer_agent(spec_dir) -> "str | None":
 #                        per task (DEV-931), so ~250 s per call: a second
 #                        training lineage on the same 35B-A3B shape, served
 #                        with a 4096-token reasoning budget
-#   moe_implementer      Ornith-1.5-122B, 16.6 / 15.1 tok/s decode, reasoning
-#                        to an 8192-token budget (DEV-979)
 #   deep_implementer     last for a different reason — see the end of this
 #                        comment
 #
-# The chain spans three model families (Qwen3.6, Qwen3-Coder, Ornith), which
+# The chain spans three model families (Qwen4, Qwen3-Coder, Ornith), which
 # is what gets a spec out of one model's blind spot; the order only decides
 # which of them is tried while a failure is still cheap.
 #
 # The same list is the escalation order when a prompt does not fit the chosen
 # agent (context.plan_dispatch takes the first candidate that holds it), so
-# cheapest-first there means a prompt too big for the 64K agents lands on
-# moe_implementer's 128K before anything slower.
+# a prompt too big for the 64K agents lands on deep_implementer's 256K, the
+# only larger window in the chain.
 #
 # GLM (Zhipu) is absent on purpose: as a reasoning model it burns the
 # per-file/manifest budget on reasoning (even with --reasoning-budget 0, which
@@ -255,8 +255,7 @@ def _select_implementer_agent(spec_dir) -> "str | None":
 # window is the only one some self-target prompts fit, and eligible_agents()
 # still routes those to it (sole_fit).
 _IMPLEMENTER_ROTATION = [
-    "implementer", "fast_implementer", "ornith", "moe_implementer",
-    "deep_implementer",
+    "implementer", "fast_implementer", "ornith", "deep_implementer",
 ]
 
 # DEV-989: one agent for every implementer attempt, for measuring that agent.

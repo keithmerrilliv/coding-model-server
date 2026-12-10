@@ -545,7 +545,7 @@ def _generate_via_manifest(
     # of the implementer's MAX_RETRIES attempts. An unreadable response says
     # nothing about whether this agent can do the work (DEV-431), so rotating
     # down a tier over a corrupted delimiter — which is what run 6 of DEV-102
-    # did, moe_implementer -> fast_implementer — spends capability to fix a
+    # did, from its slowest agent to its fastest — spends capability to fix a
     # typo. Only an exhausted parse budget propagates to the caller.
     manifest: ManifestResult | ParseError | None = None
     # DEV-924: a manifest prompt carries no files, so the imports come from
