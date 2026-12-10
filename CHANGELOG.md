@@ -1,6 +1,23 @@
 # Changelog
 
-## Unreleased
+## v0.8.0 — unreleased
+
+<!-- readme: **Accountable autonomy.** Every gate answer records who or what gave it and every spec reports what it cost; roster changes are decided on a frozen golden set replayed three times per agent; and a written policy can answer low-consequence gates inside a spend ceiling, with a sampled audit. Qwen4-35B-A3B takes the implementer slot, and Jira becomes a one-way mirror. -->
+
+The accountable-autonomy release ([DEV-976](https://keith-merrill4.atlassian.net/browse/DEV-976)). Every gate answer records who or what gave it (a person, a session, a script, the policy or the pipeline), and every spec reports its cost in tokens, model minutes and kWh. Roster changes are decided on an instrument, not a head-to-head: a frozen golden set of 29 implementer cases, replayed from each attempt's starting state three times per agent, under a written decision rule with two controls. On it Qwen4-35B-A3B took the `implementer` slot, and Flint 1.1 and `moe_implementer` (Ornith-1.5-122B) were retired. Each accepted plan gets a consequence tier, and a versioned policy can answer the plan gate of a low-tier spec and the release gate of a low- or medium-tier one, inside a spend ceiling per spec and with a sampled audit afterwards; it is off until switched on. A prompt-injection review of that feature made Jira a one-way mirror: nothing done in Jira answers a gate. Around them, an attempt that is short of a file or whose edits do not apply is finished within the attempt, a spec can no longer wedge, and gate text reads properly in Jira.
+
+### Upgrading
+
+- **Gates are answered through the CLI or the HTTP API only.** Closing a gate's Jira issue, or commenting `REJECT` on it, does nothing ([DEV-1049](https://keith-merrill4.atlassian.net/browse/DEV-1049)). Any client of `POST /v1/autonomous/gates/{id}/respond` must send `responded_by`.
+- **The policy answers nothing until it is switched on:** `AUTONOMOUS_GATE_POLICY=1` for the orchestrator, and a repository listed under `release_repos` in `gate_policy.yaml` for releases. With it on, a spec with no ceiling of its own gets its tier's default spend ceiling.
+- `implementer` loads Qwen4-35B-A3B UD-Q4_K_M (two shards, about 35 GB, under `unsloth/Qwen4-35B-A3B-GGUF/UD-Q4_K_M/`; `MODEL_PATH_QWEN4` overrides it).
+- `moe_implementer` and `flint` are gone. `MODEL_PATH_ORNITH122` and `MODEL_PATH_FLINT` are no longer read, and the `ornith-ai/Ornith-1.5-122B-GGUF` (76 GB) and `unsloth/flint-v1.1-GGUF` (25 GB) directories can be deleted. An implementer prompt that does not fit a 64K window now goes straight to `deep_implementer`.
+- The dashboard's Video page and `GET /v1/admin/video_pipeline` are gone; `VIDEO_PIPELINE_STATE_DIR` is no longer read.
+- `markdown-it-py` is a new dependency (already present wherever `rich` is installed).
+- Dashboards or queries that group on `parse_failure` will see most of it move to `missing_output`.
+- Restart the server, the orchestrator and `coding-model-monitor`; re-run `sudo bash scripts/enable_rapl_reading.sh --execute` once; run `bash scraping/refresh_apple_docs.sh GameController` once.
+
+Each entry below carries its own detail.
 
 ### Shipped
 
