@@ -123,7 +123,12 @@ def summarise(rows: list[dict]) -> dict:
             kp = sum(1 for r in k if r.get("result") == "pass")
             per_kind[kind] = {"n": len(k), "passed": kp, "rate": round(kp / len(k), 3) if k else None,
                               "interval": [round(x, 3) for x in wilson(kp, len(k))]}
-        done = [r for r in scored if r.get("kind") == "done_first"]
+        # The control compares a replay with a gate's verdict on the archived
+        # attempt. An archived attempt that reached no gate has no verdict to
+        # agree with, so its case is left out (Keith, 2026-12-10).
+        done_all = [r for r in scored if r.get("kind") == "done_first"]
+        done = [r for r in done_all
+                if (r.get("archived") or {}).get("outcome") != "no_gate"]
         agree = sum(1 for r in done
                     if (r.get("result") == "pass") == ((r.get("archived") or {}).get("outcome") == "approved"))
         out[agent] = {
@@ -143,7 +148,8 @@ def summarise(rows: list[dict]) -> dict:
             "median_wall_s": _median([r.get("wall_s") for r in scored]),
             "median_tokens": _median([r.get("tokens") for r in scored]),
             "by_kind": per_kind,
-            "positive_control": {"done_cases": len(done), "agree_with_archive": agree},
+            "positive_control": {"done_cases": len(done), "agree_with_archive": agree,
+                                 "no_gate_excluded": len(done_all) - len(done)},
             "common": {"cases": len(common), "n": len(on_common), "passed": common_passed,
                        "rate": round(common_passed / len(on_common), 3) if on_common else None},
             "by_tier": by_tier,
@@ -214,7 +220,9 @@ def markdown(summary: dict) -> str:
         pc = s["positive_control"]
         if agent != EMPTY_AGENT and pc["done_cases"]:
             lines.append(f"Positive control (`{agent}`): replay agrees with the archived first-attempt "
-                         f"outcome on {pc['agree_with_archive']}/{pc['done_cases']} done-spec runs")
+                         f"outcome on {pc['agree_with_archive']}/{pc['done_cases']} done-spec runs"
+                         + (f" ({pc['no_gate_excluded']} more left out: the archived attempt "
+                            f"reached no gate)" if pc.get("no_gate_excluded") else ""))
     return "\n".join(lines)
 
 

@@ -976,7 +976,7 @@ holds (`daemon/policy_gate.decide`):
 | The gate recorded what it was opened on (`basis` on its `gate_created` event), with no caveat | a validated plan | a green suite and a reviewer PASS. Adjudication and synthesis gates carry no basis. Caveats: tests not run, non-exact edit applies, reviewer writes redirected or refused, device leg did not run |
 | The spec has a tier and a rule covers it | yes | yes, on the tier recomputed from the files about to be delivered |
 | The plan requires tests and asks for no device run | yes | |
-| The repository is listed under `release_repos` | | yes. The list is empty as shipped, so no release is answered until a repository's remote has been checked: a push to `pipeline/<spec>` must start no CI, deployment or mirroring |
+| The repository is listed under `release_repos` | | yes. A repository is added only after its remote has been checked: a push to `pipeline/<spec>` must start no CI, deployment or mirroring. `centipede` is the one listed |
 | The design and the code were approved by `human` or `session` | | yes. A script, an unnamed responder or a Jira close does not count |
 | The delivered files are the plan's implement outputs, plus test files | | yes |
 | The audit has not suspended the tier | yes | yes |

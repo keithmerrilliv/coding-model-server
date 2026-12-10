@@ -38,7 +38,11 @@ Otherwise the challenger is retired and its GGUF deleted.
   0 on every case.
 * **Positive:** on the done-spec cases, an incumbent's replays agree with the
   archived first-attempt outcome (approved = pass) on at least **60 %** of
-  runs. *Confirmed by Keith 2026-12-07.* A first
+  runs. *Confirmed by Keith 2026-12-07.* A done-spec case whose archived first
+  attempt reached no gate is left out of this control: there is no verdict
+  for the replay to agree with. *Decided by Keith 2026-12-10*, after the
+  second batch read 57 % with those cases counted and 71 % without, every
+  disagreement being a replay that passed. A first
   attempt is a noisy event, so agreement well below 100 % is expected. The
   control's job is to catch a replay that systematically differs from the
   run it rebuilds, for example the wrong commit, missing context or a broken
