@@ -207,7 +207,7 @@ def _window(agent):
 
 class TestRotateAmongFits:
     def test_eligible_agents_keeps_rotation_order_and_drops_small_windows(self):
-        assert rp.eligible_agents(70_000, _window) == ["moe_implementer", "deep_implementer"]
+        assert rp.eligible_agents(70_000, _window) == ["deep_implementer"]
         assert rp.eligible_agents(10_000, _window) == rp._IMPLEMENTER_ROTATION
 
     def test_no_known_window_fits_means_none_not_empty(self):
@@ -219,13 +219,16 @@ class TestRotateAmongFits:
             assert rp._rotation_pick("fast_implementer", retry,
                                      eligible=["deep_implementer"]) == "deep_implementer"
 
-    def test_two_eligible_agents_alternate_in_rotation_order(self):
-        # Chain order since DEV-821 puts moe before deep. fast_implementer made
-        # attempt 0 and does not fit, so retry 1 takes the FIRST agent that
-        # does (DEV-823: counting from index 1 skipped moe and ran deep).
-        picks = [rp._rotation_pick("fast_implementer", r, eligible=["deep_implementer", "moe_implementer"])
+    def test_two_eligible_agents_alternate_in_rotation_order(self, monkeypatch):
+        # `wide` stands in for a larger window ahead of deep in the chain.
+        # fast_implementer made attempt 0 and does not fit, so retry 1 takes
+        # the FIRST agent that does (DEV-823: counting from index 1 skipped
+        # it and ran deep).
+        monkeypatch.setattr(rp, "_IMPLEMENTER_ROTATION", [
+            "implementer", "fast_implementer", "ornith", "wide", "deep_implementer"])
+        picks = [rp._rotation_pick("fast_implementer", r, eligible=["deep_implementer", "wide"])
                  for r in (1, 2, 3, 4)]
-        assert picks == ["moe_implementer", "deep_implementer", "moe_implementer", "deep_implementer"]
+        assert picks == ["wide", "deep_implementer", "wide", "deep_implementer"]
 
     def test_without_eligibility_the_rotation_is_unchanged(self):
         # The chain is cheapest-first: retry 1 after `implementer` is the

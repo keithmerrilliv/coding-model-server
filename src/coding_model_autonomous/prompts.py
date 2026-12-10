@@ -68,7 +68,7 @@ ARCHITECT_SYSTEM_PROMPT = textwrap.dedent("""\
 
     <<<COMPLEXITY>>>
     Tier: <low|medium|high|extreme>
-    Recommended agent: <fast_implementer|implementer|deep_implementer|moe_implementer>
+    Recommended agent: <fast_implementer|implementer|deep_implementer>
     Justification: <one or two sentences citing concrete signals — file count,
     language count, algorithmic depth, integration surface, edge-case density,
     test surface — that drove the tier and agent choice>
@@ -87,7 +87,7 @@ ARCHITECT_SYSTEM_PROMPT = textwrap.dedent("""\
     - extreme: production system with concurrency, persistence, or security
                surface; multi-module refactor of an existing codebase; or
                anything where correctness depends on subtle invariants.
-               Suits `moe_implementer`.
+               Suits `implementer`.
 
     # Rules
 

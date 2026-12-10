@@ -146,7 +146,7 @@ def _ctx_capable_agent(spec_id: str, agent: "str | None", messages: list,
     manifest and per-file calls, the synthesis repair — the whole prompt is
     fixed, so the only lever is which window it goes to. The architect's
     complexity recommendation and the retry rotation are both context-blind:
-    run 19 rotated a 152K-token prompt onto moe_implementer's 116K window,
+    run 19 rotated a 152K-token prompt onto a 116K window,
     and run 21 v2's architect recommended fast_implementer (64K) for a 75K
     prompt. Escalate to the first rotation agent that holds prompt +
     completion + reasoning; when none does, :class:`PromptTooLarge` reaches

@@ -33,7 +33,7 @@ from coding_model_server.daemon import build_check
 from coding_model_server.daemon import implementer_stage
 from coding_model_server.daemon import synthesis_stage
 
-ROTATION = ["implementer", "deep_implementer", "moe_implementer", "fast_implementer"]
+ROTATION = ["implementer", "deep_implementer", "ornith", "fast_implementer"]
 
 
 @pytest.fixture(autouse=True)

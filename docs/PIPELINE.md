@@ -542,13 +542,11 @@ table to read first when a run ends somewhere surprising.
 `MAX_RETRIES` bounds how many implementer attempts there are; the rotation
 decides who makes each one. Attempt 0 goes to the architect's pick. Every
 later attempt walks a fixed chain, `retry_policy._IMPLEMENTER_ROTATION`:
-`implementer`, `fast_implementer`, `ornith`, `moe_implementer`,
-`deep_implementer`. The chain is ordered by what an
+`implementer`, `fast_implementer`, `ornith`, `deep_implementer`. The chain is ordered by what an
 attempt costs, cheapest first: the walk is failure-triggered, so every slot
 ahead of the one that delivers is paid in full. `implementer` averages 165 s a
 call at 64 tok/s; `ornith` about 250 s at 65 tok/s, because it spends 1.6×
-the tokens (DEV-931); `moe_implementer` (Ornith-1.5-122B since DEV-979)
-decodes at about 16 tok/s and reasons up to 8,192 tokens first. `deep_implementer` is last for a different reason (DEV-821):
+the tokens (DEV-931). `deep_implementer` is last for a different reason (DEV-821):
 it is the window fallback. Its 256K window is the only one some self-target
 prompts fit, so the fit check still reaches it when nothing else holds the
 prompt.
@@ -590,14 +588,13 @@ sequenceDiagram
 
 The chain always starts from the attempt-0 agent and continues in chain
 order, so the tier decides the whole sequence. A retry's index is its
-`retry_count` plus `k`; attempt 5 wraps to the attempt-0 agent again.
+`retry_count` plus `k`; attempt 4 wraps to the attempt-0 agent again.
 
 | Attempt-0 agent | How it is chosen | Attempts 1 to 5 |
 |---|---|---|
-| `implementer` | tier `medium` or `high`, or no `complexity.json` | fast, ornith, moe, deep, implementer |
-| `fast_implementer` | tier `low` | implementer, ornith, moe, deep, fast |
-| `moe_implementer` | tier `extreme` | implementer, fast, ornith, deep, moe |
-| `deep_implementer` | only when the architect recommends it by name | implementer, fast, ornith, moe, deep |
+| `implementer` | tier `medium`, `high` or `extreme`, or no `complexity.json` | fast, ornith, deep, implementer, fast |
+| `fast_implementer` | tier `low` | implementer, ornith, deep, fast, implementer |
+| `deep_implementer` | only when the architect recommends it by name | implementer, fast, ornith, deep, implementer |
 
 `ornith` is retry-only: it is in the chain but not in
 `TIER_TO_IMPLEMENTER` or `ALLOWED_IMPLEMENTER_AGENTS`, so it never makes

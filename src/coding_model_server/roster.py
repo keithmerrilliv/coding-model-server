@@ -29,12 +29,11 @@ from .agent_prompts import (
 #   deep_implementer 23.9 / 22.9   5459    (v0.7.0: 23.3 / 21.9  5465)
 #   fast_implementer 57.7 / 42.3   1394    (v0.7.0: 55.7 / 41.9  1397)
 #   deep_reviewer    22.0 /  --    5616    (v0.7.0: 19.6 /  --   4747)
-#   moe_implementer  11.2 /  9.5   1474    (v0.7.0: 10.2 /  9.2  1531)
 #   dense_architect  23.7 / 17.0    845    (v0.7.0: 24.7 / 18.1   431)
 #   qwen38_architect 20.8 / 15.7   1622    (v0.7.0: 21.0 / 16.5  1188)
 #   glimmer          13.1 / 11.1   1255    (v0.7.0: 13.3 / 11.3  1260)
 # Prefill is 2-16% faster on every config. Decode is mixed: the reviewer
-# gains 12% and moe_implementer 9%, while the two 27B architects lose 1-6%
+# gains 12%, while the two 27B architects lose 1-6%
 # and gain ~420 MiB of headroom each (the planner's cushion doubles, DEV-941).
 # Greedy output differs from v0.7.0 on eight configs and matches on glimmer.
 # The reviewer's long-prompt decode reads "--" because the raw /completion
@@ -476,44 +475,6 @@ _MOE_ORNITH = _create_model_config(
     logit_bias=[[248058, -100.0], [248059, -100.0]],
 )
 
-# ORNITH-1.5-122B Q4_K_M — the `moe_implementer` model since DEV-979, which
-# it took from MiniMax M2.5 Q4_K_M on Keith's call (2026-12-06): 8-0 on the
-# blind eval at these settings and 20-3-1 over three runs at the card's
-# sampling, against about 4x the completion tokens and 2.5x the wall time.
-# It tied the synthesizer (Flash-Next) 5-5 on replays, so that slot stayed.
-# MIT, arch qwen35moe (the Qwen3.5-122B-A10B shape, ~10B
-# active), 75.8 GB; the rung is the retired 122B's at 128K, with the 35B
-# Ornith's --reasoning-budget. On v1.1.1, 2026-12-04: all experts on the CPU
-# 7,561 MiB free, 16.6 / 15.1 tok/s (MiniMax M2.5: 11.2 / 9.5); n_cpu_moe 44
-# 1,585 free, 17.8 / 16.1; 40 does not load. An expert cache is the better use
-# of the free VRAM if it wins.
-# Sampling and prompt, from the first eval (2026-12-05, 8 tasks; probe in
-# ~/Dev/dev979/probe_ornith_rp.py). The card's own coding sampling (temperature
-# 0.6, top_p 0.95, top_k 20, rp 1.0) was measured too and not adopted: no
-# better on the eval or the replays, and 6 of its 24 answers were abnormal.
-# * repeat_penalty 1.05, the Ornith family's value. At the 1.15 default,
-#   3 of 3 control prompts degenerated into synonym chains or stopped after a
-#   one-line preamble; at 1.05 none did.
-# * --reasoning-budget 8192. It reasons 4-7k tokens on these tasks, so at
-#   4096 the forced close landed mid-thought and the turn ended with an empty
-#   answer (2 of 8).
-# * <think> and </think> are single tokens (248068/248069), so a quoted tag
-#   in a prompt closes the reasoning early: the DEV-934 escape, as on
-#   Flash-Next.
-# * <tool_call> and </tool_call> (248058/248059) are banned, as on the Qwen3
-#   rungs: after thinking it called tools in its native format instead of
-#   the pipeline's markers (2 of 8).
-_MOE_ORNITH122 = _create_model_config(
-    'MODEL_PATH_ORNITH122',
-    f'{_MODELS_ROOT}/ornith-ai/Ornith-1.5-122B-GGUF/Ornith-1.5-122B-Q4_K_M.gguf',
-    49, 131072, 4096,
-    server_extra_args=['--jinja', '--reasoning-format', 'none', '--swa-full',
-                       '--reasoning-budget', '8192'],
-    logit_bias=[[248058, -100.0], [248059, -100.0]],
-    cpu_moe=True, n_ubatch=3072,
-    repeat_penalty=1.05,
-    escape_in_prompt={'<think>': '< think >', '</think>': '< /think >'},
-)
 
 # QWEN4-35B-A3B UD-Q4_K_M — the `implementer` since 2026-12-08 (DEV-1033,
 # Keith's call). On golden set v1 (DEV-978) it scored 46% (37/81, interval
@@ -727,7 +688,7 @@ _DENSE_27B_38_192K = {**_DENSE_27B_38, 'n_ctx': 196608, 'n_cpu_ffn': 65}
 # larger window paid for by keeping more expert layers on the CPU. They exist
 # so `implementer` and `ornith` can be scored on the golden cases whose
 # editable file does not fit 64K (a 49K-token and a 118K-token file); live
-# routing still sends such a prompt to deep_implementer or moe_implementer.
+# routing still sends such a prompt to deep_implementer.
 # Both files' trained windows cover 192K (Qwen4 1,048,576; Ornith 262,144).
 # Measured 2026-12-08 on v1.1.1, desktop ~0.4 GiB, with a prompt that nearly
 # fills the window (107,861 tokens at 128K, 173,763 at 192K;
@@ -803,12 +764,6 @@ AGENTS = {
         _MOE_FLASHNEXT,
         executor=True,
         chat_template_kwargs={'reasoning_effort': 'medium'},
-    ),
-    'moe_implementer': _create_agent_config(
-        'Implementer — Ornith-1.5-122B Q4_K_M (~10B/125B MoE, 128K ctx Q8_0, ngl=49 cpu_moe, --reasoning-budget 8192)',
-        _IMPLEMENTER_SYSTEM_PROMPT,
-        _MOE_ORNITH122,
-        executor=True
     ),
     # Eval-only arms (DEV-1033): in AGENTS so the golden-set replay can name
     # them, and in no rotation, allowed list or tier, so the pipeline never
