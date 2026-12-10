@@ -4,6 +4,8 @@
 
 ### Shipped
 
+- [DEV-1037](https://keith-merrill4.atlassian.net/browse/DEV-1037) (part 1): the dashboard's Video page is gone, with its endpoint `GET /v1/admin/video_pipeline` and the `VIDEO_PIPELINE_STATE_DIR` setting. It showed the GoPro consolidation pipeline (`~/Dev/video-pipeline`), a separate program that has nothing to do with this server; that project gets its own status page.
+  **Upgrading:** `VIDEO_PIPELINE_STATE_DIR` is no longer read. The video pipeline itself is unaffected: it still writes `state.json`.
 - [DEV-1054](https://keith-merrill4.atlassian.net/browse/DEV-1054): text sent to Jira (gate prompts, spec text, run comments) is converted from Markdown to Jira's document format and posted through REST v3. It used to go as a plain string, which Jira reads as wiki markup: every `#` heading became a numbered-list item, so a design read as a column of "1.", and `:)` in code such as `normalizedInitials(_:)` became an emoji. A document Jira refuses is sent again as one code block, so the gate is still mirrored. Issues already in Jira are not rewritten.
   **Upgrading:** `markdown-it-py` is a new dependency (it was already installed wherever `rich` is). Without it, text arrives in Jira as one code block.
 - [DEV-978](https://keith-merrill4.atlassian.net/browse/DEV-978): the positive control leaves out done-spec cases whose archived first attempt reached no gate (Keith's decision). There is no verdict there for a replay to agree with, and counting them read a better pipeline as a worse replay: the second batch scored 57 % with them and 71 % without, against a 60 % threshold, with every disagreement a replay that passed. `scripts/eval_report.py` reports how many runs were left out, and `eval/DECISION_RULE.md` states the rule.
