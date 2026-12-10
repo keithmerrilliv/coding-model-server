@@ -458,6 +458,8 @@ class WriteOutcome:
     prior_role: Optional[str] = None
     detail: str = ""
     sha256: Optional[str] = None
+    # A refused write whose bytes equal the version already there (DEV-738).
+    identical: bool = False
 
     @property
     def ok(self) -> bool:
@@ -687,7 +689,8 @@ class ArtifactLedger:
                 outcome = WriteOutcome(
                     rel_path, None, REFUSED_COLLISION, role, prior_role,
                     detail=(f"byte-identical to the {prior.role}'s version — "
-                            f"discarded rather than contained"))
+                            f"discarded rather than contained"),
+                    identical=True)
             elif self.policy is CollisionPolicy.RENAME:
                 candidate = renamed_path(rel_path, role)
                 other = self.producer(candidate)
@@ -885,6 +888,14 @@ class ArtifactLedger:
             return ""
         return ("\n\n⚠ **" + heading + "** (DEV-642 artifact ledger):\n\n"
                 + "\n".join(f"- {ln}" for ln in lines) + "\n")
+
+    @staticmethod
+    def changed_nothing(outcomes: Iterable[WriteOutcome]) -> bool:
+        """True when no write was renamed, and none refused except as a
+        byte-identical copy of the version already there. Such a refusal
+        left the workspace exactly as the earlier role wrote it."""
+        return all(o.identical for o in outcomes
+                   if o.action in (ACTION_RENAMED, *REFUSALS))
 
     def size_block(self, paths: Iterable[str], heading: str) -> str:
         """Per-file line counts against the repository version (DEV-636):

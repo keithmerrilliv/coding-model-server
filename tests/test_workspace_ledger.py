@@ -127,6 +127,28 @@ class TestCollisionContainment:
                        for p in ledger.spec_dir.rglob("*.swift"))
         assert swift == [path]
 
+    def test_only_an_identical_refusal_counts_as_changing_nothing(self, ledger):
+        """DEV-980: the release caveat. A byte-identical rewrite left what was
+        tested untouched; a differing version, contained or refused, did not
+        get its way and someone should read why."""
+        path = "ElectricSheepTests/AudioscapeStateTests.swift"
+        ledger.write(path, self.SWIFT, role="implementer")
+        same = ledger.write(path, self.SWIFT, role="reviewer",
+                            kind=ArtifactKind.TEST_REPORT)
+        written = ledger.write("review_notes.md", "ok", role="reviewer")
+        assert same.identical and not written.identical
+        assert ArtifactLedger.changed_nothing([])
+        assert ArtifactLedger.changed_nothing([written])
+        assert ArtifactLedger.changed_nothing([same, written])
+        differs = ledger.write(path, self.SWIFT + "// stricter\n", role="reviewer",
+                               kind=ArtifactKind.TEST_REPORT)
+        assert differs.action in (ACTION_RENAMED, REFUSED_COLLISION)
+        assert not differs.identical
+        assert not ArtifactLedger.changed_nothing([same, differs])
+        refused = ledger.write("src/x.py", "", role="reviewer")
+        if refused.refused:
+            assert not ArtifactLedger.changed_nothing([refused])
+
     def test_identical_python_duplicate_is_discarded_too(self, ledger):
         # Language-agnostic: identical bytes are identical bytes.
         ledger.write("tests/test_x.py", TESTS, role="implementer")

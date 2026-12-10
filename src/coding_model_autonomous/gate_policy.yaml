@@ -7,7 +7,7 @@
 #
 # The policy answers nothing unless AUTONOMOUS_GATE_POLICY=1 is set for the
 # orchestrator; with it unset the tier is still computed and shown.
-version: 2
+version: 3
 
 # ── Consequence tier ─────────────────────────────────────────────────────────
 # Computed from the plan's implement outputs when the plan is accepted, and

@@ -864,11 +864,16 @@ def _run_reviewer(db: Database, spec: Spec, task, spec_dir) -> None:
             ),
             # DEV-980: what a policy rule may rely on. Anything the prompt
             # above flags for a reader is a caveat, and a caveat keeps the
-            # gate with a person.
+            # gate with a person. One flag is not: a reviewer that re-emitted
+            # a file byte for byte had the write refused and changed nothing,
+            # so what was tested is what the implementer wrote. A reviewer
+            # version that differs is a caveat, because the reviewer wanted
+            # other tests than the ones that ran.
             basis=policy_gate.release_basis(caveats=[
                 f"tests were not run: {tests_skipped_reason}" if tests_skipped_reason else "",
                 "non-exact edit applies" if tolerant_block else "",
-                "reviewer writes redirected or refused" if ledger_block else "",
+                "" if ArtifactLedger.changed_nothing(review_outcomes)
+                else "reviewer writes redirected or refused",
                 "device leg did not run" if _device_leg_did_not_run(test_output) else "",
             ]),
         )
