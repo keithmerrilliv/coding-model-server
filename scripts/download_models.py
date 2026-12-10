@@ -16,7 +16,10 @@ import os
 import sys
 from huggingface_hub import hf_hub_download, snapshot_download
 
-MODELS_ROOT = os.path.expanduser("~/.lmstudio/models")
+# The same root the roster resolves its GGUF paths against, so a download
+# lands where the server will look for it.
+MODELS_ROOT = os.path.expanduser(
+    os.getenv("CODING_MODEL_MODELS_ROOT", "~/.lmstudio/models"))
 BASE_DIR = os.path.join(MODELS_ROOT, "unsloth")
 
 MODELS = [
