@@ -448,3 +448,70 @@ class TestTierRoutes:
                 decision="approved", responded_by=Responder(kind="policy", name="x@1")))
         assert e.value.status_code == 400
         assert db.get_gate(gate.id).status is GateStatus.PENDING
+
+
+class TestAuditListAndRoutes:
+    @pytest.fixture
+    def routes(self, db, monkeypatch):
+        import coding_model_server.routes.autonomous as routes
+        monkeypatch.setattr(routes, "get_autonomous_db", lambda: db)
+        return routes
+
+    def _answered(self, db, n):
+        gates = []
+        for _ in range(n):
+            spec = _spec(db)
+            gate = _plan_gate(db, spec)
+            assert pg.maybe_answer(db, spec, gate) is True
+            gates.append(gate)
+        return gates
+
+    def test_every_policy_answer_is_listed_and_the_sample_marked(self, db, policy_on, routes):
+        gates = self._answered(db, 14)
+        out = routes.list_policy_answers()
+        assert [a["gate_id"] for a in out["answers"]] == [g.id for g in gates]
+        assert [a["ordinal"] for a in out["answers"] if a["review_due"]] == list(range(1, 11)) + [14]
+        assert out["summary"] == {"answers": 14, "review_due": 11, "reviewed": 0,
+                                  "outstanding": 11, "agree": 0, "disagree": 0}
+        assert all(a["tier"] == gp.LOW and a["rule"].startswith("plan_low@") for a in out["answers"])
+
+    def test_a_review_is_recorded_and_a_disagreement_suspends(self, db, policy_on, routes):
+        from coding_model_autonomous.models import AuditGateRequest, Responder
+        first, second = self._answered(db, 2)
+        keith = Responder(kind="human", name="keith")
+        routes.audit_gate(first.id, AuditGateRequest(verdict="agree", responded_by=keith))
+        out = routes.audit_gate(second.id, AuditGateRequest(
+            verdict="disagree", notes="plan dropped a criterion", responded_by=keith))
+        assert out["suspended_tiers"] == [gp.LOW]
+        listed = routes.list_policy_answers()
+        assert [a["verdict"] for a in listed["answers"]] == ["agree", "disagree"]
+        assert listed["answers"][1]["notes"] == "plan dropped a criterion"
+        assert listed["summary"]["disagree"] == 1 and listed["summary"]["outstanding"] == 0
+        # The approval it reviews stands; only later gates go back to people.
+        assert db.get_gate(second.id).status is GateStatus.APPROVED
+
+    def test_only_a_policy_answer_can_be_audited_and_only_by_a_person(self, db, policy_on, routes):
+        from fastapi import HTTPException
+        from coding_model_autonomous.models import AuditGateRequest, Responder
+        spec = _spec(db)
+        human_gate = _plan_gate(db, spec)
+        db.respond_to_gate(human_gate.id, "approved", responded_by=("human", "keith"))
+        with pytest.raises(HTTPException) as e:
+            routes.audit_gate(human_gate.id, AuditGateRequest(
+                verdict="agree", responded_by=Responder(kind="human", name="keith")))
+        assert e.value.status_code == 409
+        (policy_gate_,) = self._answered(db, 1)
+        with pytest.raises(HTTPException) as e:
+            routes.audit_gate(policy_gate_.id, AuditGateRequest(
+                verdict="agree", responded_by=Responder(kind="script", name="x")))
+        assert e.value.status_code == 400
+
+    def test_the_policy_view_says_what_would_happen_and_answers_nothing(self, db, policy_on, routes):
+        spec = _spec(db)
+        gate = _plan_gate(db, spec)
+        view = routes.gate_policy_view(gate.id)
+        assert (view["covered"], view["rule"]) == (True, "plan_low")
+        assert db.get_gate(gate.id).status is GateStatus.PENDING
+        design = db.create_gate(spec_id=spec.id, gate_type=GateType.DESIGN_APPROVAL, prompt_md="d")
+        view = routes.gate_policy_view(design.id)
+        assert view["covered"] is False and "always a person's" in view["why"]

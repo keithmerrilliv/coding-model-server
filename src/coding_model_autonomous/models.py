@@ -358,6 +358,13 @@ class RaiseTierRequest(BaseModel):
     responded_by: Responder  # kind in CALLER_RESPONDER_KINDS
 
 
+class AuditGateRequest(BaseModel):
+    """POST /v1/autonomous/gates/{id}/audit body (DEV-980)."""
+    verdict: Literal["agree", "disagree"]
+    notes: Optional[str] = None
+    responded_by: Responder  # kind in CALLER_RESPONDER_KINDS
+
+
 class CancelSpecRequest(BaseModel):
     """POST /v1/autonomous/specs/{id}/cancel body (DEV-583)."""
     reason: Optional[str] = None

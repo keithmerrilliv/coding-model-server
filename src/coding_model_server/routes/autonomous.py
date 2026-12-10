@@ -15,6 +15,7 @@ from coding_model_autonomous import delivery, gate_policy
 from coding_model_autonomous.db import GateAlreadyDecidedError, SpecAlreadyTerminal
 from coding_model_autonomous.models import SpecStatus
 from coding_model_autonomous.models import (
+    AuditGateRequest,
     CALLER_RESPONDER_KINDS,
     CancelSpecRequest,
     GateRespondRequest,
@@ -150,6 +151,70 @@ def raise_spec_tier(spec_id: str, request: RaiseTierRequest) -> dict:
         raise HTTPException(status_code=409, detail=str(e))
     logger.info("Spec %s tier set to %s by %s:%s", spec_id, tier.tier, by.kind, by.name)
     return {"spec_id": spec_id, "tier": tier.tier, "reasons": list(tier.reasons)}
+
+
+def _usable_policy() -> gate_policy.Policy:
+    try:
+        return gate_policy.load_policy()
+    except gate_policy.PolicyError as e:
+        raise HTTPException(status_code=503, detail=f"gate policy unusable: {e}")
+
+
+@router.get("/v1/autonomous/policy/answers", dependencies=[Depends(verify_admin_key)])
+def list_policy_answers() -> dict:
+    """The sampled audit's list (DEV-980): every gate a policy rule approved,
+    which of them are due an after-the-fact review, and the reviews recorded."""
+    db = get_autonomous_db()
+    policy = _usable_policy()
+    answers = gate_policy.policy_answers(db, policy)
+    return {"policy_version": policy.version,
+            "enabled": gate_policy.policy_answers_enabled(),
+            "release_repos": list(policy.release_repos),
+            "suspended_tiers": sorted(gate_policy.suspended_tiers(db, policy)),
+            "summary": gate_policy.audit_summary(answers), "answers": answers}
+
+
+@router.post("/v1/autonomous/gates/{gate_id}/audit",
+             dependencies=[Depends(verify_admin_key)])
+def audit_gate(gate_id: str, request: AuditGateRequest) -> dict:
+    """Record an after-the-fact review of one policy answer (DEV-980). A
+    `disagree` sends that tier back to human answers until the policy file's
+    version changes. It does not undo the approval it reviews."""
+    by = request.responded_by
+    if by.kind not in ("human", "session"):
+        raise HTTPException(status_code=400,
+                            detail="an audit review is a person's: kind must be human or session")
+    db = get_autonomous_db()
+    gate = db.get_gate(gate_id)
+    if gate is None:
+        raise HTTPException(status_code=404, detail=f"gate {gate_id} not found")
+    if gate.responded_by_kind != "policy":
+        raise HTTPException(status_code=409,
+                            detail=f"gate {gate_id} was not answered by a policy rule")
+    tier = gate_policy.effective_tier(db, gate.spec_id)
+    gate_policy.record_audit(db, gate, verdict=request.verdict, by=(by.kind, by.name),
+                             notes=request.notes or "", tier=tier.tier if tier else None)
+    logger.info("Gate %s audited: %s by %s:%s", gate_id, request.verdict, by.kind, by.name)
+    return {"gate_id": gate_id, "verdict": request.verdict,
+            "tier": tier.tier if tier else None,
+            "suspended_tiers": sorted(gate_policy.suspended_tiers(db, _usable_policy()))}
+
+
+@router.get("/v1/autonomous/gates/{gate_id}/policy",
+            dependencies=[Depends(verify_admin_key)])
+def gate_policy_view(gate_id: str) -> dict:
+    """Whether a policy rule covers this gate, and why not when none does
+    (DEV-980). Says what the policy WOULD do; it answers nothing."""
+    from coding_model_server.daemon import policy_gate
+    db = get_autonomous_db()
+    gate = db.get_gate(gate_id)
+    if gate is None:
+        raise HTTPException(status_code=404, detail=f"gate {gate_id} not found")
+    spec = db.get_spec(gate.spec_id)
+    rule, why = policy_gate.decide(db, spec, gate)
+    return {"gate_id": gate_id, "gate_type": gate.gate_type.value,
+            "covered": rule is not None, "rule": rule.name if rule else None, "why": why,
+            "enabled": gate_policy.policy_answers_enabled()}
 
 
 @router.post("/v1/autonomous/specs/{spec_id}/redeliver",

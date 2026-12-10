@@ -389,3 +389,38 @@ def audit_due(ordinal: int, policy: Policy) -> bool:
     if ordinal <= policy.review_first:
         return True
     return (ordinal - policy.review_first) % policy.then_one_in == 0
+
+
+def policy_answers(db, policy: Policy) -> list[dict]:
+    """Every policy answer, oldest first, with its place in the review sample
+    and the review it has had. This is the audit's whole list: nothing a
+    policy approved is left off it."""
+    verdicts: dict[str, dict] = {}
+    for event in reversed(db.list_events_of_kind(EventKind.POLICY_AUDITED)):
+        payload = event.payload or {}
+        if payload.get("gate_id"):
+            verdicts[payload["gate_id"]] = payload  # the latest review wins
+    out = []
+    for ordinal, gate in enumerate(db.list_gates_answered_by("policy"), start=1):
+        tier = effective_tier(db, gate.spec_id)
+        review = verdicts.get(gate.id)
+        out.append({
+            "ordinal": ordinal, "gate_id": gate.id, "spec_id": gate.spec_id,
+            "gate_type": gate.gate_type.value, "rule": gate.responded_by_name,
+            "responded_at": gate.responded_at.isoformat() if gate.responded_at else None,
+            "tier": tier.tier if tier else None,
+            "review_due": audit_due(ordinal, policy),
+            "verdict": review.get("verdict") if review else None,
+            "reviewed_by": (review.get("by") or {}).get("name") if review else None,
+            "notes": review.get("notes") if review else None,
+        })
+    return out
+
+
+def audit_summary(answers: list[dict]) -> dict:
+    due = [a for a in answers if a["review_due"]]
+    return {"answers": len(answers), "review_due": len(due),
+            "reviewed": sum(1 for a in answers if a["verdict"]),
+            "outstanding": sum(1 for a in due if not a["verdict"]),
+            "agree": sum(1 for a in answers if a["verdict"] == "agree"),
+            "disagree": sum(1 for a in answers if a["verdict"] == "disagree")}

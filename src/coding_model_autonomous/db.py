@@ -801,6 +801,14 @@ class Database:
             ).fetchall()
         return [_row_to_gate(r) for r in rows]
 
+    def list_gates_answered_by(self, kind: str) -> list[ReviewGate]:
+        """Every gate whose responder kind is *kind*, oldest answer first."""
+        rows = self._conn().execute(
+            "SELECT * FROM review_gates WHERE responded_by_kind = ? "
+            "ORDER BY responded_at, id", (kind,),
+        ).fetchall()
+        return [_row_to_gate(r) for r in rows]
+
     def respond_to_gate(self, gate_id: str, decision: str,
                         notes: Optional[str] = None, *,
                         responded_by: tuple[str, str]) -> ReviewGate:
