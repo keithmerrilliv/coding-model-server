@@ -558,70 +558,11 @@ _MOE_QWEN4 = _create_model_config(
     logit_bias=[[248058, -100.0], [248059, -100.0]],
 )
 
-# FLINT 1.1 UD-Q4_K_XL (DEV-1033) — eval-only challenger to `implementer`.
-# Recursive's coding-agent model, Apache-2.0, arch flint: 49 blocks (2 leading
-# dense), 256 experts / 6 used, 4 KV heads, 262144 native window, 25.1 GB.
-# The card's sampling is temperature 1.0, top_p 0.95, top_k 20; it names no
-# repetition penalty, so 1.0. The template has no thinking switch.
-# Its chat template DELETES a literal <think> or </think> from every message
-# before the model sees it, which would silently change any source file that
-# quotes the tags (this repository's own does), so the DEV-934 escape runs
-# first and the model reads `< think >` like the other escaped rungs.
-# Its own tokens: <think>/</think> 150006/150007, <tool_call>/</tool_call>
-# 150010/150011; the tool-call pair is banned as on the other rungs, since
-# the pipeline speaks markers, not native calls.
-# Rung, measured on v1.1.1, 2026-12-08: every expert stays on the CPU,
-# because moving them buys no decode. Short-prompt decode is 47.9 tok/s with
-# all experts on the CPU (8,095 MiB free) and 48.3 / 49.1 / 48.7 at n_cpu_moe
-# 44 / 40 / 36; at a 20K-token prompt it is 38.0 against 35.7 / 38.4 / 35.6 at
-# 40 / 36 / 35, which is noise. Only prefill moves (2,070 -> 2,500 tok/s at
-# 36, about 1.5 s on a 20K prompt). Each layer costs 464 MiB; 35 dips to
-# 1,329 MiB free under load and 32 loads, then dies mid-answer.
-# --reasoning-budget 8192 with a closing message, from seven answers to one
-# small golden case (spec_acd7c282:r0, which `implementer` answers in about
-# 5,000 tokens; probes in ~/Dev/workspaces/dev1033/smoke, 2026-12-08). The
-# card asks for at least 32,768 output tokens "including reasoning"; the
-# implementer's cap is 16,000. Flint drafts and re-checks the whole answer
-# while it reasons, then closes its reasoning and writes the answer once:
-# * unbounded: 16,000 tokens, still reasoning, no answer (a 502, DEV-617);
-# * budget 8192 alone: the close lands mid-draft; it answered, then closed
-#   its reasoning three more times and re-answered each time (4 copies);
-# * budget 4096 alone: it never opened a reasoning block and deliberated in
-#   the open to the cap; 4096 with the message: three redrafts after the cut;
-# * budget 0 (twice): 10K tokens of open deliberation, its own close tag, a
-#   clean answer, 11,600 and 12,800 tokens, unbounded on a larger task;
-# * budget 8192 with the message: one clean answer, 9,742 tokens.
-# The daemon's allocator reserves the 8,192 out of the prompt window, as for
-# the Ornith rungs.
-# Window 128K since 2026-12-09 (Keith: "adjust its configuration to attempt a
-# better result"). On golden set v1 at 64K with the implementer's 16,000-token
-# cap, 24 of its 56 failures were answers cut off or empty: the cap counts the
-# reasoning, so 8,192 of budget left about 7,800 tokens for the answer. The
-# re-baseline runs it at the card's 32,768 output tokens, set for that eval
-# process only (AUTONOMOUS_IMPLEMENTER_MAX_TOKENS and
-# AUTONOMOUS_PER_FILE_MAX_TOKENS; see ~/Dev/workspaces/dev978/run_rebaseline.sh),
-# and this window keeps the prompt its room beside that: 131,072 - 32,768 -
-# 8,192 leaves 90K, against 40K before. The reasoning budget and its message
-# are unchanged, being the one probed setting that gave a single clean answer.
-# Every expert still on the CPU; free VRAM at this window is measured before
-# the batch and recorded on DEV-1033.
-_FLINT_BUDGET_MESSAGE = ('\n\nI have reasoned enough. I will now give the final answer once, '
-                         'in the required output format, and then stop.')
-_MOE_FLINT = _create_model_config(
-    'MODEL_PATH_FLINT',
-    f'{_MODELS_ROOT}/unsloth/flint-v1.1-GGUF/flint-v1.1-UD-Q4_K_XL.gguf',
-    50, 131072, 4608,
-    server_extra_args=['--jinja', '--reasoning-format', 'none', '--swa-full',
-                       '--reasoning-budget', '8192',
-                       '--reasoning-budget-message', _FLINT_BUDGET_MESSAGE],
-    type_k=8, type_v=8,
-    cpu_moe=True, n_ubatch=4608,
-    repeat_penalty=1.0,
-    sampling={'temperature': 1.0, 'top_p': 0.95, 'top_k': 20},
-    escape_in_prompt={'<think>': '< think >', '</think>': '< /think >'},
-    logit_bias=[[150010, -100.0], [150011, -100.0]],
-)
-
+# Flint 1.1 (DEV-1033) was an eval-only challenger here from 2026-12-08 and
+# was retired on 2026-12-10 under eval/DECISION_RULE.md: 25 of 81 on golden
+# set v1 at 64K, and 2 of 8 at 128K with its card's 32,768 output tokens,
+# where every real failure was an edit that would not apply. Its config and
+# the probes behind it are in git history (dbf017b) and on the ticket.
 # Ornith-1.5 is back ON EVAL as _MOE_ORNITH below (DEV-929). The 1.0 record:
 # Retired 2026-07-14: _MOE_ORNITH (Ornith-1.0-35B Q4_K_M, DeepReinforce, MIT)
 # backed an `ornith` agent added ON EVAL in DEV-88 to test the lab's self-
@@ -879,12 +820,6 @@ AGENTS = {
         'Implementer — Qwen3.6-35B-A3B UD-Q4_K_M (3B/35B MoE, 64K ctx Q8_0, ngl=41 n_cpu_moe=22, the implementer until DEV-1033, eval-only since)',
         _IMPLEMENTER_SYSTEM_PROMPT,
         _MOE_35B,
-        executor=True
-    ),
-    'flint': _create_agent_config(
-        'Implementer — Flint 1.1 UD-Q4_K_XL (~2.5B/40B MoE, 128K ctx Q8_0, ngl=50 cpu_moe, --reasoning-budget 8192, run at 32,768 output tokens in the golden-set re-baseline, publisher sampling temp 1.0 top_k 20, eval-only since DEV-1033)',
-        _IMPLEMENTER_SYSTEM_PROMPT,
-        _MOE_FLINT,
         executor=True
     ),
     # Window tiers for the golden-set replay (DEV-1036): reached only through

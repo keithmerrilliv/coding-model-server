@@ -270,9 +270,9 @@ and leaves the same way if it does not earn a slot.
 (DEV-978) it passed 46% of 81 replays against 41% for Qwen3.6-35B-A3B on the
 same 27 cases, at a median 1.1 model minutes a replay against 2.7, which meets
 the instrument's rule for taking a slot: no worse, at 25% less model time or
-better. The previous model stays loadable as the eval-only `qwen36`, and
-`flint` (Flint 1.1, 31% at 5.2 minutes in the same run) as an eval-only arm;
-neither is in any rotation, tier or allowed list.
+better. The previous model stays loadable as the eval-only `qwen36`, which is
+in no rotation, tier or allowed list. Flint 1.1 was measured in the same run
+(31% at 5.2 minutes) and again at a 128K window, and was retired on 2026-12-10.
 
 `moe_implementer` runs Ornith-1.5-122B since DEV-979, which took the slot from
 MiniMax M2.5 on a blind eval (8–0 at these settings, 20–3–1 over three runs at

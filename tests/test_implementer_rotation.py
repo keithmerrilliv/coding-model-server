@@ -109,22 +109,17 @@ def test_retired_arms_are_gone():
 
 
 def test_the_eval_only_arms_can_be_named_but_never_picked():
-    """DEV-1033: flint, and qwen36 (the implementer's model until Qwen4 took
-    the slot), are served by name and reachable by no tier, recommendation or
-    retry."""
-    for arm in ("qwen36", "flint"):
+    """DEV-1033: qwen36 (the implementer's model until Qwen4 took the slot) is
+    served by name and reachable by no tier, recommendation or retry."""
+    for arm in ("qwen36",):
         assert arm in Config.AGENTS
         assert arm not in _IMPLEMENTER_ROTATION
         assert arm not in ALLOWED_IMPLEMENTER_AGENTS
         assert arm not in TIER_TO_IMPLEMENTER.values()
         cfg = Config.AGENTS[arm]["model_config"]
         # qwen36 keeps the incumbent's window, so the same golden cases are
-        # eligible. flint has 128K since 2026-12-09: at 64K with a 16,000-token
-        # cap, 24 of its 56 golden-set failures were answers cut off or empty,
-        # so it is re-measured at its card's 32,768 output tokens and needs
-        # the window to hold them.
-        incumbent = Config.AGENTS["implementer"]["model_config"]["n_ctx"]
-        assert cfg["n_ctx"] == (131072 if arm == "flint" else incumbent)
+        # eligible.
+        assert cfg["n_ctx"] == Config.AGENTS["implementer"]["model_config"]["n_ctx"]
         assert Config.AGENTS[arm]["system_prompt"] == Config.AGENTS["implementer"]["system_prompt"]
         assert "chat_template_kwargs" not in Config.AGENTS[arm]
 
@@ -144,27 +139,18 @@ def test_qwen4_holds_the_implementer_slot():
     assert _IMPLEMENTER_ROTATION[0] == "implementer"
 
 
-def test_flint_reasons_inside_a_budget_and_is_told_when_it_ends():
-    """Unbounded, Flint reasoned through the implementer's whole 16,000-token
-    output cap without answering; a bare budget cut it mid-draft and it
-    answered four times over. The closing message is what made one answer."""
-    args = Config.AGENTS["flint"]["model_config"]["server_extra_args"]
-    assert args[args.index("--reasoning-budget") + 1] == "8192"
-    message = args[args.index("--reasoning-budget-message") + 1]
-    assert "final answer once" in message
-    # Qwen4 answered the same case in under 2,000 tokens with no budget
-    assert "--reasoning-budget" not in Config.AGENTS["implementer"]["model_config"]["server_extra_args"]
+def test_flint_is_retired():
+    """DEV-1033, Keith on 2026-12-10: the arm lost on golden set v1 at both
+    windows, so no agent or model config names it."""
+    assert "flint" not in Config.AGENTS and "flint" not in Config.AGENT_ALIASES
+    for cfg in (a["model_config"] for a in Config.AGENTS.values()):
+        assert "flint" not in cfg["path"].lower()
 
 
-def test_qwen4_and_flint_ban_their_own_tool_call_tokens_and_escape_think_tags():
-    """The two tokenizers number the tags differently, and Flint's template
-    deletes a quoted think tag unless the escape reaches it first."""
-    escape = {"<think>": "< think >", "</think>": "< /think >"}
+def test_qwen4_bans_its_own_tool_call_tokens_and_escapes_think_tags():
     qwen4 = Config.AGENTS["implementer"]["model_config"]
-    flint = Config.AGENTS["flint"]["model_config"]
     assert qwen4["logit_bias"] == [[248058, -100.0], [248059, -100.0]]
-    assert flint["logit_bias"] == [[150010, -100.0], [150011, -100.0]]
-    assert qwen4["escape_in_prompt"] == escape and flint["escape_in_prompt"] == escape
+    assert qwen4["escape_in_prompt"] == {"<think>": "< think >", "</think>": "< /think >"}
 
 
 # ── implementer window tiers (DEV-1036) ──────────────────────────────────────
