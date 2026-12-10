@@ -9,6 +9,8 @@ import dataclasses
 import hashlib
 import json
 import os
+import re
+import time
 from pathlib import Path
 from typing import Any
 from coding_model_autonomous import (
@@ -187,7 +189,65 @@ def _operator_test_strategy(spec: Spec) -> dict:
         ts = core._load_plan(spec).get("test_strategy")
     except Exception:
         return {}
-    return ts if isinstance(ts, dict) else {}
+    if not isinstance(ts, dict):
+        return {}
+    if DERIVE_ACTOR_ISOLATION and not ts.get("default_actor_isolation"):
+        derived = _derived_actor_isolation(ts)
+        if derived:
+            ts = {**ts, "default_actor_isolation": derived}
+    return ts
+
+
+# DEV-1047: the target's default isolation, read from the project when the
+# spec does not declare it. DEV-784's rule ("the TEST target is NOT
+# default-isolated: a test that calls an app-target type is `@MainActor func
+# test…() async throws`") renders only for a spec whose test_strategy carries
+# `default_actor_isolation`, and that key is typed by hand. In the 2026-12-09
+# golden-set re-baseline the four Electric Sheep cases without it passed 0 of
+# 72 replays, most often on a main-actor isolation error in a test file; the
+# cases with it passed 53 of 54 on their first attempts. 35 of the archive's
+# 53 Electric Sheep xcodebuild plans lack the key. The project file states the
+# fact, so it is read from there: `<scheme>.xcodeproj/project.pbxproj` at the
+# spec's base_ref, through the same runner read the prompts' files come from.
+DERIVE_ACTOR_ISOLATION = os.getenv(
+    "AUTONOMOUS_DERIVE_ACTOR_ISOLATION", "1").lower() not in ("0", "false", "no")
+_ISOLATION_SETTING_RE = re.compile(r'SWIFT_DEFAULT_ACTOR_ISOLATION\s*=\s*"?(\w+)"?\s*;')
+# (repo, scheme, base_ref) -> (value or None, monotonic time read). An answer
+# is kept for the process's life; a failed read is retried after this long, so
+# a runner outage costs one short wait, not one per stage.
+_ISOLATION_RETRY_S = 300.0
+_derived_isolation: "dict[tuple, tuple]" = {}
+
+
+def _derived_actor_isolation(ts: dict) -> "str | None":
+    """`MainActor` when the spec's Xcode project default-isolates a target to
+    the main actor, else None. None too when it cannot be read: the prompt is
+    then what it was before, never a guess."""
+    if ts.get("framework") != "xcodebuild_test":
+        return None
+    repo, scheme = ts.get("repo"), ts.get("scheme")
+    if not repo or not scheme:
+        return None
+    key = (str(repo), str(scheme), str(ts.get("base_ref") or "HEAD"))
+    cached = _derived_isolation.get(key)
+    if cached is not None and (cached[2] or time.monotonic() - cached[1] < _ISOLATION_RETRY_S):
+        return cached[0]
+    try:
+        files, _problems = test_runner.fetch_repo_files(
+            key[0], [f"{key[1]}.xcodeproj/project.pbxproj"], base_ref=key[2], timeout=10)
+    except Exception:
+        files = []
+    if not files:
+        _derived_isolation[key] = (None, time.monotonic(), False)
+        return None
+    values = set(_ISOLATION_SETTING_RE.findall(files[0][1]))
+    value = "MainActor" if "MainActor" in values else None
+    _derived_isolation[key] = (value, time.monotonic(), True)
+    if value:
+        logger.info("%s: %s.xcodeproj sets SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor and "
+                    "the spec does not declare it; the default-isolation rules apply "
+                    "(DEV-1047)", key[0], key[1])
+    return value
 
 
 def _local_precheck(db: Database, spec: Spec, task, files,
