@@ -42,6 +42,7 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import re
 import shutil
 import sqlite3
 import sys
@@ -255,8 +256,11 @@ def _replay_once(case: dict, agent: str, scratch: Path, *, archive_db: Path = AR
                 kwargs["base_ref"] = ref
             return real_run_tests(*args, **kwargs)
 
+        captured = {"output": ""}
+
         def recording_check(*a, **kw):
             result = real_check(*a, **kw)
+            captured["output"] = result.output or ""
             row["build"] = {"passed": result.passed, "requeued": result.requeued,
                             "reason": (result.reason or "")[:300] or None,
                             "framework": result.framework}
@@ -309,9 +313,73 @@ def _replay_once(case: dict, agent: str, scratch: Path, *, archive_db: Path = AR
             row["failure_detail"] = detail
         if classified.get("sub_causes"):
             row["failure_sub"] = classified["sub_causes"]
+        evidence = failure_evidence(captured["output"])
+        if evidence:
+            row["evidence"] = evidence
+            if not detail:
+                row["failure_detail"] = _evidence_headline(evidence)
         return {**row, "status": "scored", "result": "fail"}
     finally:
         db.close_all()
+
+
+# DEV-1044: how much of a failed check's output a row keeps. Enough to say
+# which tests failed and on what, small enough that 500 rows stay readable.
+EVIDENCE_NAMES, EVIDENCE_ERRORS, EVIDENCE_CHARS = 20, 8, 300
+# pytest indents an E line by its depth; a "+  where" line explains the one above.
+_PYTEST_E_RE = re.compile(r"^E\s+(?![+-]\s)(\S.*)$", re.MULTILINE)
+_PYTEST_SUMMARY_ERROR_RE = re.compile(r"^ERROR\s+(\S.*)$", re.MULTILINE)
+
+
+def failure_evidence(output: str) -> dict:
+    """What a failed build check's own output says went wrong (DEV-1044).
+
+    ``failed`` names the failing tests and ``n_failed`` counts them all;
+    ``errors`` holds the first distinct error texts: located compiler
+    diagnostics, pytest's ``E`` lines (the assertion or exception) and its
+    collection errors. The 2026-12-09 re-baseline had 38 ``build_or_tests``
+    rows with no reason at all, and its ``tests_failed`` rows named tests but
+    never said what they asserted. Empty when the output names nothing, so a
+    row never carries a guess.
+    """
+    from coding_model_autonomous import diagnostics
+    text = diagnostics.ANSI_SGR_RE.sub("", output or "")
+    if not text.strip():
+        return {}
+    summary = diagnostics.summarize_test_output(text)
+    errors: list[str] = []
+
+    def add(line: str) -> None:
+        line = " ".join(line.split())[:EVIDENCE_CHARS]
+        if line and line not in errors:
+            errors.append(line)
+
+    for d in diagnostics.located_diagnostics(text):
+        add(f"{'/'.join(Path(d.path).parts[-2:])}:{d.line}: {d.message}")
+    for line in _PYTEST_E_RE.findall(text):
+        add(line)
+    for line in _PYTEST_SUMMARY_ERROR_RE.findall(text):
+        add(line)
+    if not errors:
+        for line in summary.errors:
+            add(line)
+    failed = list(dict.fromkeys(summary.failed))
+    out: dict = {}
+    if failed:
+        out["n_failed"] = len(failed) + summary.unnamed_failed
+        out["failed"] = failed[:EVIDENCE_NAMES]
+    if errors:
+        out["n_errors"] = len(errors)
+        out["errors"] = errors[:EVIDENCE_ERRORS]
+    return out
+
+
+def _evidence_headline(evidence: dict) -> str:
+    """One line for ``failure_detail`` when the pipeline classified nothing."""
+    if evidence.get("errors"):
+        return evidence["errors"][0][:EVIDENCE_CHARS]
+    return (f"{evidence['n_failed']} test(s) failed: "
+            + ", ".join(evidence["failed"]))[:EVIDENCE_CHARS]
 
 
 def _failure_class(db, spec_id: str, build: dict | None, since: str = "") -> str:
