@@ -36,8 +36,10 @@ class TestShippedPolicyFile:
         assert policy.version >= 1
         assert {r.gate for r in policy.rules} == set(gp.POLICY_GATES)
 
-    def test_it_answers_no_release_until_a_repository_is_confirmed(self):
-        assert gp.load_policy(gp.DEFAULT_POLICY_PATH).release_repos == ()
+    def test_release_is_answered_only_for_repositories_checked_by_hand(self):
+        """Adding a name here is a statement that its remote was checked;
+        the reason belongs beside it in the policy file."""
+        assert gp.load_policy(gp.DEFAULT_POLICY_PATH).release_repos == ("centipede",)
 
     def test_no_rule_reaches_the_high_tier(self):
         policy = gp.load_policy(gp.DEFAULT_POLICY_PATH)

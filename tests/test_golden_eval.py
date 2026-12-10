@@ -145,7 +145,8 @@ def test_summary_counts_only_scored_rows_and_reports_controls():
             _row("__empty__", "a:r1", "fail")]
     s = eval_report.summarise(rows)
     assert s["x"]["scored"] == 4 and s["x"]["passed"] == 3 and s["x"]["unreproducible"] == 1
-    assert s["x"]["positive_control"] == {"done_cases": 2, "agree_with_archive": 1}
+    assert s["x"]["positive_control"] == {"done_cases": 2, "agree_with_archive": 1,
+                                          "no_gate_excluded": 0}
     assert s["__empty__"]["passed"] == 0
     text = eval_report.markdown(s)
     assert "0/1 passed ✓" in text and "1/2 done-spec runs" in text
@@ -468,3 +469,16 @@ def test_discard_failed_keeps_nothing(tmp_path, monkeypatch):
                       "--scratch", str(tmp_path / "scratch"), "--discard-failed"])
     assert "kept" not in json.loads(out.read_text())
     assert not (tmp_path / "runs.failed").exists()
+
+
+def test_positive_control_leaves_out_attempts_that_reached_no_gate():
+    """An archived attempt with no gate verdict has nothing to agree with:
+    a replay passing it is neither agreement nor disagreement."""
+    rows = [_row("x", "d:r0", "pass", kind="done_first", outcome="approved"),
+            _row("x", "e:r0", "pass", kind="done_first", outcome="no_gate"),
+            _row("x", "f:r0", "fail", kind="done_first", outcome="no_gate"),
+            _row("x", "g:r0", "fail", kind="done_first", outcome="rejected:compile")]
+    s = eval_report.summarise(rows)
+    assert s["x"]["positive_control"] == {"done_cases": 2, "agree_with_archive": 2,
+                                          "no_gate_excluded": 2}
+    assert "2/2 done-spec runs (2 more left out" in eval_report.markdown(s)

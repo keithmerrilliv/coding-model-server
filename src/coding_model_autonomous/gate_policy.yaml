@@ -7,7 +7,7 @@
 #
 # The policy answers nothing unless AUTONOMOUS_GATE_POLICY=1 is set for the
 # orchestrator; with it unset the tier is still computed and shown.
-version: 1
+version: 2
 
 # ── Consequence tier ─────────────────────────────────────────────────────────
 # Computed from the plan's implement outputs when the plan is accepted, and
@@ -97,7 +97,12 @@ tiers:
 # does. A release gate is answered by policy only for a repository listed
 # here. Empty means no release is answered by policy. Add a repository only
 # after checking its remote.
-release_repos: []
+#
+# centipede (2026-12-10): git@github.com:keithmerrilliv/Centipede.git is
+# private, with no Actions workflows, no webhooks, no Pages and no .github
+# directory, so a pushed branch starts nothing.
+release_repos:
+  - centipede
 
 # ── Rules ────────────────────────────────────────────────────────────────────
 # Clarification, design approval and code review are never listed: they stay
