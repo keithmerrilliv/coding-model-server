@@ -29,6 +29,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Optional
 
+from coding_model_autonomous.jira_adf import markdown_to_adf, plain_document
 from coding_model_autonomous.models import utc_now
 
 logger = logging.getLogger(__name__)
@@ -349,13 +350,11 @@ class AtlassianApiJiraClient(JiraClient):
                     url, project_key)
 
     def create_epic(self, summary: str, description: str) -> str:
-        result = self._jira.create_issue(fields={
+        return self._create({
             "project": {"key": self.project_key},
             "summary": summary,
-            "description": description,
             "issuetype": {"name": ISSUE_TYPE_EPIC},
-        })
-        return result["key"]
+        }, description)
 
     def create_issue(
         self,
@@ -366,10 +365,9 @@ class AtlassianApiJiraClient(JiraClient):
         parent_epic_key: Optional[str] = None,
         assignee: Optional[str] = None,
     ) -> str:
-        fields = {
+        fields: dict = {
             "project": {"key": self.project_key},
             "summary": summary,
-            "description": description,
             "issuetype": {"name": issue_type},
         }
         if parent_epic_key:
@@ -377,8 +375,36 @@ class AtlassianApiJiraClient(JiraClient):
             fields["parent"] = {"key": parent_epic_key}
         if assignee:
             fields["assignee"] = {"accountId": assignee}
-        result = self._jira.create_issue(fields=fields)
+        return self._create(fields, description)
+
+    # Text goes to Jira as an ADF document through REST v3. The library's
+    # own create and comment calls use v2, where a string is wiki markup
+    # and Markdown is misread: "#" headings become numbered items and ":)"
+    # inside code becomes an emoticon.
+
+    def _create(self, fields: dict, description: str) -> str:
+        result = self._post_document(
+            "rest/api/3/issue", description,
+            lambda doc: {"fields": {**fields, "description": doc}})
         return result["key"]
+
+    def _post_document(self, path: str, text: str, payload):
+        """POST ``payload(document)``. A document Jira refuses as malformed
+        is sent again as plain text, so the issue or comment still lands;
+        any other failure is raised, because the write may have happened."""
+        try:
+            document = markdown_to_adf(text)
+        except Exception as e:
+            logger.warning("jira: Markdown not converted (%s); sending plain text", e)
+            return self._jira.post(path, data=payload(plain_document(text)))
+        try:
+            return self._jira.post(path, data=payload(document))
+        except Exception as e:
+            if getattr(getattr(e, "response", None), "status_code", None) != 400:
+                raise
+            logger.warning("jira: %s refused the document (%s); sending plain text",
+                           path, e)
+            return self._jira.post(path, data=payload(plain_document(text)))
 
     def transition_issue(self, issue_key: str, target_status: str) -> Optional[str]:
         # `set_issue_status` resolves target names to transition IDs by
@@ -474,7 +500,8 @@ class AtlassianApiJiraClient(JiraClient):
                        repr(LABEL_PIPELINE_FAILED) if label_set else "UNSET")
 
     def add_comment(self, issue_key: str, body: str) -> None:
-        self._jira.issue_add_comment(issue_key, body)
+        self._post_document(f"rest/api/3/issue/{issue_key}/comment", body,
+                            lambda doc: {"body": doc})
 
     def get_issue(self, issue_key: str) -> Optional[JiraIssue]:
         try:
