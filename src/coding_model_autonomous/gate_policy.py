@@ -151,6 +151,14 @@ def parse_policy(data) -> Policy:
     ceilings = data.get("ceilings") or {}
     if not isinstance(ceilings, dict) or any(k not in (LOW, MEDIUM) for k in ceilings):
         raise PolicyError("ceilings must map low and medium to a ceiling or null")
+    for tier_name, value in ceilings.items():
+        if value is None:
+            continue
+        if not isinstance(value, dict) or not value or set(value) - {"tokens", "model_minutes"} \
+                or any(isinstance(v, bool) or not isinstance(v, (int, float)) or v <= 0
+                       for v in value.values()):
+            raise PolicyError(f"ceilings.{tier_name} must be null or positive "
+                              f"tokens and/or model_minutes")
 
     return Policy(
         version=version, max_files=max_files,

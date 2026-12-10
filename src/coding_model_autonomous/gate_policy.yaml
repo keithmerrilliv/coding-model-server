@@ -121,6 +121,9 @@ audit:
 # A spec whose gates the policy may answer gets these ceilings unless its plan
 # sets its own. `null` means no default for that tier. Set from
 # scripts/spec_cost.py over the archive: twice the tier's median.
+# Measured 2026-12-10 on the 68 archived specs whose calls report tokens:
+# low median 70,064 tokens and 7.9 minutes (3 specs), medium median 138,671
+# tokens and 24.9 minutes (41 specs).
 ceilings:
-  low: null
-  medium: null
+  low: {tokens: 140000, model_minutes: 16}
+  medium: {tokens: 280000, model_minutes: 50}

@@ -38,7 +38,7 @@ Run Python scripts from the repo root with `venv/bin/python scripts/<name>`.
 | `pipeline_branches.py <path-to-repo>` | Inventories a target repo's open `pipeline/*` delivery branches and lists the tests each would delete if merged as-is. Read-only. |
 | `replay_testability_check.py [ref]` | Replays the design testability and completeness checks over every archived design, on `ref` vs the working tree, and prints what appears and disappears. **Run it before shipping any change to `design_testability.py`.** |
 | `sweep_swift_prechecks.py` | The same idea for the Swift prechecks. |
-| `auto_approve_gates.py <spec>` | Approves every gate of one spec in a loop. **Bypasses the human gates**; refuses unless `CODING_MODEL_ALLOW_AUTO_APPROVE=1`. Test drives only. |
+| `auto_approve_gates.py <spec>` | Approves every gate of one spec in a loop. **Bypasses the human gates**; refuses unless `CODING_MODEL_ALLOW_AUTO_APPROVE=1`. Test drives only. Beside each approval it prints whether the gate policy would have covered that gate, and why not when it would not. |
 
 ## Models, serving and evals
 

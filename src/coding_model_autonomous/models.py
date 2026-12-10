@@ -52,6 +52,9 @@ class GateType(str, Enum):
     DESIGN_APPROVAL = "design_approval"  # architect output, approve to implement
     CODE_REVIEW = "code_review"          # implementer output, approve to test
     RELEASE_APPROVAL = "release_approval"  # tests pass, approve to ship
+    # DEV-973: the spec's spend reached its ceiling. Approve to go on under a
+    # higher one, reject to cancel the spec. Bound to no task: nothing failed.
+    SPEND_CEILING = "spend_ceiling"
 
 
 class GateStatus(str, Enum):
@@ -109,6 +112,9 @@ class EventKind(str, Enum):
     # DEV-973: a spec's spend crossed its ceiling. Its own kind so the stop is
     # never read as a failure of whichever agent happened to be running.
     SPEND_CEILING_REACHED = "spend_ceiling_reached"
+    # DEV-973: a ceiling set on one spec, by a person or by an approval at the
+    # ceiling gate. The latest one is the ceiling in force.
+    SPEND_CEILING_SET = "spend_ceiling_set"
 
 
 # ── Payload schemas for the taxonomy events (DEV-669) ────────────────────────
@@ -362,6 +368,14 @@ class AuditGateRequest(BaseModel):
     """POST /v1/autonomous/gates/{id}/audit body (DEV-980)."""
     verdict: Literal["agree", "disagree"]
     notes: Optional[str] = None
+    responded_by: Responder  # kind in CALLER_RESPONDER_KINDS
+
+
+class SetCeilingRequest(BaseModel):
+    """POST /v1/autonomous/specs/{id}/ceiling body (DEV-973). At least one limit."""
+    tokens: Optional[int] = Field(default=None, gt=0)
+    model_minutes: Optional[float] = Field(default=None, gt=0)
+    reason: Optional[str] = None
     responded_by: Responder  # kind in CALLER_RESPONDER_KINDS
 
 

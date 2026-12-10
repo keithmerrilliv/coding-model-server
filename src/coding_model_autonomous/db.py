@@ -992,6 +992,31 @@ class Database:
             return None
         return basis if isinstance(basis, dict) else None
 
+    def model_call_totals(self, spec_id: str) -> tuple[int, int, int]:
+        """(calls, tokens, duration_ms) over the spec's model calls (DEV-973).
+
+        The planner's calls are PLANNER_RAN events and every other role's are
+        AGENT_RAN; an AGENT_RAN row with ``model_call: False`` is bookkeeping
+        and counts for nothing. A call whose usage went unreported adds its
+        duration and no tokens."""
+        calls = tokens = duration_ms = 0
+        for row in self._conn().execute(
+                "SELECT payload_json FROM events WHERE spec_id = ? AND kind IN (?, ?)",
+                (spec_id, EventKind.AGENT_RAN.value, EventKind.PLANNER_RAN.value)):
+            try:
+                payload = json.loads(row["payload_json"] or "{}")
+            except ValueError:
+                continue
+            if not isinstance(payload, dict) or payload.get("model_call") is False:
+                continue
+            if payload.get("duration_ms") is None and payload.get("prompt_tokens") is None \
+                    and payload.get("completion_tokens") is None:
+                continue  # a planner_ran note (an outage, a replan), not a call
+            calls += 1
+            tokens += int(payload.get("prompt_tokens") or 0) + int(payload.get("completion_tokens") or 0)
+            duration_ms += int(payload.get("duration_ms") or 0)
+        return calls, tokens, duration_ms
+
     def list_events_of_kind(self, kind: EventKind, limit: int = 2000) -> list[Event]:
         """Most-recent-first events of *kind* across every spec."""
         rows = self._conn().execute(

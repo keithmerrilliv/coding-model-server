@@ -11,7 +11,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException
 
 from coding_model_server.runtime import get_autonomous_db, verify_admin_key
-from coding_model_autonomous import delivery, gate_policy
+from coding_model_autonomous import delivery, gate_policy, spend
 from coding_model_autonomous.db import GateAlreadyDecidedError, SpecAlreadyTerminal
 from coding_model_autonomous.models import SpecStatus
 from coding_model_autonomous.models import (
@@ -20,6 +20,7 @@ from coding_model_autonomous.models import (
     CancelSpecRequest,
     GateRespondRequest,
     RaiseTierRequest,
+    SetCeilingRequest,
     SpecSummary,
     SubmitSpecRequest,
     SubmitSpecResponse,
@@ -151,6 +152,49 @@ def raise_spec_tier(spec_id: str, request: RaiseTierRequest) -> dict:
         raise HTTPException(status_code=409, detail=str(e))
     logger.info("Spec %s tier set to %s by %s:%s", spec_id, tier.tier, by.kind, by.name)
     return {"spec_id": spec_id, "tier": tier.tier, "reasons": list(tier.reasons)}
+
+
+def _spend_view(db, spec_id: str) -> dict:
+    from coding_model_server.daemon import spend_gate
+    spent = spend.spend_of(db, spec_id)
+    ceiling = spend_gate.ceiling_of(db, spec_id)
+    return {"spec_id": spec_id,
+            "spent": {"calls": spent.calls, "tokens": spent.tokens,
+                      "model_minutes": round(spent.model_minutes, 2)},
+            "ceiling": ({"tokens": ceiling.tokens, "model_minutes": ceiling.model_minutes,
+                         "source": ceiling.source} if ceiling else None)}
+
+
+@router.get("/v1/autonomous/specs/{spec_id}/ceiling",
+            dependencies=[Depends(verify_admin_key)])
+def get_spec_ceiling(spec_id: str) -> dict:
+    """What the spec's model calls have cost and the ceiling in force (DEV-973);
+    ``ceiling`` is null when it has none."""
+    db = get_autonomous_db()
+    if db.get_spec(spec_id) is None:
+        raise HTTPException(status_code=404, detail=f"spec {spec_id} not found")
+    return _spend_view(db, spec_id)
+
+
+@router.post("/v1/autonomous/specs/{spec_id}/ceiling",
+             dependencies=[Depends(verify_admin_key)])
+def set_spec_ceiling(spec_id: str, request: SetCeilingRequest) -> dict:
+    """Set a spec's spend ceiling (DEV-973). It replaces any earlier one and
+    takes effect before the next task starts."""
+    by = request.responded_by
+    if by.kind not in CALLER_RESPONDER_KINDS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"responded_by.kind must be one of {list(CALLER_RESPONDER_KINDS)}")
+    if request.tokens is None and request.model_minutes is None:
+        raise HTTPException(status_code=400, detail="give tokens, model_minutes or both")
+    db = get_autonomous_db()
+    if db.get_spec(spec_id) is None:
+        raise HTTPException(status_code=404, detail=f"spec {spec_id} not found")
+    spend.set_ceiling(db, spec_id,
+                      spend.Ceiling(tokens=request.tokens, model_minutes=request.model_minutes),
+                      (by.kind, by.name), request.reason or "")
+    return _spend_view(db, spec_id)
 
 
 def _usable_policy() -> gate_policy.Policy:

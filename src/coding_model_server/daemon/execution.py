@@ -22,6 +22,7 @@ from coding_model_server.daemon import common
 from coding_model_server.daemon import core
 from coding_model_server.daemon import delivery_stage
 from coding_model_server.daemon import policy_gate
+from coding_model_server.daemon import spend_gate
 from coding_model_server.daemon import reviewer_stage
 from coding_model_server.daemon import implementer_stage
 from coding_model_server.daemon import architect_stage
@@ -129,6 +130,10 @@ def _process_executing(db: Database, spec: Spec) -> None:
         return
 
     if current.status == TaskStatus.PENDING:
+        # DEV-973: the one place a spec's spend can stop it, and only here,
+        # between tasks. A call already running is never interrupted.
+        if spend_gate.blocked(db, spec):
+            return
         _start_task(db, spec, current)
     elif current.status == TaskStatus.RUNNING:
         # Shouldn't happen in normal operation: the scheduler never starts a

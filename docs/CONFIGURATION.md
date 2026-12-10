@@ -208,6 +208,8 @@ markers) gets re-asked rather than failing the spec:
 | `AUTONOMOUS_CARRY_CITED_OUTPUTS` | `1` |
 | `AUTONOMOUS_GATE_POLICY` | unset | `1` lets the gate policy (DEV-980) approve the plan and release gates its rules cover, recorded as `policy:<rule>@<version>`. Unset, the consequence tier is still computed and shown on the plan gate, and every gate waits for a person. |
 | `AUTONOMOUS_GATE_POLICY_FILE` | `src/coding_model_autonomous/gate_policy.yaml` | The gate policy file: tier rules, the two rules, the audit sample and `release_repos`. A file that does not parse leaves every gate with a person. |
+| `AUTONOMOUS_SPEND_CEILING_TOKENS` | unset | Default ceiling on a spec's total prompt plus completion tokens (DEV-973). Reaching it opens a `spend_ceiling` gate before the next task starts. Unset means no default. A ceiling set on the spec (`coding-model-autonomous ceiling <spec> --tokens N`) wins over this. |
+| `AUTONOMOUS_SPEND_CEILING_MODEL_MINUTES` | unset | The same, in minutes of model time. Time waiting at a gate is not counted. |
 | `AUTONOMOUS_FOLLOW_UP_FILES` | `2` |
 
 **Daemon and storage**

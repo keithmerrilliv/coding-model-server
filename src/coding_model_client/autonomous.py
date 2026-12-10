@@ -326,6 +326,33 @@ def cmd_audit(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_ceiling(args: argparse.Namespace) -> int:
+    """Show a spec's spend and ceiling, or set the ceiling (DEV-973)."""
+    path = f"/v1/autonomous/specs/{args.spec_id}/ceiling"
+    if args.tokens is None and args.minutes is None:
+        r = _request("GET", path)
+    else:
+        by_name = args.by_name or f"{getpass.getuser()}@{socket.gethostname()}"
+        body = {"responded_by": {"kind": args.by_kind, "name": by_name}}
+        if args.tokens is not None:
+            body["tokens"] = args.tokens
+        if args.minutes is not None:
+            body["model_minutes"] = args.minutes
+        if args.reason:
+            body["reason"] = args.reason
+        r = _request("POST", path, json=body)
+    s, c = r["spent"], r["ceiling"]
+    print(f"{r['spec_id']}: {s['tokens']:,} tokens, {s['model_minutes']:.1f} model minutes, "
+          f"{s['calls']} calls")
+    if c is None:
+        print(_color("  no spend ceiling", _C.DIM))
+    else:
+        limits = [f"{c['tokens']:,} tokens" if c["tokens"] is not None else None,
+                  f"{c['model_minutes']:g} model minutes" if c["model_minutes"] is not None else None]
+        print(f"  ceiling: {' or '.join(x for x in limits if x)} ({c['source']})")
+    return 0
+
+
 def cmd_redeliver(args: argparse.Namespace) -> int:
     result = _request("POST", f"/v1/autonomous/specs/{args.spec_id}/redeliver")
     if result["queued"]:
@@ -401,6 +428,16 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--as", dest="by_kind", default="human", choices=["human", "session"])
     p.add_argument("--by", dest="by_name", help="name within that kind (default: user@host)")
     p.set_defaults(func=cmd_audit)
+
+    p = sub.add_parser("ceiling", help="show a spec's spend and ceiling, or set the ceiling")
+    p.add_argument("spec_id")
+    p.add_argument("--tokens", type=int, help="token ceiling")
+    p.add_argument("--minutes", type=float, help="model-minute ceiling")
+    p.add_argument("--reason", help="why, recorded with the ceiling")
+    p.add_argument("--as", dest="by_kind", default="human",
+                   choices=["human", "session", "script"])
+    p.add_argument("--by", dest="by_name", help="name within that kind (default: user@host)")
+    p.set_defaults(func=cmd_ceiling)
 
     p = sub.add_parser("events", help="tail the event log for a spec")
     p.add_argument("spec_id")

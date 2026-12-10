@@ -935,3 +935,79 @@ it (DEV-530).
 2026-09-13; per-agent queries over older runs still have to filter that
 role out.
 
+## 12. Consequence tiers, the gate policy and the spend ceiling
+
+Three mechanisms, all decided from the store and never from a prompt or from
+anything a model wrote about its own work. Each fails closed: what cannot be
+read leaves the gate with a person.
+
+### The tier
+
+Every accepted plan gets a tier, computed by `gate_policy.tier_for_plan` from
+the paths its implement phase declares, recorded as a `tier_assigned` event and
+shown on the plan gate.
+
+| Tier | When |
+| --- | --- |
+| **high** | The target is this repository; or a planned path is a build, dependency, CI, signing, test-configuration or credential file (`tiers.high_paths` in the policy file); or the plan has more than `tiers.max_files` files (6, the archive's 90th percentile); or the plan or a path cannot be read |
+| **low** | Every planned file is a test file, or every one is documentation, or the target is listed under `tiers.game_repos` and every planned file is known to be new at `base_ref` |
+| **medium** | Everything else |
+
+A spec's tier is the highest `tier_assigned` event it has. A person may raise
+it (`coding-model-autonomous tier <spec> high --reason ...`); nothing lowers
+one. "Known to be new" needs the runner to have said so for every planned
+file: an unanswered read is not a new file.
+
+### The gate policy
+
+`src/coding_model_autonomous/gate_policy.yaml` is versioned and names the only
+two gates a rule may answer: `plan_approval` on the low tier and
+`release_approval` on low and medium. Clarification, design approval, code
+review and the spend ceiling gate are always a person's, and the high tier has
+no rule. A file naming any other gate, or the high tier, is refused whole.
+
+With `AUTONOMOUS_GATE_POLICY=1` the daemon approves a pending gate a rule
+covers, at the two places it would otherwise wait, and records the responder
+as `policy:<rule>@<version>`. A gate is covered only when every one of these
+holds (`daemon/policy_gate.decide`):
+
+| Check | Plan gate | Release gate |
+| --- | --- | --- |
+| The gate recorded what it was opened on (`basis` on its `gate_created` event), with no caveat | a validated plan | a green suite and a reviewer PASS. Adjudication and synthesis gates carry no basis. Caveats: tests not run, non-exact edit applies, reviewer writes redirected or refused, device leg did not run |
+| The spec has a tier and a rule covers it | yes | yes, on the tier recomputed from the files about to be delivered |
+| The plan requires tests and asks for no device run | yes | |
+| The repository is listed under `release_repos` | | yes. The list is empty as shipped, so no release is answered until a repository's remote has been checked: a push to `pipeline/<spec>` must start no CI, deployment or mirroring |
+| The design and the code were approved by `human` or `session` | | yes. A script, an unnamed responder or a Jira close does not count |
+| The delivered files are the plan's implement outputs, plus test files | | yes |
+| The audit has not suspended the tier | yes | yes |
+
+The store enforces the fence under every caller: a `policy` responder can only
+approve a `plan_approval` or `release_approval` gate, and the HTTP API refuses
+`policy` from any caller.
+
+### The sampled audit
+
+`coding-model-autonomous audit` lists every policy answer. All of the first
+`audit.review_first` (10) and then one in `audit.then_one_in` (4) are marked
+due a review. `audit <gate> --agree` or `--disagree --notes ...` records a
+`policy_audited` event. One disagreement sends that tier back to human answers
+until the policy file's `version` changes; the approval it reviewed stands.
+
+### The spend ceiling
+
+A spec may have a ceiling on what its model calls total, in tokens, model
+minutes or both (`spend.py`). Time waiting at a gate is not spend. The ceiling
+in force is the latest one set on the spec (`coding-model-autonomous ceiling
+<spec> --tokens N --minutes M`), else `AUTONOMOUS_SPEND_CEILING_TOKENS` /
+`AUTONOMOUS_SPEND_CEILING_MODEL_MINUTES`, else, while the gate policy is on,
+the policy file's default for the spec's tier (twice the archive median).
+With none of those a spec has no ceiling.
+
+The check runs in one place, before a pending task starts
+(`daemon/spend_gate.blocked`); a call in flight is never interrupted. Reaching
+the ceiling opens a `spend_ceiling` gate bound to no task and records a
+`spend_ceiling_reached` event. Nothing is classified as a failure and no agent
+is charged. Approving goes on under a higher ceiling: limits named in the notes
+(`tokens=400000 minutes=90`), or the previous size again on top of what is
+spent. Rejecting cancels the spec.
+

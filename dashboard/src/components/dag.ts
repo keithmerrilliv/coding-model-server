@@ -35,6 +35,7 @@ const GATE_TYPE_LABEL: Record<string, string> = {
   design_approval: "Design Approval",
   code_review: "Code Review",
   release_approval: "Release Approval",
+  spend_ceiling: "Spend Ceiling",
 };
 
 function fmtDuration(start: string | null, end: string | null): string | null {
