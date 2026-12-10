@@ -45,10 +45,11 @@ def _anomaly(db: Database, spec: Spec, task: "Task | None", role: str,
                     payload={"role": role, "model_call": False, **fields})
 
 
-def _format_plan_gate_prompt(spec: Spec, yaml_text: str) -> str:
+def _format_plan_gate_prompt(spec: Spec, yaml_text: str, tier_block: str = "") -> str:
     return (
         f"## Plan ready for review: {spec.title}\n\n"
         f"Spec ID: `{spec.id}`\n\n"
+        f"{tier_block}"
         f"The planner has produced the following plan. Approve to begin "
         f"execution, or reject with notes to ask for changes (the planner "
         f"will re-run with your notes).\n\n"

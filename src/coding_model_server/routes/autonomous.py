@@ -11,13 +11,16 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException
 
 from coding_model_server.runtime import get_autonomous_db, verify_admin_key
-from coding_model_autonomous import delivery
+from coding_model_autonomous import delivery, gate_policy, spend
 from coding_model_autonomous.db import GateAlreadyDecidedError, SpecAlreadyTerminal
 from coding_model_autonomous.models import SpecStatus
 from coding_model_autonomous.models import (
+    AuditGateRequest,
     CALLER_RESPONDER_KINDS,
     CancelSpecRequest,
     GateRespondRequest,
+    RaiseTierRequest,
+    SetCeilingRequest,
     SpecSummary,
     SubmitSpecRequest,
     SubmitSpecResponse,
@@ -108,6 +111,154 @@ def cancel_spec(spec_id: str, request: Optional[CancelSpecRequest] = None) -> di
         raise HTTPException(status_code=409, detail=str(e))
     logger.warning("Spec %s cancelled by operator: %s", spec_id, reason or "no reason")
     return summary
+
+
+@router.get("/v1/autonomous/specs/{spec_id}/tier",
+            dependencies=[Depends(verify_admin_key)])
+def get_spec_tier(spec_id: str) -> dict:
+    """The spec's consequence tier (DEV-980): the highest assigned, with its
+    reasons, and the floor the pipeline computed. ``tier`` is null for a spec
+    planned before tiers existed."""
+    db = get_autonomous_db()
+    if db.get_spec(spec_id) is None:
+        raise HTTPException(status_code=404, detail=f"spec {spec_id} not found")
+    tier = gate_policy.effective_tier(db, spec_id)
+    return {"spec_id": spec_id, "tier": tier.tier if tier else None,
+            "reasons": list(tier.reasons) if tier else [],
+            "computed": gate_policy.computed_tier(db, spec_id)}
+
+
+@router.post("/v1/autonomous/specs/{spec_id}/tier",
+             dependencies=[Depends(verify_admin_key)])
+def raise_spec_tier(spec_id: str, request: RaiseTierRequest) -> dict:
+    """Raise a spec's consequence tier (DEV-980). A tier is never lowered: a
+    request below the current one is refused with 409."""
+    by = request.responded_by
+    if by.kind not in CALLER_RESPONDER_KINDS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"responded_by.kind must be one of {list(CALLER_RESPONDER_KINDS)}")
+    db = get_autonomous_db()
+    if db.get_spec(spec_id) is None:
+        raise HTTPException(status_code=404, detail=f"spec {spec_id} not found")
+    try:
+        try:
+            policy = gate_policy.load_policy()
+        except gate_policy.PolicyError:
+            policy = None  # the tier is still recorded, without a policy version
+        tier = gate_policy.raise_tier(db, spec_id, request.tier, (by.kind, by.name),
+                                      request.reason or "", policy=policy)
+    except ValueError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+    logger.info("Spec %s tier set to %s by %s:%s", spec_id, tier.tier, by.kind, by.name)
+    return {"spec_id": spec_id, "tier": tier.tier, "reasons": list(tier.reasons)}
+
+
+def _spend_view(db, spec_id: str) -> dict:
+    from coding_model_server.daemon import spend_gate
+    spent = spend.spend_of(db, spec_id)
+    ceiling = spend_gate.ceiling_of(db, spec_id)
+    return {"spec_id": spec_id,
+            "spent": {"calls": spent.calls, "tokens": spent.tokens,
+                      "model_minutes": round(spent.model_minutes, 2)},
+            "ceiling": ({"tokens": ceiling.tokens, "model_minutes": ceiling.model_minutes,
+                         "source": ceiling.source} if ceiling else None)}
+
+
+@router.get("/v1/autonomous/specs/{spec_id}/ceiling",
+            dependencies=[Depends(verify_admin_key)])
+def get_spec_ceiling(spec_id: str) -> dict:
+    """What the spec's model calls have cost and the ceiling in force (DEV-973);
+    ``ceiling`` is null when it has none."""
+    db = get_autonomous_db()
+    if db.get_spec(spec_id) is None:
+        raise HTTPException(status_code=404, detail=f"spec {spec_id} not found")
+    return _spend_view(db, spec_id)
+
+
+@router.post("/v1/autonomous/specs/{spec_id}/ceiling",
+             dependencies=[Depends(verify_admin_key)])
+def set_spec_ceiling(spec_id: str, request: SetCeilingRequest) -> dict:
+    """Set a spec's spend ceiling (DEV-973). It replaces any earlier one and
+    takes effect before the next task starts."""
+    by = request.responded_by
+    if by.kind not in CALLER_RESPONDER_KINDS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"responded_by.kind must be one of {list(CALLER_RESPONDER_KINDS)}")
+    if request.tokens is None and request.model_minutes is None:
+        raise HTTPException(status_code=400, detail="give tokens, model_minutes or both")
+    db = get_autonomous_db()
+    if db.get_spec(spec_id) is None:
+        raise HTTPException(status_code=404, detail=f"spec {spec_id} not found")
+    spend.set_ceiling(db, spec_id,
+                      spend.Ceiling(tokens=request.tokens, model_minutes=request.model_minutes),
+                      (by.kind, by.name), request.reason or "")
+    return _spend_view(db, spec_id)
+
+
+def _usable_policy() -> gate_policy.Policy:
+    try:
+        return gate_policy.load_policy()
+    except gate_policy.PolicyError as e:
+        raise HTTPException(status_code=503, detail=f"gate policy unusable: {e}")
+
+
+@router.get("/v1/autonomous/policy/answers", dependencies=[Depends(verify_admin_key)])
+def list_policy_answers() -> dict:
+    """The sampled audit's list (DEV-980): every gate a policy rule approved,
+    which of them are due an after-the-fact review, and the reviews recorded."""
+    db = get_autonomous_db()
+    policy = _usable_policy()
+    answers = gate_policy.policy_answers(db, policy)
+    return {"policy_version": policy.version,
+            "enabled": gate_policy.policy_answers_enabled(),
+            "release_repos": list(policy.release_repos),
+            "suspended_tiers": sorted(gate_policy.suspended_tiers(db, policy)),
+            "summary": gate_policy.audit_summary(answers), "answers": answers}
+
+
+@router.post("/v1/autonomous/gates/{gate_id}/audit",
+             dependencies=[Depends(verify_admin_key)])
+def audit_gate(gate_id: str, request: AuditGateRequest) -> dict:
+    """Record an after-the-fact review of one policy answer (DEV-980). A
+    `disagree` sends that tier back to human answers until the policy file's
+    version changes. It does not undo the approval it reviews."""
+    by = request.responded_by
+    if by.kind not in ("human", "session"):
+        raise HTTPException(status_code=400,
+                            detail="an audit review is a person's: kind must be human or session")
+    db = get_autonomous_db()
+    gate = db.get_gate(gate_id)
+    if gate is None:
+        raise HTTPException(status_code=404, detail=f"gate {gate_id} not found")
+    if gate.responded_by_kind != "policy":
+        raise HTTPException(status_code=409,
+                            detail=f"gate {gate_id} was not answered by a policy rule")
+    tier = gate_policy.effective_tier(db, gate.spec_id)
+    gate_policy.record_audit(db, gate, verdict=request.verdict, by=(by.kind, by.name),
+                             notes=request.notes or "", tier=tier.tier if tier else None)
+    logger.info("Gate %s audited: %s by %s:%s", gate_id, request.verdict, by.kind, by.name)
+    return {"gate_id": gate_id, "verdict": request.verdict,
+            "tier": tier.tier if tier else None,
+            "suspended_tiers": sorted(gate_policy.suspended_tiers(db, _usable_policy()))}
+
+
+@router.get("/v1/autonomous/gates/{gate_id}/policy",
+            dependencies=[Depends(verify_admin_key)])
+def gate_policy_view(gate_id: str) -> dict:
+    """Whether a policy rule covers this gate, and why not when none does
+    (DEV-980). Says what the policy WOULD do; it answers nothing."""
+    from coding_model_server.daemon import policy_gate
+    db = get_autonomous_db()
+    gate = db.get_gate(gate_id)
+    if gate is None:
+        raise HTTPException(status_code=404, detail=f"gate {gate_id} not found")
+    spec = db.get_spec(gate.spec_id)
+    rule, why = policy_gate.decide(db, spec, gate)
+    return {"gate_id": gate_id, "gate_type": gate.gate_type.value,
+            "covered": rule is not None, "rule": rule.name if rule else None, "why": why,
+            "enabled": gate_policy.policy_answers_enabled()}
 
 
 @router.post("/v1/autonomous/specs/{spec_id}/redeliver",

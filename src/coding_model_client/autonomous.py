@@ -269,6 +269,90 @@ def cmd_cancel(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_tier(args: argparse.Namespace) -> int:
+    """Show a spec's consequence tier, or raise it (DEV-980)."""
+    if not args.tier:
+        r = _request("GET", f"/v1/autonomous/specs/{args.spec_id}/tier")
+        if not r["tier"]:
+            print(_color(f"{args.spec_id}: no tier (planned before tiers existed)", _C.DIM))
+            return 0
+        print(f"{args.spec_id}: {_color(r['tier'].upper(), _C.BOLD)} — {'; '.join(r['reasons'])}")
+        if r.get("computed") and r["computed"] != r["tier"]:
+            print(_color(f"  computed by the pipeline: {r['computed']}", _C.DIM))
+        return 0
+    by_name = args.by_name or f"{getpass.getuser()}@{socket.gethostname()}"
+    body = {"tier": args.tier, "responded_by": {"kind": args.by_kind, "name": by_name}}
+    if args.reason:
+        body["reason"] = args.reason
+    r = _request("POST", f"/v1/autonomous/specs/{args.spec_id}/tier", json=body)
+    print(_color(f"✓ {r['spec_id']} is now {r['tier'].upper()} "
+                 f"(by {args.by_kind}:{by_name})", _C.GREEN))
+    return 0
+
+
+def cmd_audit(args: argparse.Namespace) -> int:
+    """List the gates a policy rule approved, or review one (DEV-980)."""
+    if args.gate_id:
+        if args.agree == args.disagree:
+            _die("reviewing a gate needs exactly one of --agree or --disagree")
+        by_name = args.by_name or f"{getpass.getuser()}@{socket.gethostname()}"
+        body = {"verdict": "agree" if args.agree else "disagree",
+                "responded_by": {"kind": args.by_kind, "name": by_name}}
+        if args.notes:
+            body["notes"] = args.notes
+        r = _request("POST", f"/v1/autonomous/gates/{args.gate_id}/audit", json=body)
+        print(_color(f"✓ gate {r['gate_id']} reviewed: {r['verdict']}",
+                     _C.GREEN if args.agree else _C.YELLOW))
+        if r["suspended_tiers"]:
+            print(_color(f"  tiers back with a person until the policy version changes: "
+                         f"{', '.join(r['suspended_tiers'])}", _C.YELLOW))
+        return 0
+    r = _request("GET", "/v1/autonomous/policy/answers")
+    s = r["summary"]
+    print(_color(f"Gate policy version {r['policy_version']} "
+                 f"({'answering' if r['enabled'] else 'not answering: switch is off'}); "
+                 f"release repositories: {', '.join(r['release_repos']) or 'none'}", _C.BOLD))
+    print(f"{s['answers']} policy answers; {s['review_due']} due a review, "
+          f"{s['outstanding']} of those outstanding; {s['agree']} agreed, "
+          f"{s['disagree']} disagreed")
+    if r["suspended_tiers"]:
+        print(_color(f"suspended tiers: {', '.join(r['suspended_tiers'])}", _C.YELLOW))
+    for a in r["answers"]:
+        if args.due and not (a["review_due"] and not a["verdict"]):
+            continue
+        state = a["verdict"] or ("REVIEW DUE" if a["review_due"] else "not sampled")
+        print(f"{a['ordinal']:4}  {a['gate_id']:14}  {a['spec_id']:14}  "
+              f"{a['gate_type']:17}  {(a['tier'] or '?'):6}  {a['rule']:24}  {state}")
+    return 0
+
+
+def cmd_ceiling(args: argparse.Namespace) -> int:
+    """Show a spec's spend and ceiling, or set the ceiling (DEV-973)."""
+    path = f"/v1/autonomous/specs/{args.spec_id}/ceiling"
+    if args.tokens is None and args.minutes is None:
+        r = _request("GET", path)
+    else:
+        by_name = args.by_name or f"{getpass.getuser()}@{socket.gethostname()}"
+        body = {"responded_by": {"kind": args.by_kind, "name": by_name}}
+        if args.tokens is not None:
+            body["tokens"] = args.tokens
+        if args.minutes is not None:
+            body["model_minutes"] = args.minutes
+        if args.reason:
+            body["reason"] = args.reason
+        r = _request("POST", path, json=body)
+    s, c = r["spent"], r["ceiling"]
+    print(f"{r['spec_id']}: {s['tokens']:,} tokens, {s['model_minutes']:.1f} model minutes, "
+          f"{s['calls']} calls")
+    if c is None:
+        print(_color("  no spend ceiling", _C.DIM))
+    else:
+        limits = [f"{c['tokens']:,} tokens" if c["tokens"] is not None else None,
+                  f"{c['model_minutes']:g} model minutes" if c["model_minutes"] is not None else None]
+        print(f"  ceiling: {' or '.join(x for x in limits if x)} ({c['source']})")
+    return 0
+
+
 def cmd_redeliver(args: argparse.Namespace) -> int:
     result = _request("POST", f"/v1/autonomous/specs/{args.spec_id}/redeliver")
     if result["queued"]:
@@ -318,11 +402,42 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--reject", action="store_true")
     p.add_argument("--notes", help="markdown notes to attach")
     p.add_argument("--as", dest="by_kind", default="human",
-                   choices=["human", "session", "policy", "script"],
+                   choices=["human", "session", "script"],
                    help="who is answering (recorded on the gate; default human)")
     p.add_argument("--by", dest="by_name",
                    help="name within that kind (default: user@host)")
     p.set_defaults(func=cmd_review)
+
+    p = sub.add_parser("tier", help="show a spec's consequence tier, or raise it")
+    p.add_argument("spec_id")
+    p.add_argument("tier", nargs="?", choices=["low", "medium", "high"],
+                   help="the tier to raise it to (it cannot be lowered)")
+    p.add_argument("--reason", help="why, recorded with the tier")
+    p.add_argument("--as", dest="by_kind", default="human",
+                   choices=["human", "session", "script"])
+    p.add_argument("--by", dest="by_name", help="name within that kind (default: user@host)")
+    p.set_defaults(func=cmd_tier)
+
+    p = sub.add_parser("audit", help="list gates a policy rule approved, or review one")
+    p.add_argument("gate_id", nargs="?", help="a policy-answered gate to review")
+    p.add_argument("--agree", action="store_true")
+    p.add_argument("--disagree", action="store_true",
+                   help="sends that tier back to human answers until the policy changes")
+    p.add_argument("--notes", help="what you found")
+    p.add_argument("--due", action="store_true", help="list only answers awaiting a review")
+    p.add_argument("--as", dest="by_kind", default="human", choices=["human", "session"])
+    p.add_argument("--by", dest="by_name", help="name within that kind (default: user@host)")
+    p.set_defaults(func=cmd_audit)
+
+    p = sub.add_parser("ceiling", help="show a spec's spend and ceiling, or set the ceiling")
+    p.add_argument("spec_id")
+    p.add_argument("--tokens", type=int, help="token ceiling")
+    p.add_argument("--minutes", type=float, help="model-minute ceiling")
+    p.add_argument("--reason", help="why, recorded with the ceiling")
+    p.add_argument("--as", dest="by_kind", default="human",
+                   choices=["human", "session", "script"])
+    p.add_argument("--by", dest="by_name", help="name within that kind (default: user@host)")
+    p.set_defaults(func=cmd_ceiling)
 
     p = sub.add_parser("events", help="tail the event log for a spec")
     p.add_argument("spec_id")

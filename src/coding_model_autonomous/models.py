@@ -52,6 +52,9 @@ class GateType(str, Enum):
     DESIGN_APPROVAL = "design_approval"  # architect output, approve to implement
     CODE_REVIEW = "code_review"          # implementer output, approve to test
     RELEASE_APPROVAL = "release_approval"  # tests pass, approve to ship
+    # DEV-973: the spec's spend reached its ceiling. Approve to go on under a
+    # higher one, reject to cancel the spec. Bound to no task: nothing failed.
+    SPEND_CEILING = "spend_ceiling"
 
 
 class GateStatus(str, Enum):
@@ -97,6 +100,21 @@ class EventKind(str, Enum):
     # served at base_ref for this spec, what it could not, and which role
     # triggered the fetch. Used to be an AGENT_RAN row with role=context.
     CONTEXT_ASSEMBLED = "context_assembled"
+    # DEV-980: a spec's consequence tier. One record each time the pipeline
+    # computes it (plan time, and from the delivered files before a release
+    # answer) and each time a person raises it. The spec's tier is the highest
+    # of them; nothing lowers one. Read through gate_policy.effective_tier.
+    TIER_ASSIGNED = "tier_assigned"
+    # DEV-980: an after-the-fact review of one policy answer. The payload names
+    # the gate, the reviewer and `verdict` (agree | disagree). A disagreement
+    # sends its tier back to human answers until the policy version changes.
+    POLICY_AUDITED = "policy_audited"
+    # DEV-973: a spec's spend crossed its ceiling. Its own kind so the stop is
+    # never read as a failure of whichever agent happened to be running.
+    SPEND_CEILING_REACHED = "spend_ceiling_reached"
+    # DEV-973: a ceiling set on one spec, by a person or by an approval at the
+    # ceiling gate. The latest one is the ceiling in force.
+    SPEND_CEILING_SET = "spend_ceiling_set"
 
 
 # ── Payload schemas for the taxonomy events (DEV-669) ────────────────────────
@@ -255,13 +273,16 @@ class Artifact(_Base):
     created_at: datetime
 
 
-# Who answered a gate (DEV-977). The API accepts the first four from callers;
-# `pipeline` is the daemon answering a gate it opened for its own bookkeeping
+# Who answered a gate (DEV-977). The API accepts `human`, `session` and
+# `script` from callers. `policy` is the daemon approving a plan or release
+# gate under a gate-policy rule (DEV-980), named `<rule>@<version>`; no caller
+# may claim it. `pipeline` is the daemon answering a gate it opened for its
+# own bookkeeping
 # (an automated retry, a guard rejection, a replan), and `unknown` is a past or
 # reverse-synced answer whose author the record cannot tell. Attribution, not
 # authentication: the caller states its kind.
 RESPONDER_KINDS = ("human", "session", "policy", "script", "pipeline", "unknown")
-CALLER_RESPONDER_KINDS = ("human", "session", "policy", "script")
+CALLER_RESPONDER_KINDS = ("human", "session", "script")
 ResponderKind = Literal["human", "session", "policy", "script", "pipeline", "unknown"]
 
 
@@ -334,6 +355,28 @@ class GateRespondRequest(BaseModel):
     decision: str  # 'approved' or 'rejected'
     notes: Optional[str] = None
     responded_by: Responder  # required (DEV-977); kind in CALLER_RESPONDER_KINDS
+
+
+class RaiseTierRequest(BaseModel):
+    """POST /v1/autonomous/specs/{id}/tier body (DEV-980)."""
+    tier: Literal["low", "medium", "high"]
+    reason: Optional[str] = None
+    responded_by: Responder  # kind in CALLER_RESPONDER_KINDS
+
+
+class AuditGateRequest(BaseModel):
+    """POST /v1/autonomous/gates/{id}/audit body (DEV-980)."""
+    verdict: Literal["agree", "disagree"]
+    notes: Optional[str] = None
+    responded_by: Responder  # kind in CALLER_RESPONDER_KINDS
+
+
+class SetCeilingRequest(BaseModel):
+    """POST /v1/autonomous/specs/{id}/ceiling body (DEV-973). At least one limit."""
+    tokens: Optional[int] = Field(default=None, gt=0)
+    model_minutes: Optional[float] = Field(default=None, gt=0)
+    reason: Optional[str] = None
+    responded_by: Responder  # kind in CALLER_RESPONDER_KINDS
 
 
 class CancelSpecRequest(BaseModel):
