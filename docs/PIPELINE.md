@@ -838,11 +838,11 @@ follows that a compiler warning on a protected path must never block an attempt:
 the pipeline cannot fix that file, so blocking would loop to exhaustion.
 
 **Jira is a mirror, not an input.** Gates are mirrored out for the audit trail
-and for notifications; only a *status change* is read back. On a stock workflow
-with no Rejected status this is asymmetric in a dangerous direction — **a plain
-close reads as approval.** To reject from Jira, add a comment starting with
-`REJECT` and then close the issue. A comment alone, on a still-open gate, is
-inert: annotate freely.
+and for notifications, and nothing is read back. Closing a mirrored issue, or
+commenting on it, answers no gate and reaches no prompt: annotate freely. A
+gate is answered with `coding-model-autonomous review` or the HTTP API, where
+the answer records who gave it (DEV-1049). An issue closed by hand is moved
+again when its gate is answered.
 
 **`cancel` is the only sanctioned way to stop a run.** It sets CANCELLED
 through a compare-and-swap no in-flight pass can overwrite, cancels the open

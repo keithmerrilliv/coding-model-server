@@ -11,7 +11,6 @@ forward sync had already acted on. These pin the guarded behavior:
   * HTTP route surfaces the lost race as 409, not a silent overwrite
   * Jira reverse sync treats it as an informational no-op
 """
-from types import SimpleNamespace
 from unittest import mock
 
 import pytest
@@ -19,7 +18,6 @@ from fastapi import HTTPException
 
 import coding_model_server.routes.autonomous as routes
 from coding_model_autonomous.db import GateAlreadyDecidedError
-from coding_model_autonomous.jira_sync import JiraSync
 from coding_model_autonomous.models import (
     EventKind,
     GateRespondRequest,
@@ -79,17 +77,3 @@ def test_route_returns_409_on_lost_race(db, pending_gate):
     assert db.get_gate(gate.id).status is GateStatus.APPROVED
 
 
-def test_reverse_sync_lost_race_is_noop(db, pending_gate):
-    spec, gate = pending_gate
-    db.respond_to_gate(gate.id, "rejected", notes="human said no", responded_by=("human", "test"))
-
-    sync = JiraSync.__new__(JiraSync)  # only .db is touched by this path
-    sync.db = db
-    issue = SimpleNamespace(key="AUTO-7", comments=["looks good, shipping"])
-    # Must not raise and must not overwrite the CLI decision.
-    sync._respond_from_jira(gate.id, "approved", issue)
-
-    stored = db.get_gate(gate.id)
-    assert stored.status is GateStatus.REJECTED
-    assert stored.reviewer_notes == "human said no"
-    assert len(_gate_responded_events(db, spec.id)) == 1

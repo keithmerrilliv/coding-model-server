@@ -169,7 +169,7 @@ class JiraClient(ABC):
     @abstractmethod
     def list_issues(self, *, parent_epic_key: Optional[str] = None) -> list[JiraIssue]:
         """List all issues the client knows about, optionally filtered to
-        children of a specific epic. Used by the reverse-sync poll.
+        children of a specific epic.
         """
 
 
@@ -179,8 +179,8 @@ class FakeJiraClient(JiraClient):
     """In-memory implementation. Records every call so tests can inspect.
 
     Status starts at ``STATUS_TODO`` for newly created issues. Tests
-    drive the simulated reverse-sync (a human moving an issue in the
-    Jira UI) by calling ``transition_issue`` directly.
+    simulate a person moving an issue in the Jira UI by calling
+    ``transition_issue`` directly.
     """
 
     def __init__(self, project_key: str = "AUTO",
