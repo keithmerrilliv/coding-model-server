@@ -278,8 +278,8 @@ class Artifact(_Base):
 # gate under a gate-policy rule (DEV-980), named `<rule>@<version>`; no caller
 # may claim it. `pipeline` is the daemon answering a gate it opened for its
 # own bookkeeping
-# (an automated retry, a guard rejection, a replan), and `unknown` is a past or
-# reverse-synced answer whose author the record cannot tell. Attribution, not
+# (an automated retry, a guard rejection, a replan), and `unknown` is a past
+# answer whose author the record cannot tell. Attribution, not
 # authentication: the caller states its kind.
 RESPONDER_KINDS = ("human", "session", "policy", "script", "pipeline", "unknown")
 CALLER_RESPONDER_KINDS = ("human", "session", "script")

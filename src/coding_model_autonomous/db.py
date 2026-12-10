@@ -355,8 +355,8 @@ class Database:
         passes force=True (the operator resurrection path, e.g. run 12).
 
         DEV-653: When the new status is terminal (DONE/FAILED/CANCELLED), every
-        still-open gate on the spec is retired automatically so nothing lingers
-        for reverse-sync to act on.
+        still-open gate on the spec is retired automatically, so none is left
+        answerable on a spec that has ended.
         """
         now = utc_now()
         guard = "" if force or status is SpecStatus.CANCELLED \
@@ -840,8 +840,8 @@ class Database:
                     f"a policy responder may only approve plan_approval and "
                     f"release_approval gates, not {decision} a {row['gate_type']} gate")
             # Compare-and-set: only a still-pending gate may take a decision.
-            # Two deciders can race here (CLI/HTTP vs the Jira reverse-sync
-            # thread); without the status predicate the loser silently
+            # Two deciders can race here (two callers, or a caller and the
+            # policy); without the status predicate the loser silently
             # overwrites the winner and both decisions get partially acted on.
             cur = conn.execute(
                 "UPDATE review_gates SET status = ?, reviewer_decision = ?, "

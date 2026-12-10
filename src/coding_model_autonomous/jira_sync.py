@@ -1,7 +1,6 @@
 """Jira sync worker for autonomous mode.
 
-Two responsibilities, both running on a background thread inside the
-orchestrator daemon:
+One responsibility, on a background thread inside the orchestrator daemon:
 
   Forward (SQLite → Jira)
       Walk the events table from the last processed id and translate each
@@ -10,12 +9,11 @@ orchestrator daemon:
       a daemon restart resumes where it left off rather than re-mirroring
       everything.
 
-  Reverse (Jira → SQLite)
-      Poll every gate that has been mirrored to a Jira issue. If the user
-      has moved the issue to a "done" or "rejected" status in the Jira UI
-      since we last looked, write a ``gate_responded`` back to SQLite so
-      the daemon's main state machine can advance the spec on its next
-      tick.
+Nothing is read back. A gate is answered through the CLI or the HTTP API,
+where the answer carries who gave it. A status change or a comment on a
+mirrored issue answers nothing and reaches no prompt: anyone or anything
+with write access to the Jira project could otherwise approve any gate and
+put text in front of the next role (DEV-1049).
 
 Design rules:
 
@@ -40,7 +38,6 @@ from __future__ import annotations
 
 import logging
 import os
-import re
 import threading
 from typing import Optional
 
@@ -48,7 +45,6 @@ from coding_model_autonomous import (
     Database,
     Event,
     EventKind,
-    GateAlreadyDecidedError,
     GateStatus,
     SpecStatus,
 )
@@ -97,7 +93,6 @@ def _spec_status_to_jira(status: SpecStatus) -> str:
 # Case-insensitive REJECT token opening a Jira comment (DEV-149). Matches
 # "REJECT", "Rejected:", "reject — wrong approach", etc.; the rest of the
 # comment rides along as reviewer notes.
-_REJECT_TOKEN_RE = re.compile(r"\s*reject(ed)?\b", re.IGNORECASE)
 
 
 class JiraSync:
@@ -154,17 +149,7 @@ class JiraSync:
     # ── tick ─────────────────────────────────────────────────────────────────
 
     def tick(self) -> None:
-        """One sync pass.
-
-        We run forward → reverse → forward so the cycle bottoms out
-        within a single tick: any ``gate_responded`` events the reverse
-        sync writes to SQLite get mirrored back to Jira immediately,
-        rather than sitting unprocessed until the next tick (which
-        would also let a fresh sync worker against a fresh Jira instance
-        try to update issues that don't exist there).
-        """
-        self._forward_sync()
-        self._reverse_sync()
+        """One sync pass: mirror the events not yet in Jira."""
         self._forward_sync()
 
     # ── forward: SQLite → Jira ───────────────────────────────────────────────
@@ -429,64 +414,3 @@ class JiraSync:
         except Exception as e:
             logger.warning("jira-sync: failed to comment on epic %s: %s",
                            spec.jira_epic_key, e)
-
-    # ── reverse: Jira → SQLite ───────────────────────────────────────────────
-
-    def _reverse_sync(self) -> None:
-        """Detect human-driven status changes on tracked gate issues.
-
-        For every still-pending gate that has a Jira issue key, fetch the
-        current state from Jira. If the human has moved it to Done or
-        Rejected (i.e., approved or rejected the review), write the
-        decision back to SQLite. The orchestrator's main loop picks up
-        the change on its next tick.
-        """
-        pending_gates = self.db.list_open_gates()
-        for gate in pending_gates:
-            if not gate.jira_issue_key:
-                continue
-            try:
-                issue = self.client.get_issue(gate.jira_issue_key)
-            except Exception:
-                logger.exception("jira-sync: get_issue failed for %s",
-                                 gate.jira_issue_key)
-                continue
-            if issue is None:
-                continue
-            if issue.status == STATUS_DONE:
-                # Stock Jira Cloud workflows have only To Do / In Progress /
-                # Done — no "Rejected" status exists, so closing the issue
-                # was the ONLY terminal transition and every close read back
-                # as approval, even when the human meant to reject (DEV-149).
-                # Comment-token convention that works on any workflow: a
-                # latest comment starting with REJECT flips the close to a
-                # rejection, and that comment (reasons included) becomes the
-                # reviewer notes downstream.
-                if issue.comments and _REJECT_TOKEN_RE.match(issue.comments[-1] or ""):
-                    self._respond_from_jira(gate.id, "rejected", issue)
-                else:
-                    self._respond_from_jira(gate.id, "approved", issue)
-            elif issue.status == STATUS_REJECTED:
-                self._respond_from_jira(gate.id, "rejected", issue)
-            # Any other status (To Do, In Progress, In Review) means the
-            # human hasn't acted yet — leave the gate pending.
-
-    def _respond_from_jira(self, gate_id: str, decision: str, issue) -> None:
-        # Pull the latest comment as the reviewer notes if present.
-        notes = issue.comments[-1] if issue.comments else None
-        try:
-            # Whoever moved the issue in Jira; the sync cannot tell a person
-            # from an automation, so the record says which issue, not who.
-            self.db.respond_to_gate(gate_id, decision, notes=notes,
-                                    responded_by=("unknown", f"jira:{issue.key}"))
-            logger.info("jira-sync: reverse-synced gate %s as %s "
-                        "(from issue %s)", gate_id, decision, issue.key)
-        except GateAlreadyDecidedError as e:
-            # Someone (CLI/HTTP) decided while we were mid round-trip; their
-            # decision stands. Forward sync will re-align the Jira issue.
-            logger.info("jira-sync: gate %s already %s locally; ignoring "
-                        "%s from issue %s", gate_id, e.gate.status.value,
-                        decision, issue.key)
-        except Exception:
-            logger.exception("jira-sync: failed to apply reverse-sync "
-                             "decision for gate %s", gate_id)
