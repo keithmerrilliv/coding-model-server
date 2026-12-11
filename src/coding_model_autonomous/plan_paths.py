@@ -129,11 +129,29 @@ _QUOTES = "`'\""
 
 def unquote_path(path: str) -> str:
     """*path* without surrounding backticks/quotes and trailing punctuation
-    (DEV-786). A bare path comes back unchanged."""
+    (DEV-786), or an inverted angle-bracket wrapper (DEV-1058). A bare path
+    comes back unchanged."""
     p = (path or "").strip()
-    while len(p) >= 2 and p[0] in _QUOTES and p[-1] == p[0]:
+    while len(p) >= 2 and (
+            (p[0] in _QUOTES and p[-1] == p[0])
+            # The planner's template shows `outputs: ["<source file paths>"]`.
+            # A model that fills it in and keeps the brackets the wrong way
+            # round writes `>Dir/File.swift<`: a real path, wrapped.
+            or (p[0] == ">" and p[-1] == "<")):
         p = p[1:-1].strip()
     return p.rstrip(",;:").strip()
+
+
+def carries_template_marker(path: str) -> bool:
+    """True when *path* still holds an angle bracket: a template slot the
+    planner filled in part, like `Tests/<new test file>.swift`.
+
+    No repository path in the plan archive carries one, and a path that does
+    cannot be told from a new file by asking the repository: neither reads at
+    base_ref. Left as "new", it becomes a planned output no attempt can ever
+    produce under that name.
+    """
+    return "<" in path or ">" in path
 
 
 def is_plausible_path(candidate: str) -> bool:
@@ -304,7 +322,7 @@ def resolve_plan_paths(plan: dict, exists: Callable[[str], bool],
 
     seen: dict[str, PathResolution] = {}
     def _classify(p: str) -> PathResolution:
-        if is_placeholder(p):
+        if is_placeholder(p) or carries_template_marker(p):
             res = PathResolution(p, "placeholder")
         elif is_run_artifact(p) or exists(p):
             res = PathResolution(p, "resolved")
