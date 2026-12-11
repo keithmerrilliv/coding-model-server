@@ -1,7 +1,7 @@
 """DEV-897: in manifest mode a declared file that was never produced is a
 verdict, not a warning on the code-review gate.
 
-spec_c52a95f8: one per-file call was truncated, the daemon logged "MISSING ...
+spec_0c2093f3: one per-file call was truncated, the daemon logged "MISSING ...
 unrecoverable", and the attempt reached a human with the file absent. Only
 single-call mode (DEV-645) charged a missing planned file.
 """

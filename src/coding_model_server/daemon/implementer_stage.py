@@ -284,7 +284,7 @@ def _run_implementer(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa:
     if still_missing:
         # DEV-897: a declared file that no call produced and no snapshot has
         # is the same verdict in manifest mode as in single-call mode. It used
-        # to be a warning on the code-review gate: spec_c52a95f8's per-file
+        # to be a warning on the code-review gate: spec_0c2093f3's per-file
         # call for one file was truncated, the log said "MISSING ...
         # unrecoverable", and the attempt went to a human with the file
         # absent. A truncation is ours, so it is a no-verdict; anything else
