@@ -1065,12 +1065,19 @@ def dispose(db: Any, spec: Any, task: Any, failure: Failure, hooks: Hooks,
             return terminate(db, spec, impl_task, terminal)
         return Disposition("synthesize", failure)
 
-    heading = _GATE_HEADINGS.get(failure.cls, "## Automated retry")
-    gate = db.create_gate(spec_id=spec.id, task_id=impl_task.id,
-                          gate_type=GateType.CODE_REVIEW, prompt_md=heading)
-    db.respond_to_gate(gate.id, "rejected",
-                       notes=failure.feedback or failure.detail or heading,
-                       responded_by=("pipeline", f"automated_retry:{failure.cls.value}"))
+    if not failure.extra.get("gate_carries_notes"):
+        # The retry reads its feedback from the newest rejected code_review
+        # gate, so a failure the pipeline found itself is written down as one.
+        # A person's rejection already is one (DEV-684): a second gate two
+        # seconds later, rejected by "the pipeline" with a copy of their
+        # notes, doubled the rejection in every count and mirrored as its own
+        # issue.
+        heading = _GATE_HEADINGS.get(failure.cls, "## Automated retry")
+        gate = db.create_gate(spec_id=spec.id, task_id=impl_task.id,
+                              gate_type=GateType.CODE_REVIEW, prompt_md=heading)
+        db.respond_to_gate(gate.id, "rejected",
+                           notes=failure.feedback or failure.detail or heading,
+                           responded_by=("pipeline", f"automated_retry:{failure.cls.value}"))
     db.increment_task_retry(impl_task.id)
     db.update_task_status(impl_task.id, TaskStatus.PENDING)
     if reviewer_task is not None and reviewer_task.id != impl_task.id:
