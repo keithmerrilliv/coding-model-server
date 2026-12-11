@@ -63,6 +63,18 @@ def _open_gates(spec_id: str) -> list[dict]:
     return _get(f"/v1/autonomous/gates?spec_id={spec_id}")
 
 
+def _policy_note(gate: dict) -> str:
+    """What the gate policy would have done with this gate (DEV-980), so
+    each run shows how much of this script's work a written rule now covers."""
+    try:
+        view = _get(f"/v1/autonomous/gates/{gate['id']}/policy")
+    except requests.RequestException as e:
+        return f"policy view unavailable ({e})"
+    if view["covered"]:
+        return f"the gate policy covers this gate (rule {view['rule']}, {view['why']})"
+    return f"the gate policy would leave it with a person: {view['why']}"
+
+
 def _approve(gate_id: str, notes: str = "auto-approved by test runner"):
     return _post(f"/v1/autonomous/gates/{gate_id}/respond",
                  {"decision": "approved", "notes": notes,
@@ -121,9 +133,12 @@ def main() -> int:
             if gid in seen_gates:
                 continue
             seen_gates.add(gid)
+            # Asked before approving: afterwards the gate is no longer pending
+            # and the view would describe a decided gate.
+            note = _policy_note(g)
             try:
                 _approve(gid)
-                print(f"[auto-approve] APPROVED gate {gid} ({g['gate_type']})",
+                print(f"[auto-approve] APPROVED gate {gid} ({g['gate_type']}); {note}",
                       flush=True)
             except requests.RequestException as e:
                 print(f"[auto-approve] approve {gid} failed: {e}", flush=True)

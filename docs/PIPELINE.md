@@ -542,13 +542,11 @@ table to read first when a run ends somewhere surprising.
 `MAX_RETRIES` bounds how many implementer attempts there are; the rotation
 decides who makes each one. Attempt 0 goes to the architect's pick. Every
 later attempt walks a fixed chain, `retry_policy._IMPLEMENTER_ROTATION`:
-`implementer`, `fast_implementer`, `ornith`, `moe_implementer`,
-`deep_implementer`. The chain is ordered by what an
+`implementer`, `fast_implementer`, `ornith`, `deep_implementer`. The chain is ordered by what an
 attempt costs, cheapest first: the walk is failure-triggered, so every slot
 ahead of the one that delivers is paid in full. `implementer` averages 165 s a
 call at 64 tok/s; `ornith` about 250 s at 65 tok/s, because it spends 1.6×
-the tokens (DEV-931); `moe_implementer` (Ornith-1.5-122B since DEV-979)
-decodes at about 16 tok/s and reasons up to 8,192 tokens first. `deep_implementer` is last for a different reason (DEV-821):
+the tokens (DEV-931). `deep_implementer` is last for a different reason (DEV-821):
 it is the window fallback. Its 256K window is the only one some self-target
 prompts fit, so the fit check still reaches it when nothing else holds the
 prompt.
@@ -590,14 +588,13 @@ sequenceDiagram
 
 The chain always starts from the attempt-0 agent and continues in chain
 order, so the tier decides the whole sequence. A retry's index is its
-`retry_count` plus `k`; attempt 5 wraps to the attempt-0 agent again.
+`retry_count` plus `k`; attempt 4 wraps to the attempt-0 agent again.
 
 | Attempt-0 agent | How it is chosen | Attempts 1 to 5 |
 |---|---|---|
-| `implementer` | tier `medium` or `high`, or no `complexity.json` | fast, ornith, moe, deep, implementer |
-| `fast_implementer` | tier `low` | implementer, ornith, moe, deep, fast |
-| `moe_implementer` | tier `extreme` | implementer, fast, ornith, deep, moe |
-| `deep_implementer` | only when the architect recommends it by name | implementer, fast, ornith, moe, deep |
+| `implementer` | tier `medium`, `high` or `extreme`, or no `complexity.json` | fast, ornith, deep, implementer, fast |
+| `fast_implementer` | tier `low` | implementer, ornith, deep, fast, implementer |
+| `deep_implementer` | only when the architect recommends it by name | implementer, fast, ornith, deep, implementer |
 
 `ornith` is retry-only: it is in the chain but not in
 `TIER_TO_IMPLEMENTER` or `ALLOWED_IMPLEMENTER_AGENTS`, so it never makes
@@ -841,11 +838,11 @@ follows that a compiler warning on a protected path must never block an attempt:
 the pipeline cannot fix that file, so blocking would loop to exhaustion.
 
 **Jira is a mirror, not an input.** Gates are mirrored out for the audit trail
-and for notifications; only a *status change* is read back. On a stock workflow
-with no Rejected status this is asymmetric in a dangerous direction — **a plain
-close reads as approval.** To reject from Jira, add a comment starting with
-`REJECT` and then close the issue. A comment alone, on a still-open gate, is
-inert: annotate freely.
+and for notifications, and nothing is read back. Closing a mirrored issue, or
+commenting on it, answers no gate and reaches no prompt: annotate freely. A
+gate is answered with `coding-model-autonomous review` or the HTTP API, where
+the answer records who gave it (DEV-1049). An issue closed by hand is moved
+again when its gate is answered.
 
 **`cancel` is the only sanctioned way to stop a run.** It sets CANCELLED
 through a compare-and-swap no in-flight pass can overwrite, cancels the open
@@ -934,4 +931,80 @@ it (DEV-530).
 `context_assembled` replaced an `agent_ran` row with `role: context` on
 2026-09-13; per-agent queries over older runs still have to filter that
 role out.
+
+## 12. Consequence tiers, the gate policy and the spend ceiling
+
+Three mechanisms, all decided from the store and never from a prompt or from
+anything a model wrote about its own work. Each fails closed: what cannot be
+read leaves the gate with a person.
+
+### The tier
+
+Every accepted plan gets a tier, computed by `gate_policy.tier_for_plan` from
+the paths its implement phase declares, recorded as a `tier_assigned` event and
+shown on the plan gate.
+
+| Tier | When |
+| --- | --- |
+| **high** | The target is this repository; or a planned path is a build, dependency, CI, signing, test-configuration or credential file (`tiers.high_paths` in the policy file); or the plan has more than `tiers.max_files` files (6, the archive's 90th percentile); or the plan or a path cannot be read |
+| **low** | Every planned file is a test file, or every one is documentation, or the target is listed under `tiers.game_repos` and every planned file is known to be new at `base_ref` |
+| **medium** | Everything else |
+
+A spec's tier is the highest `tier_assigned` event it has. A person may raise
+it (`coding-model-autonomous tier <spec> high --reason ...`); nothing lowers
+one. "Known to be new" needs the runner to have said so for every planned
+file: an unanswered read is not a new file.
+
+### The gate policy
+
+`src/coding_model_autonomous/gate_policy.yaml` is versioned and names the only
+two gates a rule may answer: `plan_approval` on the low tier and
+`release_approval` on low and medium. Clarification, design approval, code
+review and the spend ceiling gate are always a person's, and the high tier has
+no rule. A file naming any other gate, or the high tier, is refused whole.
+
+With `AUTONOMOUS_GATE_POLICY=1` the daemon approves a pending gate a rule
+covers, at the two places it would otherwise wait, and records the responder
+as `policy:<rule>@<version>`. A gate is covered only when every one of these
+holds (`daemon/policy_gate.decide`):
+
+| Check | Plan gate | Release gate |
+| --- | --- | --- |
+| The gate recorded what it was opened on (`basis` on its `gate_created` event), with no caveat | a validated plan | a green suite and a reviewer PASS. Adjudication and synthesis gates carry no basis. Caveats: tests not run, non-exact edit applies, a reviewer write that was renamed or refused (except one refused as a byte-identical copy, which changed nothing), device leg did not run |
+| The spec has a tier and a rule covers it | yes | yes, on the tier recomputed from the files about to be delivered |
+| The plan requires tests and asks for no device run | yes | |
+| The repository is listed under `release_repos` | | yes. A repository is added only after its remote has been checked: a push to `pipeline/<spec>` must start no CI, deployment or mirroring. `centipede` is the one listed |
+| The design and the code were approved by `human` or `session` | | yes. A script, an unnamed responder or a Jira close does not count |
+| The delivered files are the plan's implement outputs, plus test files | | yes |
+| The audit has not suspended the tier | yes | yes |
+
+The store enforces the fence under every caller: a `policy` responder can only
+approve a `plan_approval` or `release_approval` gate, and the HTTP API refuses
+`policy` from any caller.
+
+### The sampled audit
+
+`coding-model-autonomous audit` lists every policy answer. All of the first
+`audit.review_first` (10) and then one in `audit.then_one_in` (4) are marked
+due a review. `audit <gate> --agree` or `--disagree --notes ...` records a
+`policy_audited` event. One disagreement sends that tier back to human answers
+until the policy file's `version` changes; the approval it reviewed stands.
+
+### The spend ceiling
+
+A spec may have a ceiling on what its model calls total, in tokens, model
+minutes or both (`spend.py`). Time waiting at a gate is not spend. The ceiling
+in force is the latest one set on the spec (`coding-model-autonomous ceiling
+<spec> --tokens N --minutes M`), else `AUTONOMOUS_SPEND_CEILING_TOKENS` /
+`AUTONOMOUS_SPEND_CEILING_MODEL_MINUTES`, else, while the gate policy is on,
+the policy file's default for the spec's tier (twice the archive median).
+With none of those a spec has no ceiling.
+
+The check runs in one place, before a pending task starts
+(`daemon/spend_gate.blocked`); a call in flight is never interrupted. Reaching
+the ceiling opens a `spend_ceiling` gate bound to no task and records a
+`spend_ceiling_reached` event. Nothing is classified as a failure and no agent
+is charged. Approving goes on under a higher ceiling: limits named in the notes
+(`tokens=400000 minutes=90`), or the previous size again on top of what is
+spent. Rejecting cancels the spec.
 

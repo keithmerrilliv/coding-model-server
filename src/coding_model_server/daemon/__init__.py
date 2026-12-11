@@ -7,6 +7,8 @@ list, never one below:
 
     common             abort and anomaly records, gate prompts, the SIGTERM flag
     core               the plan, the spec's language and outputs, dispose, exceptions
+    policy_gate        the spec's tier, and the gate policy's answer to a pending gate
+    spend_gate         the spend ceiling's stop between tasks
     budgeting          each role's window and the fit check that picks the agent
     build_feedback     build and test output turned into model feedback
     planning           the planner phase, its gates, and the spec context

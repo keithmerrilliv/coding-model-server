@@ -35,6 +35,7 @@ from coding_model_autonomous._http import (
 )
 from coding_model_server.daemon import common
 from coding_model_server.daemon import core
+from coding_model_server.daemon import policy_gate
 from coding_model_autonomous import outcome as _outcome
 from coding_model_autonomous import plan_criteria as _plan_criteria
 from coding_model_autonomous import context as _context
@@ -679,6 +680,35 @@ def _block_plan_for_unreadable_modification(
            phase="unread_file_guard", role="planner")
 
 
+def _planned_output_existence(db: Database, spec: Spec, spec_md: str,
+                              yaml_text: str) -> "set[str] | None":
+    """Which of the plan's implement outputs exist at base_ref, or None when
+    that is not known for every one of them (DEV-980).
+
+    The tier rule that reads this makes a plan LOW for creating files only,
+    so "the runner did not say" must not read as "new": one unknown path and
+    the answer is None.
+    """
+    import yaml as _yaml
+    try:
+        plan = _yaml.safe_load(yaml_text)
+    except _yaml.YAMLError:
+        return None
+    outputs = _context.planned_outputs(plan) if isinstance(plan, dict) else []
+    if not outputs:
+        return None
+    try:
+        ctx = _spec_context(db, spec, spec_md, role="tier", plan=plan)
+    except Exception as exc:
+        logger.info("spec %s: could not read which planned files exist (%s) — "
+                    "the tier is computed without it", spec.id, exc)
+        return None
+    statuses = {p: ctx.status(p) for p in outputs}
+    if any(s not in ("found", "absent") for s in statuses.values()):
+        return None
+    return {p for p, s in statuses.items() if s == "found"}
+
+
 def _accept_plan(db: Database, spec: Spec, spec_dir, result: PlannerYaml) -> None:
     """Persist a YAML plan to disk and create the plan_approval gate."""
     yaml_text = result.yaml_text
@@ -754,6 +784,11 @@ def _accept_plan(db: Database, spec: Spec, spec_dir, result: PlannerYaml) -> Non
             _block_plan_for_unreadable_modification(db, spec, unreadable)
             return
 
+    # DEV-980: the tier is computed from the plan as it will be approved
+    # (after the path corrections above), and shown on the gate.
+    tier = policy_gate.assign_plan_tier(
+        db, spec, yaml_text, _planned_output_existence(db, spec, spec_md, yaml_text))
+
     yaml_path = spec_dir / "plan.yaml"
     yaml_path.write_text(yaml_text + "\n")
     # One commit (DEV-919): PLAN_REVIEW with no plan_approval gate is a spec
@@ -772,7 +807,9 @@ def _accept_plan(db: Database, spec: Spec, spec_dir, result: PlannerYaml) -> Non
         db.create_gate(
             spec_id=spec.id,
             gate_type=GateType.PLAN_APPROVAL,
-            prompt_md=common._format_plan_gate_prompt(spec, yaml_text),
+            prompt_md=common._format_plan_gate_prompt(
+                spec, yaml_text, policy_gate.tier_block(tier)),
+            basis=policy_gate.plan_basis(),
         )
     logger.info("spec %s: plan accepted (%d bytes), plan_approval gate created",
                 spec.id, len(yaml_text))
@@ -829,7 +866,10 @@ def _process_plan_review(db: Database, spec: Spec) -> None:
         return
 
     if gate.status == GateStatus.PENDING:
-        return  # waiting on the human
+        # Waiting on a person, unless a policy rule covers this plan
+        # (DEV-980); its approval is read on the next tick like any other.
+        policy_gate.maybe_answer(db, spec, gate)
+        return
 
     if gate.status == GateStatus.APPROVED:
         logger.info("spec %s: plan approved, transitioning to EXECUTING", spec.id)

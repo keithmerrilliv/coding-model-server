@@ -16,7 +16,10 @@ import os
 import sys
 from huggingface_hub import hf_hub_download, snapshot_download
 
-MODELS_ROOT = os.path.expanduser("~/.lmstudio/models")
+# The same root the roster resolves its GGUF paths against, so a download
+# lands where the server will look for it.
+MODELS_ROOT = os.path.expanduser(
+    os.getenv("CODING_MODEL_MODELS_ROOT", "~/.lmstudio/models"))
 BASE_DIR = os.path.join(MODELS_ROOT, "unsloth")
 
 MODELS = [
@@ -99,14 +102,16 @@ MODELS = [
         "local_dir": os.path.join(MODELS_ROOT, "ornith-ai", "Ornith-1.5-35B-A3B-GGUF"),
         "size": "~21.7 GB",
     },
-    # Four shards plus the separate MTP draft files. The reviewer rung since DEV-935.
+    # Four shards. The reviewer rung since DEV-935. The repository's separate
+    # MTP draft files are not fetched: no roster entry loads one (27 GB of
+    # them were deleted on 2026-12-10).
     {
         "id": 11,
         "name": "Qwen3.8-Flash-Next UD-Q4_K_XL (6B/125B+51B MoE, qwen-community; deep_reviewer, synthesizer)",
         "repo": "unsloth/Qwen3.8-Flash-Next-GGUF",
-        "pattern": ["UD-Q4_K_XL/*", "MTP/*Q8_0.gguf", "MTP/*Q4_K_M.gguf", "mtp-Qwen3.8-Flash-Next-Q8_0.gguf"],
+        "pattern": ["UD-Q4_K_XL/*"],
         "local_dir": os.path.join(BASE_DIR, "Qwen3.8-Flash-Next-GGUF"),
-        "size": "~120 GB",
+        "size": "~104 GB",
     },
 ]
 

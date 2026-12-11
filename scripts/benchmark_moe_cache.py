@@ -2,7 +2,7 @@
 """DEV-979 item 1: does llama-server's expert cache speed up the CPU-expert rungs?
 
     ./venv/bin/python scripts/benchmark_moe_cache.py \
-        [--agents deep_implementer deep_reviewer moe_implementer] \
+        [--agents deep_implementer deep_reviewer] \
         [--sizes 0 1024 2048 3072 4096] [--floor-mib 800]
 
 `--moe-cache-mib N` keeps a GPU cache of the expert weights that `cpu_moe`
@@ -36,7 +36,7 @@ from benchmark_roster_builds import (  # noqa: E402
     LONG_CHARS, LONG_SOURCE, distinct_models, measure,
 )
 
-DEFAULT_AGENTS = ["deep_implementer", "deep_reviewer", "moe_implementer"]
+DEFAULT_AGENTS = ["deep_implementer", "deep_reviewer"]
 
 
 def main() -> int:

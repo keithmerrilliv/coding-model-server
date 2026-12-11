@@ -32,7 +32,7 @@ whatever `.env.example` happens to ship.
 | `CODING_MODEL_NPM_INSTALL_TIMEOUT` | `300` | Seconds allowed for the `jest`/`vitest` dependency-install phase. Budgeted separately from the test timeout — a cold React install fetches a few hundred MB. |
 | `CODING_MODEL_MIN_COMPLETION_TOKENS` | `16` | Floor on the completion budget after the prompt is subtracted from the window. A request that cannot be given this many output tokens is refused up front instead of clamped to a stub the caller's parser then fails on (DEV-195). |
 | `CODING_MODEL_MEMORY_COUNT_WARN` | `100000` | Memory-collection size at which the server logs a warning that retrieval quality and per-query scan cost are degrading. No automatic eviction (DEV-162). |
-| `CODING_MODEL_MODELS_ROOT` | `~/.lmstudio/models` | Root the relative GGUF paths in `roster.py` resolve against. |
+| `CODING_MODEL_MODELS_ROOT` | `~/.lmstudio/models` | Root the relative GGUF paths in `roster.py` resolve against, and where `scripts/download_models.py` puts its downloads. |
 | `CODING_MODEL_POLL_ACCESS_LOG` | `/tmp/coding-model-poll-access.log` | Where the dashboard's ~1 Hz polls (`/health`, `/v1/admin/*`, the autonomous status reads) are logged instead of the main access log. Empty drops them silently. |
 | `CODING_MODEL_REQUIRE_SECCOMP` | `0` | `1` makes a test dispatch refuse to run when the seccomp filter cannot be installed inside bubblewrap; the default warns and runs with bubblewrap alone. |
 | `CODING_MODEL_WORKSPACE` | *(unset)* | Root the interactive client's file tools may write under. Unset means the repository root; set it when the client is used against another tree. |
@@ -48,7 +48,7 @@ whatever `.env.example` happens to ship.
 | `LLAMA_ORPHAN_SLOT_REAP_S` | `120` | How long an in-flight reservation with no proxy executing behind it may persist before the swap guard reaps it as a leak (a request abandoned by a cancelled spec, DEV-582). Real work is never reaped. `coding-model-autonomous swap-reset` does it on demand (DEV-583). |
 | `MODEL_N_THREADS` | `24` | CPU threads for token generation (physical cores) |
 | `MODEL_N_THREADS_BATCH` | `32` | CPU threads for prompt prefill (all threads incl. HT) |
-| `MODEL_PATH_*` | *(per-config)* | Override a model's GGUF path. One var per model config: `MODEL_PATH_35B`, `MODEL_PATH_27B`, `MODEL_PATH_27B_38`, `MODEL_PATH_30B_FAST`, `MODEL_PATH_80B_Q8`, `MODEL_PATH_FLASHNEXT`, `MODEL_PATH_ORNITH`, `MODEL_PATH_ORNITH122`, `MODEL_PATH_QWEN4` (the `implementer`; the first of its two shards), `MODEL_PATH_FLINT`, `MODEL_PATH_480B_ULTRA`. `MODEL_PATH_35B` is the eval-only `qwen36` since DEV-1033. |
+| `MODEL_PATH_*` | *(per-config)* | Override a model's GGUF path. One var per model config: `MODEL_PATH_35B`, `MODEL_PATH_27B`, `MODEL_PATH_27B_38`, `MODEL_PATH_30B_FAST`, `MODEL_PATH_80B_Q8`, `MODEL_PATH_FLASHNEXT`, `MODEL_PATH_ORNITH`, `MODEL_PATH_QWEN4` (the `implementer`; the first of its two shards), `MODEL_PATH_480B_ULTRA`. `MODEL_PATH_35B` is the eval-only `qwen36` since DEV-1033. |
 
 `n_ctx`, `n_batch`, `n_ubatch`, `ngl` and the KV types are **not** env-tunable —
 they are literals in each model config (see [Per-Model Configuration](#per-model-configuration)),
@@ -206,6 +206,10 @@ markers) gets re-asked rather than failing the spec:
 | `AUTONOMOUS_PER_FILE_PARSE_RETRIES` | `2` |
 | `AUTONOMOUS_MANIFEST_PARSE_RETRIES` | `2` |
 | `AUTONOMOUS_CARRY_CITED_OUTPUTS` | `1` |
+| `AUTONOMOUS_GATE_POLICY` | unset | `1` lets the gate policy (DEV-980) approve the plan and release gates its rules cover, recorded as `policy:<rule>@<version>`. Unset, the consequence tier is still computed and shown on the plan gate, and every gate waits for a person. |
+| `AUTONOMOUS_GATE_POLICY_FILE` | `src/coding_model_autonomous/gate_policy.yaml` | The gate policy file: tier rules, the two rules, the audit sample and `release_repos`. A file that does not parse leaves every gate with a person. |
+| `AUTONOMOUS_SPEND_CEILING_TOKENS` | unset | Default ceiling on a spec's total prompt plus completion tokens (DEV-973). Reaching it opens a `spend_ceiling` gate before the next task starts. Unset means no default. A ceiling set on the spec (`coding-model-autonomous ceiling <spec> --tokens N`) wins over this. |
+| `AUTONOMOUS_SPEND_CEILING_MODEL_MINUTES` | unset | The same, in minutes of model time. Time waiting at a gate is not counted. |
 | `AUTONOMOUS_FOLLOW_UP_FILES` | `2` |
 
 **Daemon and storage**
@@ -274,11 +278,6 @@ gives an interactive session more room when you are working the board by hand.
 | `CODING_MODEL_DASHBOARD_HOST` | `127.0.0.1` | Bind address for the static SPA server. Set `0.0.0.0` to opt in to LAN exposure (DEV-192). |
 | `CODING_MODEL_DASHBOARD_PORT` | `3001` | Port. (Vite's dev server uses 3000.) |
 | `CODING_MODEL_DASHBOARD_ROOT` | `<repo>/dashboard/dist` | Directory served. Must contain a built SPA (`npm run build`). |
-
-### Video pipeline (`GET /v1/admin/video_pipeline`)
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `VIDEO_PIPELINE_STATE_DIR` | `~/.local/state/video-pipeline` | Directory holding `state.json`, the snapshot `~/Dev/video-pipeline` writes and the dashboard's Video page reads. Set it the same for the pipeline and the server, or the page reports "no state file". |
 
 ### Mac runner (`mac_runner/`, runs on macOS)
 

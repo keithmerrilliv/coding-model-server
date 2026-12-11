@@ -140,7 +140,7 @@ class TestUnappliableEdits:
         assert gate.gate_type == GateType.RELEASE_APPROVAL
         assert "Synthesized after 5 failed retries" in gate.prompt_md
         assert [c.model for c in model.calls_for("implementer")] == [
-            "implementer", "deep_implementer", "moe_implementer",
+            "implementer", "deep_implementer", "ornith",
             "fast_implementer", "implementer", "deep_implementer"]
         assert [c.model for c in model.calls_for("synthesis")] == ["synthesizer"]
         assert out.task("implementer").status == TaskStatus.DONE
@@ -192,7 +192,7 @@ class TestRotation:
         drive(db, spec.id, model, wait_at(GateType.RELEASE_APPROVAL), runner=runner)
 
         assert [c.model for c in model.calls_for("implementer")] == [
-            "implementer", "deep_implementer", "moe_implementer",
+            "implementer", "deep_implementer", "ornith",
             "fast_implementer", "implementer", "deep_implementer"]
 
     def test_anchor_holds_without_complexity_json(self, db, model, runner, monkeypatch):
@@ -210,7 +210,7 @@ class TestRotation:
         drive(db, spec.id, model, wait_at(GateType.RELEASE_APPROVAL), runner=runner)
 
         assert [c.model for c in model.calls_for("implementer")] == [
-            "implementer", "deep_implementer", "moe_implementer",
+            "implementer", "deep_implementer", "ornith",
             "fast_implementer", "implementer", "deep_implementer"]
 
 

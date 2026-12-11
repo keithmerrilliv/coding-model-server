@@ -7,7 +7,6 @@ with the issue key; gates decided before the columns existed are backfilled
 once, `script` for the test-drive script's fixed note and `unknown` otherwise.
 """
 import sqlite3
-from types import SimpleNamespace
 from unittest import mock
 
 import pytest
@@ -16,7 +15,6 @@ from pydantic import ValidationError
 
 import coding_model_server.routes.autonomous as routes
 from coding_model_autonomous.db import Database
-from coding_model_autonomous.jira_sync import JiraSync
 from coding_model_autonomous.models import (
     EventKind,
     GateRespondRequest,
@@ -76,15 +74,6 @@ def test_the_api_records_a_script_answer(db, gate):
     with mock.patch.object(routes, "get_autonomous_db", return_value=db):
         out = routes.respond_to_gate(gate.id, req)
     assert (out["responded_by_kind"], out["responded_by_name"]) == ("script", "auto_approve_gates.py")
-
-
-def test_a_jira_reverse_sync_answer_is_unknown_with_the_issue_key(db, gate):
-    sync = JiraSync.__new__(JiraSync)
-    sync.db = db
-    sync._respond_from_jira(gate.id, "approved",
-                            SimpleNamespace(key="AUTO-7", comments=["ship it"]))
-    g = db.get_gate(gate.id)
-    assert (g.responded_by_kind, g.responded_by_name) == ("unknown", "jira:AUTO-7")
 
 
 def test_old_gates_are_backfilled_once_and_never_guessed(tmp_path):

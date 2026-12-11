@@ -355,8 +355,8 @@ class Database:
         passes force=True (the operator resurrection path, e.g. run 12).
 
         DEV-653: When the new status is terminal (DONE/FAILED/CANCELLED), every
-        still-open gate on the spec is retired automatically so nothing lingers
-        for reverse-sync to act on.
+        still-open gate on the spec is retired automatically, so none is left
+        answerable on a spec that has ended.
         """
         now = utc_now()
         guard = "" if force or status is SpecStatus.CANCELLED \
@@ -699,7 +699,11 @@ class Database:
     # ── review gates ─────────────────────────────────────────────────────────
 
     def create_gate(self, *, spec_id: str, gate_type: GateType, prompt_md: str,
-                    task_id: Optional[str] = None) -> ReviewGate:
+                    task_id: Optional[str] = None,
+                    basis: Optional[dict] = None) -> ReviewGate:
+        """Open a gate. ``basis`` states, as data, what the gate was opened
+        on (DEV-980): the gate policy decides from it, never from the prompt's
+        wording, and a gate opened without one is always a person's."""
         gate_id = _new_id("gate")
         now = utc_now()
         # DEV-567 item 2 / DEV-583: a gate on a cancelled spec is an orphan by
@@ -731,7 +735,8 @@ class Database:
                 spec_id=spec_id,
                 task_id=task_id,
                 gate_id=gate_id,
-                payload={"gate_type": gate_type.value},
+                payload={"gate_type": gate_type.value,
+                         **({"basis": basis} if basis is not None else {})},
             )
         return ReviewGate(
             id=gate_id, spec_id=spec_id, task_id=task_id, gate_type=gate_type,
@@ -741,7 +746,8 @@ class Database:
         )
 
     def block_task_on_gate(self, *, spec_id: str, task_id: str,
-                           gate_type: GateType, prompt_md: str) -> ReviewGate:
+                           gate_type: GateType, prompt_md: str,
+                           basis: Optional[dict] = None) -> ReviewGate:
         """Park a task on a new gate, in one commit (DEV-919).
 
         Written as two commits, a crash between them left the task
@@ -751,7 +757,8 @@ class Database:
         with self.transaction():
             self.update_task_status(task_id, TaskStatus.BLOCKED_ON_REVIEW)
             return self.create_gate(spec_id=spec_id, task_id=task_id,
-                                    gate_type=gate_type, prompt_md=prompt_md)
+                                    gate_type=gate_type, prompt_md=prompt_md,
+                                    basis=basis)
 
     def get_gate(self, gate_id: str) -> Optional[ReviewGate]:
         row = self._conn().execute(
@@ -794,6 +801,14 @@ class Database:
             ).fetchall()
         return [_row_to_gate(r) for r in rows]
 
+    def list_gates_answered_by(self, kind: str) -> list[ReviewGate]:
+        """Every gate whose responder kind is *kind*, oldest answer first."""
+        rows = self._conn().execute(
+            "SELECT * FROM review_gates WHERE responded_by_kind = ? "
+            "ORDER BY responded_at, id", (kind,),
+        ).fetchall()
+        return [_row_to_gate(r) for r in rows]
+
     def respond_to_gate(self, gate_id: str, decision: str,
                         notes: Optional[str] = None, *,
                         responded_by: tuple[str, str]) -> ReviewGate:
@@ -810,14 +825,23 @@ class Database:
                       else GateStatus.REJECTED)
         with self.transaction() as conn:
             row = conn.execute(
-                "SELECT spec_id, task_id FROM review_gates WHERE id = ?",
+                "SELECT spec_id, task_id, gate_type FROM review_gates WHERE id = ?",
                 (gate_id,),
             ).fetchone()
             if row is None:
                 raise KeyError(f"no gate {gate_id}")
+            # DEV-980: enforced here, under every caller. A policy may approve
+            # a plan or a release and nothing else, whatever asked it to.
+            if by_kind == "policy" and (
+                    decision != "approved"
+                    or row["gate_type"] not in (GateType.PLAN_APPROVAL.value,
+                                                GateType.RELEASE_APPROVAL.value)):
+                raise ValueError(
+                    f"a policy responder may only approve plan_approval and "
+                    f"release_approval gates, not {decision} a {row['gate_type']} gate")
             # Compare-and-set: only a still-pending gate may take a decision.
-            # Two deciders can race here (CLI/HTTP vs the Jira reverse-sync
-            # thread); without the status predicate the loser silently
+            # Two deciders can race here (two callers, or a caller and the
+            # policy); without the status predicate the loser silently
             # overwrites the winner and both decisions get partially acted on.
             cur = conn.execute(
                 "UPDATE review_gates SET status = ?, reviewer_decision = ?, "
@@ -949,6 +973,55 @@ class Database:
             "SELECT * FROM events WHERE spec_id = ? AND kind = ? "
             "ORDER BY id DESC LIMIT ?",
             (spec_id, kind.value, limit),
+        ).fetchall()
+        return [_row_to_event(r) for r in rows]
+
+    def gate_basis(self, gate_id: str) -> Optional[dict]:
+        """What a gate was opened on, as its GATE_CREATED event recorded it;
+        None when the opener stated nothing (DEV-980)."""
+        row = self._conn().execute(
+            "SELECT payload_json FROM events WHERE gate_id = ? AND kind = ? "
+            "ORDER BY id LIMIT 1",
+            (gate_id, EventKind.GATE_CREATED.value),
+        ).fetchone()
+        if row is None or not row["payload_json"]:
+            return None
+        try:
+            basis = json.loads(row["payload_json"]).get("basis")
+        except (ValueError, AttributeError):
+            return None
+        return basis if isinstance(basis, dict) else None
+
+    def model_call_totals(self, spec_id: str) -> tuple[int, int, int]:
+        """(calls, tokens, duration_ms) over the spec's model calls (DEV-973).
+
+        The planner's calls are PLANNER_RAN events and every other role's are
+        AGENT_RAN; an AGENT_RAN row with ``model_call: False`` is bookkeeping
+        and counts for nothing. A call whose usage went unreported adds its
+        duration and no tokens."""
+        calls = tokens = duration_ms = 0
+        for row in self._conn().execute(
+                "SELECT payload_json FROM events WHERE spec_id = ? AND kind IN (?, ?)",
+                (spec_id, EventKind.AGENT_RAN.value, EventKind.PLANNER_RAN.value)):
+            try:
+                payload = json.loads(row["payload_json"] or "{}")
+            except ValueError:
+                continue
+            if not isinstance(payload, dict) or payload.get("model_call") is False:
+                continue
+            if payload.get("duration_ms") is None and payload.get("prompt_tokens") is None \
+                    and payload.get("completion_tokens") is None:
+                continue  # a planner_ran note (an outage, a replan), not a call
+            calls += 1
+            tokens += int(payload.get("prompt_tokens") or 0) + int(payload.get("completion_tokens") or 0)
+            duration_ms += int(payload.get("duration_ms") or 0)
+        return calls, tokens, duration_ms
+
+    def list_events_of_kind(self, kind: EventKind, limit: int = 2000) -> list[Event]:
+        """Most-recent-first events of *kind* across every spec."""
+        rows = self._conn().execute(
+            "SELECT * FROM events WHERE kind = ? ORDER BY id DESC LIMIT ?",
+            (kind.value, limit),
         ).fetchall()
         return [_row_to_event(r) for r in rows]
 

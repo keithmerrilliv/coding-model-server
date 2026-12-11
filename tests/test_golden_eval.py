@@ -145,7 +145,8 @@ def test_summary_counts_only_scored_rows_and_reports_controls():
             _row("__empty__", "a:r1", "fail")]
     s = eval_report.summarise(rows)
     assert s["x"]["scored"] == 4 and s["x"]["passed"] == 3 and s["x"]["unreproducible"] == 1
-    assert s["x"]["positive_control"] == {"done_cases": 2, "agree_with_archive": 1}
+    assert s["x"]["positive_control"] == {"done_cases": 2, "agree_with_archive": 1,
+                                          "no_gate_excluded": 0}
     assert s["__empty__"]["passed"] == 0
     text = eval_report.markdown(s)
     assert "0/1 passed ✓" in text and "1/2 done-spec runs" in text
@@ -337,3 +338,147 @@ def test_the_report_counts_a_missing_output_one_way_in_old_rows_and_new():
     text = eval_report.markdown(eval_report.summarise(rows))
     assert "Missing output (`a`), per file: never_emitted 2, unrecorded 1" in text
     assert "carried_cited 1 (1 passed)" in text
+
+
+# ── why a replay failed (DEV-1044) ───────────────────────────────────────────
+
+PYTEST_RED = """\
+    def test_one_call():
+>       assert store.count() == 2
+E       assert 1 == 2
+E        +  where 1 = count()
+tests/test_cancel_spec.py:41: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_cancel_spec.py::TestCancelSpec::test_one_call - assert 1 == 2
+FAILED tests/test_cancel_spec.py::TestCancelSpec::test_the_reason - KeyError: 'reason'
+========================= 2 failed, 40 passed in 1.2s ==========================
+"""
+
+PYTEST_COLLECTION = """\
+E   ImportError: cannot import name 'TERMINAL' from 'pkg.models' (/x/pkg/models.py)
+ERROR tests/test_cancel_spec.py
+!!!!!!!!!!!!!!!!!!!! Interrupted: 1 error during collection !!!!!!!!!!!!!!!!!!!!
+"""
+
+
+def test_a_red_pytest_run_names_its_tests_and_what_they_asserted():
+    ev = replay_implementer.failure_evidence(PYTEST_RED)
+    assert ev["n_failed"] == 2
+    assert ev["failed"] == ["tests/test_cancel_spec.py::TestCancelSpec::test_one_call",
+                            "tests/test_cancel_spec.py::TestCancelSpec::test_the_reason"]
+    assert ev["errors"][0] == "assert 1 == 2"
+
+
+def test_a_collection_error_is_evidence_though_no_test_ran():
+    ev = replay_implementer.failure_evidence(PYTEST_COLLECTION)
+    assert "failed" not in ev
+    assert ev["errors"][0].startswith("ImportError: cannot import name 'TERMINAL'")
+    assert replay_implementer._evidence_headline(ev).startswith("ImportError")
+
+
+def test_a_compiler_error_is_located_and_listed_once():
+    out = ("/Users/admin/work/AppTests/ThingTests.swift:11:19: error: call to main "
+           "actor-isolated initializer 'init()' in a synchronous nonisolated context\n") * 2
+    ev = replay_implementer.failure_evidence(out)
+    assert ev["n_errors"] == 1
+    assert ev["errors"][0].startswith("AppTests/ThingTests.swift:11: call to main actor-isolated")
+
+
+def test_evidence_is_capped_and_never_guessed():
+    assert replay_implementer.failure_evidence("") == {}
+    assert replay_implementer.failure_evidence("nothing recognisable here\n") == {}
+    many = "".join(f"E   AssertionError: case {i} {'x' * 400}\n" for i in range(30))
+    ev = replay_implementer.failure_evidence(many)
+    assert ev["n_errors"] == 30 and len(ev["errors"]) == replay_implementer.EVIDENCE_ERRORS
+    assert all(len(e) <= replay_implementer.EVIDENCE_CHARS for e in ev["errors"])
+    headline = replay_implementer._evidence_headline({"n_failed": 3, "failed": ["a", "b"]})
+    assert headline == "3 test(s) failed: a, b"
+
+
+def _scratch(tmp_path, agent="x"):
+    spec = tmp_path / "scratch" / "spec_a-r1" / agent / "ws" / "spec_a"
+    (spec / "tests").mkdir(parents=True)
+    (spec / ".repo_overlay" / "src").mkdir(parents=True)
+    (spec / "retry_history" / "retry_0").mkdir(parents=True)
+    (spec / "implementer_response.md").write_text("<<<FILE: tests/test_a.py>>>")
+    (spec / "tests" / "test_a.py").write_text("def test_a(): assert False\n")
+    (spec / ".repo_overlay" / "src" / "big.py").write_text("x" * 1000)
+    (spec / "retry_history" / "retry_0" / "old.md").write_text("old")
+    return tmp_path / "scratch" / "spec_a-r1", spec
+
+
+def test_a_failed_replay_keeps_its_own_files_and_not_the_archives(tmp_path):
+    case_scratch, _ = _scratch(tmp_path)
+    kept = eval_repeat.keep_failed(case_scratch, "spec_a", tmp_path / "kept")
+    assert kept == tmp_path / "kept"
+    names = sorted(str(p.relative_to(kept)) for p in kept.rglob("*") if p.is_file())
+    assert names == ["x/implementer_response.md", "x/tests/test_a.py"]
+
+
+def test_a_long_log_keeps_both_ends(tmp_path):
+    case_scratch, spec = _scratch(tmp_path)
+    (spec / "build_check_output.txt").write_text(
+        "HEAD" + "." * (eval_repeat.KEEP_FILE_BYTES * 2) + "TAIL")
+    kept = eval_repeat.keep_failed(case_scratch, "spec_a", tmp_path / "kept")
+    text = (kept / "x" / "build_check_output.txt").read_text()
+    assert text.startswith("HEAD") and text.endswith("TAIL") and "bytes cut (DEV-1044)" in text
+    assert len(text) < eval_repeat.KEEP_FILE_BYTES + 200
+
+
+def test_nothing_to_keep_is_none_and_never_an_error(tmp_path):
+    assert eval_repeat.keep_failed(tmp_path / "absent", "spec_a", tmp_path / "kept") is None
+    assert not (tmp_path / "kept").exists()
+
+
+def test_the_batch_keeps_failures_beside_the_output_and_drops_passes(tmp_path, monkeypatch):
+    golden = tmp_path / "golden.json"
+    golden.write_text(json.dumps({"version": 1, "cases": [
+        {"spec_id": "spec_a", "retry": 1, "kind": "near_miss"}]}))
+    results = iter(["fail", "pass"])
+
+    def replay(case, agent, scratch):
+        spec = scratch / "spec_a-r1" / agent / "ws" / "spec_a"
+        spec.mkdir(parents=True)
+        (spec / "implementer_response.md").write_text("response")
+        return {"case": "spec_a:r1", "agent": agent, "status": "scored",
+                "result": next(results), "calls": []}
+    monkeypatch.setattr(eval_repeat.ri, "replay", replay)
+    monkeypatch.setattr(eval_repeat, "in_flight", lambda: [])
+    out = tmp_path / "runs.jsonl"
+    assert eval_repeat.main(["-a", "x", "--runs", "2", "--golden", str(golden),
+                             "--out", str(out), "--scratch", str(tmp_path / "scratch")]) == 0
+    rows = [json.loads(line) for line in out.read_text().splitlines()]
+    assert rows[0]["kept"] == str(tmp_path / "runs.failed" / "x" / "spec_a-r1-run0")
+    assert (tmp_path / "runs.failed" / "x" / "spec_a-r1-run0" / "x" / "implementer_response.md").exists()
+    assert "kept" not in rows[1]
+    assert not (tmp_path / "scratch" / "spec_a-r1").exists()
+
+
+def test_discard_failed_keeps_nothing(tmp_path, monkeypatch):
+    golden = tmp_path / "golden.json"
+    golden.write_text(json.dumps({"version": 1, "cases": [
+        {"spec_id": "spec_a", "retry": 1, "kind": "near_miss"}]}))
+
+    def replay(case, agent, scratch):
+        (scratch / "spec_a-r1" / agent / "ws" / "spec_a").mkdir(parents=True)
+        return {"case": "spec_a:r1", "agent": agent, "status": "scored", "result": "fail"}
+    monkeypatch.setattr(eval_repeat.ri, "replay", replay)
+    monkeypatch.setattr(eval_repeat, "in_flight", lambda: [])
+    out = tmp_path / "runs.jsonl"
+    eval_repeat.main(["-a", "x", "--runs", "1", "--golden", str(golden), "--out", str(out),
+                      "--scratch", str(tmp_path / "scratch"), "--discard-failed"])
+    assert "kept" not in json.loads(out.read_text())
+    assert not (tmp_path / "runs.failed").exists()
+
+
+def test_positive_control_leaves_out_attempts_that_reached_no_gate():
+    """An archived attempt with no gate verdict has nothing to agree with:
+    a replay passing it is neither agreement nor disagreement."""
+    rows = [_row("x", "d:r0", "pass", kind="done_first", outcome="approved"),
+            _row("x", "e:r0", "pass", kind="done_first", outcome="no_gate"),
+            _row("x", "f:r0", "fail", kind="done_first", outcome="no_gate"),
+            _row("x", "g:r0", "fail", kind="done_first", outcome="rejected:compile")]
+    s = eval_report.summarise(rows)
+    assert s["x"]["positive_control"] == {"done_cases": 2, "agree_with_archive": 2,
+                                          "no_gate_excluded": 2}
+    assert "2/2 done-spec runs (2 more left out" in eval_report.markdown(s)

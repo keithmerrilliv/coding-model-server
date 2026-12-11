@@ -232,7 +232,6 @@ for method, prefill figures, and the caveat about raw-vs-proxy numbers).
 | `deep_reviewer` | Reviewer (DEV-935) | Qwen3.8-Flash-Next UD-Q4_K_XL | 6B/125B + 51B n-gram | 128K | Q8_0 | ngl 49, cpu_moe, expert cache 3456 MiB at 0.95 CPU share (DEV-979), `reasoning_effort=medium` | 25.0 ¶ |
 | `synthesizer` | Synthesis and its repair round | Qwen3.8-Flash-Next UD-Q4_K_XL (shares `deep_reviewer`'s process) | 6B/125B + 51B n-gram | 128K | Q8_0 | ngl 49, cpu_moe, expert cache 3456 MiB at 0.95 CPU share (DEV-979), `reasoning_effort=medium` | 25.0 ¶ |
 | `dense_architect` | Planner | Qwen3.6-27B MTP Q4_K_M (dense) | 27B dense | 64K | Q4_0 | ngl 66, **n_cpu_ffn 33**, MTP speculative decode | 17.4 † |
-| `moe_implementer` | Implementation, tier `extreme` (DEV-979) | Ornith-1.5-122B Q4_K_M | ~10B/125B | 128K | Q8_0 | ngl 49, cpu_moe, `--reasoning-budget 8192`, repeat_penalty 1.05 | 16.6 ¶ |
 | `qwen38_architect` | Architect, the design phase (DEV-928) | Qwen3.8-27B UD-Q4_K_M (dense) | 27B dense | 64K | Q4_0 | ngl 66, n_cpu_ffn 38, MTP speculative decode, `reasoning_effort=medium` | 20.5 ‡ |
 | `qwen38_architect_160k` / `_192k` | Architect window fallback (DEV-1008): only when a design prompt does not fit 64K | Qwen3.8-27B UD-Q4_K_M (same weights) | 27B dense | 160K / 192K | Q4_0 | n_cpu_ffn 60 / 65 | 12.3 / 11.2 at ~97K depth |
 | `implementer_128k` / `_192k`, `ornith_128k` / `_192k` | Eval-only window tiers (DEV-1036): a golden-set replay steps to them when a case does not fit the 64K agent; live routing never does | Same weights as `implementer` (Qwen4) and `ornith` | 3B/35B | 128K / 192K | Q8_0 | n_cpu_moe 30 / 33 (Qwen4), 24 / 26 (Ornith) | Qwen4 29.9 / 24.2, Ornith 40.1 / 32.1 with the window nearly full |
@@ -245,8 +244,7 @@ state their prompt depth and predate that measurement, so they are not directly
 comparable to it — re-measuring the roster on one basis is
 [DEV-95](https://keith-merrill4.atlassian.net/browse/DEV-95).
 
-¶ Short-prompt decode on llama-server v1.1.1 (`moe_implementer`: the DEV-979
-`n_cpu_moe` sweep, no expert cache); the other two with the expert cache, 512 tokens
+¶ Short-prompt decode on llama-server v1.1.1 with the expert cache, 512 tokens
 from a cold cache ([DEV-979](https://keith-merrill4.atlassian.net/browse/DEV-979),
 2026-12-04). The same bench without the cache read 19.5 (`deep_implementer`)
 and 19.9 (`deep_reviewer`). Upstream's `moe-cache-tune.py` measured 40.6 and
@@ -270,17 +268,17 @@ and leaves the same way if it does not earn a slot.
 (DEV-978) it passed 46% of 81 replays against 41% for Qwen3.6-35B-A3B on the
 same 27 cases, at a median 1.1 model minutes a replay against 2.7, which meets
 the instrument's rule for taking a slot: no worse, at 25% less model time or
-better. The previous model stays loadable as the eval-only `qwen36`, and
-`flint` (Flint 1.1, 31% at 5.2 minutes in the same run) as an eval-only arm;
-neither is in any rotation, tier or allowed list.
+better. The previous model stays loadable as the eval-only `qwen36`, which is
+in no rotation, tier or allowed list. Flint 1.1 was measured in the same run
+(31% at 5.2 minutes) and again at a 128K window, and was retired on 2026-12-10.
 
-`moe_implementer` runs Ornith-1.5-122B since DEV-979, which took the slot from
-MiniMax M2.5 on a blind eval (8–0 at these settings, 20–3–1 over three runs at
-the model card's sampling) at about 4× the tokens and 2.5× the wall time. The
-same change retired MiniMax, Muse-Glimmer and the eval-only arms, with their
-model files. The rotation is ordered by what an attempt costs, so the 122B
-sits fourth: behind the fast decoders and `ornith`, ahead only of the
-`deep_implementer` window fallback (DEV-821). `ornith` joined the rotation
+`moe_implementer` (Ornith-1.5-122B) was retired on 2026-12-10 (DEV-1056),
+largely because it was too slow: on golden set v1 it passed 53% of the common
+cases against the implementer's 56%, at a median 4.5 model minutes a replay,
+and passed no case the implementer fails. Tier `extreme` now starts on
+`implementer`. The rotation is ordered by what an attempt costs: the three
+35B-class decoders, then the `deep_implementer` window fallback (DEV-821),
+which is where a prompt too large for a 64K window goes. `ornith` joined the rotation
 (DEV-931) **retry-only**: it is deliberately absent from
 `ALLOWED_IMPLEMENTER_AGENTS` and the complexity-tier map, so neither an
 architect recommendation nor a tier default can put it on attempt 1. Attempt 1
