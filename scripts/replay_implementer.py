@@ -424,14 +424,16 @@ def _classified(db, spec_id: str, since: str) -> dict:
 # The recoveries an attempt may have leaned on, by the anomaly each records:
 # a pass that needed one is still a pass, but a before/after comparison has
 # to be able to say how many did.
-_ASSIST_ANOMALIES = ("outputs_carried_forward", "missing_output_follow_up", "edit_fallback")
+_ASSIST_ANOMALIES = ("outputs_carried_forward", "missing_output_follow_up", "edit_fallback",
+                     "compile_fix_turn")
 
 
 def _assists(db, spec_id: str, since: str) -> dict:
     """What the daemon did to complete this attempt: files carried forward
     although the feedback cited them, files a follow-up call supplied after
-    the response left them out, and files asked for whole after their edit
-    blocks did not apply. Empty when it did none of these."""
+    the response left them out, files asked for whole after their edit
+    blocks did not apply, and files re-emitted in a compile-fix turn after
+    the build failed. Empty when it did none of these."""
     conn = sqlite3.connect(db.db_path)
     try:
         payloads = [json.loads(r[0] or "{}") for r in conn.execute(
@@ -449,6 +451,10 @@ def _assists(db, spec_id: str, since: str) -> dict:
         elif kind == "edit_fallback":
             out["edit_fallback"] = {"asked": p.get("asked") or [], "supplied": p.get("supplied") or [],
                                     "reasons": p.get("reasons") or {}}
+        elif kind == "compile_fix_turn":
+            out["compile_fix"] = {"asked": p.get("asked") or [], "supplied": p.get("supplied") or [],
+                                  "diagnostics": p.get("diagnostics"),
+                                  **({"skipped": p["skipped"]} if p.get("skipped") else {})}
     return out
 
 

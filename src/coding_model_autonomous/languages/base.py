@@ -69,6 +69,15 @@ class LanguagePack:
         """Errors decidable without a toolchain, or None for no checks."""
         return None
 
+    def uncompiled_test_files(self, build_output: str, framework: str,
+                              artifact_paths: list[str],
+                              cited_paths: list[str]) -> list[str]:
+        """The attempt's test files a failed build never reached, so that
+        nothing in *build_output* says whether they compile. *cited_paths*
+        are the files the build's located diagnostics name. Empty when the
+        build got to them, or when this language cannot tell."""
+        return []
+
     def declared_types(self, content: str) -> set[str]:
         """Type names a source file declares at file scope."""
         return set()

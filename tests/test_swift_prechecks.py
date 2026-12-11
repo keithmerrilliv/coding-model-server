@@ -20,6 +20,7 @@ from coding_model_server.daemon import implementer_stage
 from coding_model_server.daemon import code_generation
 from coding_model_server.daemon import reviewer_stage
 from coding_model_server.daemon import core
+from coding_model_autonomous import settings
 from coding_model_autonomous.languages.swift import prechecks as sp
 from coding_model_autonomous.executor import ImplementerResult
 from coding_model_autonomous.models import (
@@ -249,7 +250,11 @@ def _run_implementer_with(db, spec, task, spec_dir, files):
     """Drive _run_implementer over *files*; return the _run_tests_with_guard
     mock so callers can assert whether the Mac dispatch happened."""
     result = ImplementerResult(files=files, raw="")
+    # These cases are about the precheck's own verdict. The compile-fix turn
+    # (DEV-1046) would answer a precheck failure with a model call and build
+    # again; it has its own tests.
     with mock.patch.object(code_generation, "_generate_implementation", return_value=result), \
+         mock.patch.object(settings, "COMPILE_FIX_FILES", 0), \
          mock.patch.object(core, "_load_plan",
                            return_value={"test_strategy": {"framework": "swift_test",
                                                            "repo": "centipede"}}), \

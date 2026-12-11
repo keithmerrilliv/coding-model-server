@@ -57,6 +57,12 @@ class SwiftPack(LanguagePack):
             files, context_files,
             default_isolation=_default_isolation(test_strategy))
 
+    def uncompiled_test_files(self, build_output: str, framework: str,
+                              artifact_paths: list[str],
+                              cited_paths: list[str]) -> list[str]:
+        return prechecks.uncompiled_test_files(
+            build_output, framework, artifact_paths, cited_paths)
+
     def declared_types(self, content: str) -> set[str]:
         return fixes.declared_top_level_types(content)
 
