@@ -62,15 +62,13 @@ class TestTiers:
 
     def test_prose_is_the_last_resort(self):
         """A human review with no build output: the pre-DEV-539 rule, and
-        logged as weak. "cli.py is fine" cites cli.py here — the alternative
-        when nothing else cites is regenerating every file, cli.py included,
-        so the prose tier costs nothing the fallback would not."""
+        logged as weak. "cli.py is fine" used to cite cli.py too; since
+        DEV-912 a file whose only mention says it is fine is left out."""
         known = {"src/pkg/engine.py", "src/pkg/util.py", "src/pkg/cli.py", "src/pkg/io.py"}
         notes = ("Please fix src/pkg/engine.py — the loop is off by one. "
                  "`util.py` needs the same guard. cli.py is fine.")
         assert build_feedback._cite_paths(notes, known) == {
-            "src/pkg/engine.py": "prose", "src/pkg/util.py": "prose",
-            "src/pkg/cli.py": "prose"}
+            "src/pkg/engine.py": "prose", "src/pkg/util.py": "prose"}
 
     def test_prose_does_not_count_once_anything_positional_exists(self):
         known = {"src/pkg/engine.py", "src/pkg/util.py"}

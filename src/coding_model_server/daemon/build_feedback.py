@@ -122,6 +122,46 @@ def _positional_mentions(text: str, name: str) -> bool:
     return re.search(r"(?<![\w./-])" + re.escape(name) + r":\d+", text) is not None
 
 
+# DEV-912: a prose mention has a POLARITY as well. "Do not re-emit python.py:
+# its change is correct" names the file to protect it, and citing it asked the
+# retry for the one file the reviewer said to leave. A clause is split at
+# sentence ends, semicolons and line ends; a dot inside a path has no space
+# after it, so paths stay whole.
+_CLAUSE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+|;\s*|\n+")
+_LEAVE_ALONE_RE = re.compile(
+    r"\b(?:do not|don't|never|must not|should not|no need to)\s+"
+    r"(?:re-?emit|regenerate|touch|change|edit|modify|rewrite)\b"
+    r"|\bleave\b"
+    r"|\bneeds? no (?:edit|change)s?\b"
+    r"|\b(?:is|are|was|were) (?:correct|right|fine)\b"
+    r"|\bcarried forward\b"
+    r"|\bkeep (?:it|them|this|that)\b"
+    r"|\b(?:unchanged|untouched|as[- ]is)\b", re.IGNORECASE)
+# When a clause both rules a file out and asks for something, the file stays
+# cited: a wrong carry-forward keeps a broken file, a wrong citation costs one
+# regeneration.
+_ASKS_FOR_CHANGE_RE = re.compile(
+    r"\b(?:except|but|however|fix|rename|add|remove|delete|replace|update|"
+    r"instead|also|should (?!not)|must (?!not)|needs to)\b", re.IGNORECASE)
+
+
+def _mentions(text: str, path: str) -> bool:
+    base = os.path.basename(path)
+    return path in text or bool(base and _token_re(base).search(text))
+
+
+def _left_alone_in_prose(notes: str, known_paths) -> "set[str]":
+    """Paths every one of whose mentions tells the model to leave the file."""
+    clauses = [c for c in _CLAUSE_SPLIT_RE.split(notes or "") if c.strip()]
+    out = set()
+    for path in known_paths:
+        naming = [c for c in clauses if _mentions(c, path)]
+        if naming and all(_LEAVE_ALONE_RE.search(c) and not _ASKS_FOR_CHANGE_RE.search(c)
+                          for c in naming):
+            out.add(path)
+    return out
+
+
 def _cite_paths(rejection_notes: str, known_paths) -> "dict[str, str]":
     """Manifest paths the notes cite, each with WHY it counts (DEV-539).
 
@@ -139,7 +179,8 @@ def _cite_paths(rejection_notes: str, known_paths) -> "dict[str, str]":
        path or a basename as a whole token anywhere in the notes. Weak, and
        logged as such — but the alternative when nothing else cites is full
        regeneration, which rewrites every file the prose named AND every
-       file it did not.
+       file it did not. A path whose every mention says to leave the file
+       alone is not cited (``_left_alone_in_prose``).
 
     ``resolver.ts:129`` resolves by basename as DEV-434 needs; once a
     diagnostic or a fenced block exists, the prose is free to say "not in
@@ -158,6 +199,9 @@ def _cite_paths(rejection_notes: str, known_paths) -> "dict[str, str]":
     ]
     for why, hit in tiers:
         cited = {p: why for p in known if hit(p, os.path.basename(p))}
+        if why == CITED_BY_PROSE:
+            for p in _left_alone_in_prose(notes, cited):
+                del cited[p]
         if cited:
             return cited
     return {}
@@ -177,10 +221,15 @@ def _log_citations(spec_id: str, notes: str, cited: "dict[str, str]",
     if cited:
         logger.info("spec %s: cited for regeneration — %s", spec_id,
                     "; ".join(f"{p} ({why})" for p, why in sorted(cited.items())))
-    mentioned = sorted(
-        p for p in known_paths if p not in cited
-        and (p in (notes or "") or _token_re(os.path.basename(p)).search(notes or "")))
-    if mentioned:
+    mentioned = sorted(p for p in known_paths
+                       if p not in cited and _mentions(notes or "", p))
+    left_alone = _left_alone_in_prose(notes or "", mentioned)
+    positional = [p for p in mentioned if p not in left_alone]
+    if positional:
         logger.info("spec %s: mentioned in the notes but NOT cited (no "
                     "diagnostic or fenced position) — %s (DEV-539)",
-                    spec_id, ", ".join(mentioned))
+                    spec_id, ", ".join(positional))
+    if left_alone:
+        logger.info("spec %s: mentioned in the notes but NOT cited (the notes "
+                    "say to leave it alone) — %s (DEV-912)",
+                    spec_id, ", ".join(sorted(left_alone)))
