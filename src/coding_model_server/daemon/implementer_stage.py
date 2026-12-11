@@ -466,11 +466,19 @@ def _run_implementer(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa:
         # MAX_RETRIES forever — each pass costs a full generation plus a runner
         # dispatch, and the spec can never reach the synthesis escape hatch
         # that exists precisely for "every attempt failed differently".
+        # DEV-819: the failure carries its first located diagnostic, so its
+        # invariant key is that diagnostic's file and message. Without it the
+        # key falls back to the detail's first line, which on swift_test is
+        # the bare "SwiftCompile ... failed": two unrelated errors in one file
+        # then look like the same failure and end the rotation early.
+        first = next(iter(_diagnostics.located_diagnostics(build_output or "")),
+                     None) if build_reason is not None else None
         core._dispose(db, spec, task, Failure(
             FailureClass.BUILD_FAILURE, "implementer", "build_check",
             build_reason if build_reason is not None else
             f"{len(blocking_warnings)} blocking warning(s)",
             feedback=feedback,
+            located=(first.path, first.message) if first else None,
             extra={"warnings": len(blocking_warnings)}))
         return
 
@@ -593,7 +601,7 @@ def _diagnostic_completeness_note(output: str) -> str:
     bare = _diagnostics.unattributed_errors(output)
     if not bare:
         return ""
-    has_located = bool(_diagnostics.ATTRIBUTED_ERROR_RE.search(output))
+    has_located = bool(_diagnostics.located_diagnostics(output))
     lines = "".join(f"  - {m}\n" for m in bare)
     note = (
         "⚠ **INCOMPLETE DIAGNOSTICS** — the build reported "
