@@ -246,13 +246,8 @@ def _replay_once(case: dict, agent: str, scratch: Path, *, archive_db: Path = AR
             finally:
                 record["wall_s"] = round(time.monotonic() - t0, 1)
                 if isinstance(meta, dict):
-                    # "rag" says whether this call was given retrieved text,
-                    # which a retrieval on/off comparison needs per replay:
-                    # a call that retrieved nothing has the same prompt in
-                    # both arms and says nothing about retrieval.
                     record.update({k: meta.get(k) for k in (
-                        "agent", "finish_reason", "prompt_tokens", "completion_tokens",
-                        "rag")
+                        "agent", "finish_reason", "prompt_tokens", "completion_tokens")
                         if k in meta})
 
         def pinned_run_tests(*args, **kwargs):

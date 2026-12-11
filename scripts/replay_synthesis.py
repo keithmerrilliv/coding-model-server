@@ -376,8 +376,8 @@ def replay(syn: Synthesis, agent: str, scratch: Path, *,
                 record["wall_s"] = round(time.monotonic() - t0, 1)
                 if isinstance(meta, dict):
                     record.update({k: meta.get(k) for k in (
-                        "finish_reason", "prompt_tokens", "completion_tokens",
-                        "rag") if k in meta})
+                        "finish_reason", "prompt_tokens", "completion_tokens")
+                        if k in meta})
 
         def recording_guard(spec_id, sdir, fw, opts, **kw):
             passed, output = real_guard(spec_id, sdir, fw, opts, **kw)

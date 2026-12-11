@@ -22,7 +22,7 @@ from typing import Optional
 import requests
 
 from . import settings
-from .settings import retrieval_decision, role_to_agent
+from .settings import role_to_agent
 
 # The orchestrator (planner/executor) always runs on the SAME box as
 # the inference server, so it reaches it over loopback. This is deliberately
@@ -227,13 +227,6 @@ def call_agent(
     max_tokens: int | None = None,
     timeout: float | None = None,
     meta: Optional[dict] = None,
-    memory_query: str | None = None,
-    language: str | None = None,
-    frameworks: list[str] | None = None,
-    implied_frameworks: list[str] | None = None,
-    memory_symbols: list[str] | None = None,
-    memory_members: list[str] | None = None,
-    memory_queries: list[str] | None = None,
 ) -> str:
     """Call an agent via the coding-model-server inference API.
 
@@ -255,54 +248,13 @@ def call_agent(
         half-written file surface as a bogus reviewer "missing file" FAIL.
 
     ``agent_event_fields(meta)`` packages the first four for an event payload.
-
-    *memory_query* is what RAG retrieves on, for roles that opted in. Without
-    it the server embeds the last user message, which for these prompts leads
-    with the entire spec and design — and the embedding model truncates at 256
-    tokens, so the actual ask at the end never reaches retrieval (DEV-489).
-    Ignored when the role has not opted into memory.
-
-    *frameworks* is the covered Apple frameworks the code in this prompt
-    imports (``settings.covered_frameworks``; DEV-924). A framework-gated role
-    retrieves only when it is non-empty, and whenever retrieval runs with one
-    the server searches those frameworks' pages and no others.
-
-    *implied_frameworks* is the part of *frameworks* that no shown code
-    imports: a tier-1 or tier-2 symbol's prefix implied it (see
-    ``retrieval_terms``). It changes nothing sent; it rides the retrieval
-    record so a search that only happened because of an inference can be told
-    from one the imports asked for.
-
-    *memory_symbols*, *memory_members* and *memory_queries* are what
-    ``retrieval_terms`` read from the same code and from the previous
-    attempt's compiler errors: names to match against page titles, and further
-    short queries. They are sent only alongside *frameworks*, because a title
-    match with no framework scope is how the wrong framework gets in.
     """
     agent = agent or role_to_agent(role)
     max_tokens = max_tokens or settings.ROLE_TO_MAX_TOKENS.get(role, 8000)
     timeout = timeout or settings.ROLE_TO_TIMEOUT.get(role, 1800)
 
-    # RAG opt-in: the role AND the spec's language (DEV-657 part 1). Either
-    # one alone was never the right condition — a corpus is about a subject,
-    # and a role is not a subject. A framework-gated role also needs a covered
-    # framework in the code it is shown (DEV-924).
-    use_memory, rag_reason = retrieval_decision(role, language, frameworks)
-
-    logger.info("calling agent=%s, role=%s, msg_count=%d, max_tokens=%d, "
-                "rag=%s (%s, language=%s, frameworks=%s), "
-                "symbols=%d, members=%d, extra_queries=%d", agent, role,
-                len(messages), max_tokens, "on" if use_memory else "off",
-                rag_reason, language or "unknown",
-                ",".join(frameworks) if frameworks else "none",
-                len(memory_symbols or ()), len(memory_members or ()),
-                len(memory_queries or ()))
-    if rag_reason == "language_unknown" and role.lower() in settings.AUTONOMOUS_MEMORY_ROLES:
-        # A role that opted in and got nothing is worth a line above INFO: it
-        # is the one way this gate could silently switch retrieval off for
-        # everything and look like a quiet success.
-        logger.warning("role %s opted into retrieval but the spec's language "
-                       "is unknown — RAG skipped (DEV-657)", role)
+    logger.info("calling agent=%s, role=%s, msg_count=%d, max_tokens=%d",
+                agent, role, len(messages), max_tokens)
 
     # retry_5xx=True: model-swap CUDA OOM is the dominant cause of 500s here
     # (VRAM not fully released between models — see project_model_swap_oom.md):
@@ -311,21 +263,6 @@ def call_agent(
     # swap-OOM cancels the whole spec (_start_task catches Exception → task
     # failed → spec FAILED, no rotation). The generous backoff schedule lives
     # in _http._BACKOFFS (Blackwell VRAM release takes 10-30s after exit).
-    # Only sent when the role actually retrieves, so the payload doesn't carry
-    # a query the server would ignore.
-    extra: dict = {}
-    if use_memory and memory_query:
-        extra["memory_query"] = memory_query
-    if use_memory and frameworks:
-        # DEV-924: the server searches these frameworks' pages only, so a
-        # query that happens to read like another framework's documentation
-        # cannot land there.
-        extra["memory_frameworks"] = list(frameworks)
-        for key, value in (("memory_symbols", memory_symbols),
-                           ("memory_members", memory_members),
-                           ("memory_queries", memory_queries)):
-            if value:
-                extra[key] = list(value)
     # Wall-clock over the whole call, backoff included (DEV-528). retry_5xx
     # means a model-swap OOM can spend 10-30s sleeping before the request that
     # finally succeeds, and that is real time the spec sat waiting — so it
@@ -335,8 +272,7 @@ def call_agent(
     t0 = time.monotonic()
     resp = post_chat_completion(
         agent, messages, timeout=timeout, max_tokens=max_tokens,
-        temperature=0.2, retry_5xx=True, skip_memory=not use_memory,
-        **extra,
+        temperature=0.2, retry_5xx=True,
     )
     duration_ms = int((time.monotonic() - t0) * 1000)
     resp.raise_for_status()
@@ -374,26 +310,6 @@ def call_agent(
             fr = ""
         meta["finish_reason"] = fr or None
         meta["truncated"] = fr == "length"
-        # DEV-657 part 2: the server reports what retrieval did for this call.
-        # Absent on a server that predates it, which must stay distinguishable
-        # from a recorded "skipped".
-        #
-        # DEV-657 part 1 adds `gate`: the server can say retrieval was skipped
-        # but not WHY, because the language decision is made here. Without it
-        # "skipped" pools the role opt-out, the language gate and an unreadable
-        # plan into one value, and the part 3 A/B cannot tell which arm a call
-        # was actually in. The synthesised branch does not blur the old
-        # distinction — `not_requested` is a new value that no old server ever
-        # wrote, so absence still means "server predates this".
-        rag = data.get("rag")
-        if isinstance(rag, dict) and rag:
-            meta["rag"] = {**rag, "gate": rag_reason}
-        elif not use_memory:
-            meta["rag"] = {"outcome": "not_requested", "gate": rag_reason}
-        # DEV-924: only on a call that retrieved. The server cannot know which
-        # of its filter's frameworks were imported and which inferred.
-        if use_memory and implied_frameworks and "rag" in meta:
-            meta["rag"]["implied_frameworks"] = list(implied_frameworks)
         if meta["truncated"]:
             logger.warning(
                 "agent=%s role=%s OUTPUT TRUNCATED (finish_reason=length) at "
@@ -439,11 +355,6 @@ def agent_event_fields(meta: Optional[dict]) -> dict:
     # pulled the wrong lever. call_agent already computes it; carry it.
     if meta.get("finish_reason"):
         out["finish_reason"] = meta["finish_reason"]
-    # DEV-657 part 2: retrieval outcome, so "how useful is RAG" is a query
-    # over events rather than a 50-entry ring that every restart erases.
-    rag = meta.get("rag")
-    if isinstance(rag, dict) and rag:
-        out["rag"] = rag
     return out
 
 
@@ -484,52 +395,4 @@ def accumulate_agent_fields(tally: dict, meta: Optional[dict]) -> dict:
     # half-finished regardless of how the remaining calls went.
     if meta.get("truncated"):
         tally["truncated"] = True
-    # DEV-657 part 2, completing it: retrieval outcomes were carried from a
-    # single `meta` but dropped here, so every role whose event is built from
-    # a tally recorded nothing. That is the IMPLEMENTER — 22 implementer
-    # calls since part 2 landed, zero retrieval records, while the architect
-    # scored 15 of 15. Retrieval had been running the whole time; only the
-    # record was missing, and the missing one is the role part 3 exists to
-    # measure.
-    #
-    # Counted rather than collapsed to one value: an attempt is 1 + N calls
-    # in manifest mode and they do not share an outcome. "3 injected, 2 empty"
-    # is the truth; any single outcome for the attempt would be invented.
-    rag = meta.get("rag")
-    if isinstance(rag, dict) and rag:
-        acc = tally.setdefault("rag", {})
-        acc["calls"] = acc.get("calls", 0) + 1
-        outcomes = acc.setdefault("outcomes", {})
-        outcome = str(rag.get("outcome") or "unknown")
-        outcomes[outcome] = outcomes.get(outcome, 0) + 1
-        if isinstance(rag.get("hits"), int):
-            acc["hits"] = acc.get("hits", 0) + rag["hits"]
-        # DEV-834: which documents, and the closest one, across the attempt.
-        if isinstance(rag.get("best_distance"), (int, float)):
-            prior = acc.get("best_distance")
-            acc["best_distance"] = (rag["best_distance"] if prior is None
-                                    else min(prior, rag["best_distance"]))
-        if isinstance(rag.get("sources"), list):
-            kept = acc.setdefault("sources", [])
-            for src in rag["sources"]:
-                if src not in kept and len(kept) < 20:
-                    kept.append(src)
-        if rag.get("gate"):
-            gates = acc.setdefault("gates", {})
-            gates[rag["gate"]] = gates.get(rag["gate"], 0) + 1
-        # DEV-924: which frameworks the attempt's searches were restricted to
-        # (calls per framework, since a manifest attempt's files differ) and
-        # how many pages matched by title. Without these the attempt's record
-        # cannot say whether the gate or the lookup did anything.
-        if isinstance(rag.get("frameworks"), list):
-            searched = acc.setdefault("frameworks", {})
-            for name in rag["frameworks"]:
-                searched[name] = searched.get(name, 0) + 1
-        if isinstance(rag.get("exact_hits"), int):
-            acc["exact_hits"] = acc.get("exact_hits", 0) + rag["exact_hits"]
-        # Calls whose filter held a framework nothing imported, per framework.
-        if isinstance(rag.get("implied_frameworks"), list):
-            implied = acc.setdefault("implied_frameworks", {})
-            for name in rag["implied_frameworks"]:
-                implied[name] = implied.get(name, 0) + 1
     return tally

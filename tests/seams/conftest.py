@@ -45,7 +45,6 @@ def seam_env(monkeypatch):
     monkeypatch.setattr(settings, "DESIGN_REVIEW_ENABLED", True)
     monkeypatch.setattr(settings, "DESIGN_REVIEW_MAX_REVISIONS", 1)
     monkeypatch.setattr(settings, "TESTABILITY_CHECK_ENABLED", True)
-    monkeypatch.setattr(settings, "AUTONOMOUS_MEMORY_ROLES", set())
     # Implementer shape: single-call, whole-file unless a test arms edit mode.
     monkeypatch.setattr(settings, "DIFF_BASED_EDITS", False)
     monkeypatch.setattr(settings, "IMPLEMENTER_MODE", "auto")

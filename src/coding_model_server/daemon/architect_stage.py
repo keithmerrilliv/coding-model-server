@@ -31,7 +31,6 @@ from coding_model_autonomous.parsers import (
 from coding_model_autonomous.messages import (
     build_architect_message,
     build_design_review_message,
-    spec_memory_query,
 )
 from coding_model_autonomous._http import (
     agent_event_fields,
@@ -226,15 +225,10 @@ def _run_architect(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa: C
     # persisted alongside spec.md so the post-mortem isn't blind.
     max_attempts = settings.ARCHITECT_PARSE_RETRIES + 1
     result = None
-    memory_query = spec_memory_query(spec_md)
-    # DEV-657: the corpus is Apple documentation, so a Python spec must not
-    # pay for it. Read once — the language cannot change mid-dispatch.
-    language = core._spec_language(spec)
     for attempt in range(1, max_attempts + 1):
         meta: dict = {}
         raw = _http.call_agent("architect", messages, meta=meta, agent=architect_agent,
-                         max_tokens=arch_max_tokens,
-                         memory_query=memory_query, language=language)
+                         max_tokens=arch_max_tokens)
         common._note_truncation(db, spec, task, "architect", meta, arch_max_tokens)
         # DEV-714: a reply that asks for files is answered and re-sent. A fresh
         # budget per parse attempt, because a retry is a fresh conversation and
@@ -257,8 +251,7 @@ def _run_architect(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa: C
                      {"role": "user", "content": answer}]
             meta = {}
             raw = _http.call_agent("architect", convo, meta=meta, agent=architect_agent,
-                             max_tokens=arch_max_tokens,
-                             memory_query=memory_query, language=language)
+                             max_tokens=arch_max_tokens)
             common._note_truncation(db, spec, task, "architect", meta, arch_max_tokens)
         tool_fields = (architect_tools.summary(budget) if budget is not None
                        else {})
@@ -608,8 +601,6 @@ def _run_design_review(db: Database, spec: Spec, task, spec_dir,
             "reviewer",
             build_design_review_message(spec_md, design_md),
             agent=settings.DESIGN_REVIEW_AGENT,
-            memory_query=spec_memory_query(spec_md),  # DEV-497
-            language=core._spec_language(spec),
             max_tokens=settings.DESIGN_REVIEW_MAX_TOKENS,
             meta=meta,
         )

@@ -503,11 +503,9 @@ async def chat_completions(request: ChatCompletionRequest, raw_request: Request)
         # `_build_openai_messages` drops the agent system prompt whenever the
         # client supplies its own, so a RAG block appended to that prompt goes
         # off the wire with it. DEV-350 responded by skipping retrieval for such
-        # requests — correct at the time, but it silently nullified RAG for the
-        # ENTIRE autonomous pipeline: all 8 executor call sites send their own
-        # system message, so retrieval was skipped before skip_memory was ever
-        # read, and AUTONOMOUS_MEMORY_ROLES became dead config (9 architect
-        # calls logged rag=on, 0 injected anything — DEV-488).
+        # requests, which silently switched retrieval off for every caller
+        # that sends its own system message, before skip_memory was ever read
+        # (DEV-488).
         #
         # So retrieve either way and fold the block into the caller's own
         # system message below, exactly as the budget guidance already does.

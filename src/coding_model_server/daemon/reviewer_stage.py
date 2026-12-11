@@ -26,7 +26,6 @@ from coding_model_autonomous.parsers import (
 )
 from coding_model_autonomous.messages import (
     build_reviewer_message,
-    spec_memory_query,
 )
 from coding_model_autonomous._http import (
     agent_event_fields,
@@ -673,9 +672,7 @@ def _run_reviewer(db: Database, spec: Spec, task, spec_dir) -> None:
                                    settings.PRIOR_ARTIFACTS_MAX_CHARS)])
     messages = _reviewer_prompt(alloc.files("code"), alloc.dropped("code"))
     meta: dict = {}
-    raw = _http.call_agent("reviewer", messages, meta=meta,
-                     memory_query=spec_memory_query(spec_md),  # DEV-497
-                     language=core._spec_language(spec))
+    raw = _http.call_agent("reviewer", messages, meta=meta)
     common._note_truncation(db, spec, task, "reviewer", meta, settings.REVIEWER_MAX_TOKENS)
     result = parse_reviewer_response(raw)
 
