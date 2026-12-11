@@ -11,7 +11,7 @@ import pytest
 from coding_model_autonomous import executor
 from coding_model_server.daemon import synthesis_stage
 from coding_model_server.daemon import reviewer_stage
-from coding_model_server.daemon import build_feedback
+from coding_model_autonomous import diagnostics as _diagnostics
 
 
 def _diag(path: str, line: int, msg: str) -> str:
@@ -60,11 +60,11 @@ def test_counting_occurrences_not_classes_is_what_catches_run_8():
     that is not: a dropped import whose errors all repeat one message is the
     common case, and it is why the guard counts occurrences.
     """
-    assert len(synthesis_stage._attributed_diagnostics(PRE)) == 3
-    assert len(synthesis_stage._attributed_diagnostics(WORSE)) == 5   # more diagnostics
-    assert len(build_feedback._diagnostic_messages(WORSE)) == 2      # ...but fewer classes
-    assert len(build_feedback._diagnostic_messages(PRE)) == 3
-    assert len(synthesis_stage._attributed_diagnostics(BETTER)) == 1
+    assert len(_diagnostics.attributed_diagnostics(PRE)) == 3
+    assert len(_diagnostics.attributed_diagnostics(WORSE)) == 5   # more diagnostics
+    assert len(_diagnostics.diagnostic_messages(WORSE)) == 2      # ...but fewer classes
+    assert len(_diagnostics.diagnostic_messages(PRE)) == 3
+    assert len(_diagnostics.attributed_diagnostics(BETTER)) == 1
 
 
 def _write(spec_dir: Path, rel: str, content: str) -> None:
@@ -119,7 +119,7 @@ def _run_repair_tail(tmp_path, monkeypatch, repair_output, files_before,
     for rel, _ in repair_files:
         target = executor.artifact_path(tmp_path, rel)
         pre_state[rel] = target.read_text() if target.is_file() else None
-    pre_diags = synthesis_stage._attributed_diagnostics(PRE)
+    pre_diags = _diagnostics.attributed_diagnostics(PRE)
 
     # Mirror of the production tail; kept in this shape so the assertions below
     # describe the decision, not the plumbing around it.
@@ -127,7 +127,7 @@ def _run_repair_tail(tmp_path, monkeypatch, repair_output, files_before,
         _write(tmp_path, rel, content)
     passed, out = fake_guard(None, tmp_path, None, None, output_label="",
                              fail_log="")
-    post_diags = synthesis_stage._attributed_diagnostics(out)
+    post_diags = _diagnostics.attributed_diagnostics(out)
     improved = passed or len(post_diags) < len(pre_diags)
     if not improved:
         for rel, previous in pre_state.items():

@@ -114,7 +114,7 @@ def test_repair_converting_to_a_pass_is_reported(db, synth_spec):
 
 
 def test_unknown_framework_build_failure_is_not_assumed(db, synth_spec):
-    """_detect_build_failure has no signature for it, so the rate stays the
+    """detect_build_failure has no signature for it, so the rate stays the
     only signal — do not repair on a guess."""
     spec, impl, spec_dir = synth_spec
     assert _run(db, spec, impl, spec_dir, BUILD_FAILURE,

@@ -373,7 +373,7 @@ def _pre_gate_build_check(db: Database, spec: Spec, task, spec_dir: Path,
     # gate, so without this the ordering is inverted.
     #
     # A dispatch that errors out (Mac asleep, key missing, network) must not
-    # burn a retry: _detect_build_failure only fires on a recognised compiler
+    # burn a retry: detect_build_failure only fires on a recognised compiler
     # diagnostic, and everything else falls through to the normal gate.
     build_reason = None
     build_output = ""
@@ -446,7 +446,7 @@ def _pre_gate_build_check(db: Database, spec: Spec, task, spec_dir: Path,
                              # outcome and DEV-529's taxonomy will want it
                              # separated from a build failure.
                              "test_process_crashed":
-                                 reviewer_stage._detect_test_process_crash(build_output),
+                                 _diagnostics.detect_test_process_crash(build_output),
                              "retry": task.retry_count}
             # DEV-675: which results were the spec's own tests and which
             # were the repository's, so "the suite passed" is a count the
@@ -488,13 +488,13 @@ def _pre_gate_build_check(db: Database, spec: Spec, task, spec_dir: Path,
         # clean compile behind it, so it is neither inconclusive nor an
         # infrastructure fault, and it must not be requeued as one.
         if (build_passed is False and build_reason is None
-                and reviewer_stage._detect_test_process_crash(build_output)):
+                and _diagnostics.detect_test_process_crash(build_output)):
             logger.warning(
                 "spec %s: pre-gate build check compiled and then crashed — %s; "
                 "this is a runtime defect, not a build failure",
-                spec.id, reviewer_stage._detect_test_process_crash(build_output))
+                spec.id, _diagnostics.detect_test_process_crash(build_output))
         elif (build_passed is False and build_reason is None
-                and not reviewer_stage._observed_a_test_run(build_output, fw)):
+                and not _diagnostics.observed_a_test_run(build_output, fw)):
             logger.warning(
                 "spec %s: pre-gate build check is inconclusive — no test "
                 "summary and no compiler diagnostic in %d chars of output; "

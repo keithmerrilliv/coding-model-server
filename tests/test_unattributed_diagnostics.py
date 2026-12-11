@@ -12,6 +12,7 @@ from coding_model_server.daemon import implementer_stage
 from coding_model_server.daemon import code_generation
 from coding_model_server.daemon import reviewer_stage
 from coding_model_server.daemon import core
+from coding_model_autonomous import diagnostics as _diagnostics
 
 # Trimmed from retry_history/retry_6/build_failure.txt of spec_ead8f7fc.
 REAL_OUTPUT = """\
@@ -27,24 +28,24 @@ error: emit-module command failed with exit code 1 (use -v to see invocation)
 
 
 def test_bare_error_is_detected():
-    assert code_generation._unattributed_errors(REAL_OUTPUT) == [
+    assert _diagnostics.unattributed_errors(REAL_OUTPUT) == [
         "emit-module command failed with exit code 1 (use -v to see invocation)"
     ]
 
 
 def test_located_errors_are_not_counted_as_unattributed():
     located = "/x/y/Foo.swift:3:5: error: cannot find 'Bar' in scope\n"
-    assert code_generation._unattributed_errors(located) == []
+    assert _diagnostics.unattributed_errors(located) == []
 
 
 def test_duplicate_bare_errors_are_deduped():
     out = "error: boom\nerror: boom\nerror: other\n"
-    assert code_generation._unattributed_errors(out) == ["boom", "other"]
+    assert _diagnostics.unattributed_errors(out) == ["boom", "other"]
 
 
 def test_empty_output_has_none():
-    assert code_generation._unattributed_errors("") == []
-    assert code_generation._unattributed_errors(None) == []
+    assert _diagnostics.unattributed_errors("") == []
+    assert _diagnostics.unattributed_errors(None) == []
 
 
 def test_note_warns_that_located_errors_may_be_consequences():

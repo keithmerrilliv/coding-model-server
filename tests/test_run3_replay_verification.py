@@ -15,12 +15,11 @@ import pathlib
 import pytest
 
 from coding_model_server.daemon import implementer_stage
-from coding_model_server.daemon import synthesis_stage
-from coding_model_server.daemon import reviewer_stage
 from coding_model_server.daemon import build_feedback
 from coding_model_autonomous import outcome as _outcome
 from coding_model_autonomous.models import SpecStatus, TaskStatus
 from coding_model_autonomous import diagnostics
+from coding_model_autonomous import diagnostics as _diagnostics
 
 RUN3 = pathlib.Path("var/tasks_db/specs/spec_cc7dd609")
 RETRIES = RUN3 / "retry_history"
@@ -56,7 +55,7 @@ def _build_failures():
 
 def test_run3_had_no_two_consecutive_identical_signatures():
     """Pins why the first implementation was inert — this is the regression."""
-    sigs = [build_feedback._diagnostic_messages(t) for _, t in _build_failures()]
+    sigs = [_diagnostics.diagnostic_messages(t) for _, t in _build_failures()]
     assert len(sigs) >= 2
     assert all(a != b for a, b in zip(sigs, sigs[1:])), (
         "if this ever becomes false, whole-signature equality would work and "
@@ -65,7 +64,7 @@ def test_run3_had_no_two_consecutive_identical_signatures():
 
 def test_design_caused_diagnostics_persist_across_run3():
     """The signal the fix actually keys on."""
-    msg_sets = [build_feedback._diagnostic_messages(t) for _, t in _build_failures()]
+    msg_sets = [_diagnostics.diagnostic_messages(t) for _, t in _build_failures()]
     mutating = "'mutating' is not valid on instance methods in classes"
     seen = sum(1 for s in msg_sets if mutating in s)
     assert seen >= 4, f"expected the design's `mutating` defect throughout, saw {seen}"
@@ -104,7 +103,7 @@ def test_router_fires_on_run3s_second_failure(db):
     # attempt 2 arrives; pick the next one sharing a diagnostic with attempt 1
     shared = None
     for _, text in failures[1:]:
-        if build_feedback._diagnostic_messages(text) & build_feedback._diagnostic_messages(failures[0][1]):
+        if _diagnostics.diagnostic_messages(text) & _diagnostics.diagnostic_messages(failures[0][1]):
             shared = text
             break
     assert shared is not None, "run 3 had no adjacent overlap to replay"
@@ -146,7 +145,7 @@ def test_run3_synthesis_output_is_recognised_as_a_build_failure():
     if not out.is_file():
         pytest.skip("synthesis output not present")
     text = out.read_text()
-    reason = reviewer_stage._detect_build_failure(text, "swift_test", False)
+    reason = _diagnostics.detect_build_failure(text, "swift_test", False)
     assert reason is not None, "the real synthesis failure must be repair-eligible"
     assert diagnostics.pass_rate(text) is None, "no runner summary — the old gate"
     # the two type errors that ended run 3
@@ -165,8 +164,8 @@ def test_driver_noise_is_not_counted_as_a_diagnostic():
              "error: fatalError\n"
              "error: emit-module command failed with exit code 1 "
              "(use -v to see invocation)\n")
-    assert build_feedback._diagnostic_messages(noise) == set()
-    assert synthesis_stage._attributed_diagnostics(noise) == []
+    assert _diagnostics.diagnostic_messages(noise) == set()
+    assert _diagnostics.attributed_diagnostics(noise) == []
 
 
 def test_two_failures_sharing_only_driver_noise_do_not_route(db):
@@ -193,7 +192,7 @@ def test_two_failures_sharing_only_driver_noise_do_not_route(db):
 
 def test_run3_pairs_share_a_located_diagnostic_after_filtering():
     """The real signal survives the filter — all four transitions."""
-    sets = [build_feedback._diagnostic_messages(t) for _, t in _build_failures()]
+    sets = [_diagnostics.diagnostic_messages(t) for _, t in _build_failures()]
     shared = [a & b for a, b in zip(sets, sets[1:])]
     assert all(s for s in shared), "every adjacent pair must still share one"
     assert all("fatalError" not in s for s in sets)

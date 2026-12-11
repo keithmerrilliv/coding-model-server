@@ -65,10 +65,6 @@ from coding_model_autonomous.outcome import (
 logger = logging.getLogger("orchestrator")
 
 
-# Every parser of compiler and test-runner output lives in diagnostics.py
-# (DEV-838). The daemon keeps its old names for them, because its call sites
-# and the tests use those names.
-_attributed_diagnostics = _diagnostics.attributed_diagnostics
 
 
 # Synthesis has its own roster entry (DEV-900), today on the same model as
@@ -533,7 +529,7 @@ def _run_synthesis(db: Database, spec: Spec, impl_task, spec_dir: Path,  # noqa:
                 "cited": [d.located() for d in cited][:40],
                 "dropped_paths": cite.dropped,
                 "untouched_paths": cite.untouched,
-                "pre_repair_diagnostics": len(_attributed_diagnostics(test_output)),
+                "pre_repair_diagnostics": len(_diagnostics.attributed_diagnostics(test_output)),
                 "post_repair_diagnostics": None}, indent=2))
         except OSError as exc:
             logger.warning("spec %s: could not snapshot the refused repair (%s)",
@@ -558,7 +554,7 @@ def _run_synthesis(db: Database, spec: Spec, impl_task, spec_dir: Path,  # noqa:
             continue  # traversal — the write below will reject it too
         pre_repair_state[rel_path] = (
             target.read_text() if target.is_file() else None)
-    pre_repair_diags = _attributed_diagnostics(test_output)
+    pre_repair_diags = _diagnostics.attributed_diagnostics(test_output)
 
     # Overlay only the files the repair emitted; everything else stays.
     repair.files = build_check._normalize_generated_files(
@@ -600,7 +596,7 @@ def _run_synthesis(db: Database, spec: Spec, impl_task, spec_dir: Path,  # noqa:
         fail_log=("spec %s: post-repair test_output failed structural "
                   "validation (%s); forcing tests_passed=False"),
     )
-    post_repair_diags = _attributed_diagnostics(repair_output)
+    post_repair_diags = _diagnostics.attributed_diagnostics(repair_output)
     new_classes = sorted(set(post_repair_diags) - set(pre_repair_diags))
 
     # Keep the repair if it passed, or if it strictly reduced the number of

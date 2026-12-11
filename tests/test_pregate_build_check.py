@@ -23,6 +23,7 @@ from coding_model_autonomous.executor import ImplementerResult
 from coding_model_autonomous.models import (
     GateStatus, GateType, SpecStatus, TaskStatus,
 )
+from coding_model_autonomous import diagnostics as _diagnostics
 
 # Real diagnostics from the DEV-102 run.
 SWIFT_BUILD_FAILURE = """\
@@ -49,40 +50,40 @@ Test Suite 'All tests' failed at 2026-08-03.
 # ── the discriminator ────────────────────────────────────────────────────────
 
 def test_swift_compiler_diagnostic_is_a_build_failure():
-    reason = reviewer_stage._detect_build_failure(SWIFT_BUILD_FAILURE, "swift_test", passed=False)
+    reason = _diagnostics.detect_build_failure(SWIFT_BUILD_FAILURE, "swift_test", passed=False)
     assert reason is not None
     assert "DeterministicRNG" in reason
 
 
 def test_swift_assertion_failure_is_not_a_build_failure():
     """The build succeeded and a test failed — that needs a human, not a retry."""
-    assert reviewer_stage._detect_build_failure(SWIFT_TEST_FAILURE, "swift_test", passed=False) is None
+    assert _diagnostics.detect_build_failure(SWIFT_TEST_FAILURE, "swift_test", passed=False) is None
 
 
 def test_passing_run_is_never_a_build_failure():
     """Some suites legitimately print 'error:' in their own output. A green
     suite proves the build was fine, so the text never gets consulted."""
     noisy = SWIFT_TEST_FAILURE + "\n/tmp/x.swift:1:1: error: printed by a test\n"
-    assert reviewer_stage._detect_build_failure(noisy, "swift_test", passed=True) is None
+    assert _diagnostics.detect_build_failure(noisy, "swift_test", passed=True) is None
 
 
 def test_pytest_collection_error_is_a_build_failure():
     out = "ERROR collecting tests/test_x.py\nE   ModuleNotFoundError: No module named 'app'\n"
-    assert reviewer_stage._detect_build_failure(out, "pytest", passed=False) is not None
+    assert _diagnostics.detect_build_failure(out, "pytest", passed=False) is not None
 
 
 def test_pytest_assertion_failure_is_not_a_build_failure():
     out = "E   AssertionError: assert 1 == 2\n1 failed in 0.02s\n"
-    assert reviewer_stage._detect_build_failure(out, "pytest", passed=False) is None
+    assert _diagnostics.detect_build_failure(out, "pytest", passed=False) is None
 
 
 def test_unknown_framework_never_short_circuits():
     """No signature for the framework means we cannot tell — keep the gate."""
-    assert reviewer_stage._detect_build_failure(SWIFT_BUILD_FAILURE, "cargo_test", passed=False) is None
+    assert _diagnostics.detect_build_failure(SWIFT_BUILD_FAILURE, "cargo_test", passed=False) is None
 
 
 def test_empty_output_is_not_a_build_failure():
-    assert reviewer_stage._detect_build_failure("", "swift_test", passed=False) is None
+    assert _diagnostics.detect_build_failure("", "swift_test", passed=False) is None
 
 
 # ── the transition ───────────────────────────────────────────────────────────

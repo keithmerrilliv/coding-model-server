@@ -63,7 +63,6 @@ from coding_model_autonomous import _http
 logger = logging.getLogger("orchestrator")
 
 
-_change_surface = _context.change_surface  # DEV-630: the typed reading
 
 
 def _generate_implementation(
@@ -168,7 +167,7 @@ def _generate_implementation(
     # The list is the ALLOCATED one: an edit block can only be anchored against
     # content the prompt actually carried.
     edit_mode = settings.DIFF_BASED_EDITS and bool(existing_files)
-    surface = _change_surface(spec_md)
+    surface = _context.change_surface(spec_md)
     if settings.DIFF_BASED_EDITS and not existing_files and surface.kind == "unrecognised":
         # DEV-630: same distinction as the plan-validation guard. The spec has
         # a table; edit mode could not read a path from it; the "edit mode
@@ -321,7 +320,6 @@ TARGETED_RETRY_MAX_REPEATS = int(
     os.getenv("AUTONOMOUS_TARGETED_RETRY_MAX_REPEATS", "1"))
 
 
-_unattributed_errors = _diagnostics.unattributed_errors
 
 
 def _build_from_manifest(
@@ -489,7 +487,7 @@ def _generate_via_manifest(
             # DEV-435: a diagnostic with no file:line cannot be attributed, so
             # the cited set is whatever cascade errors happened to carry a
             # location — usually the victims. Do not trust it.
-            elif cited and _unattributed_errors(rejection_notes):
+            elif cited and _diagnostics.unattributed_errors(rejection_notes):
                 logger.warning(
                     "spec %s: build reported an error with no file:line; the "
                     "cited files may be consequences — regenerating all %d "

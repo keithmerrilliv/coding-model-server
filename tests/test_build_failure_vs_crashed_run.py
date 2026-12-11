@@ -23,6 +23,7 @@ from coding_model_server.daemon import reviewer_stage
 from coding_model_server.daemon import core
 from coding_model_autonomous.executor import ImplementerResult
 from coding_model_autonomous.models import GateStatus, SpecStatus, TaskStatus
+from coding_model_autonomous import diagnostics as _diagnostics
 
 # Run 9's real terminal shape (spec_9ff962b9).
 COMPILED_THEN_CRASHED = """\
@@ -60,12 +61,12 @@ error: fatalError
 
 def test_compiled_then_crashed_is_not_a_build_failure():
     """The acceptance criterion: run 9's output stops claiming a build error."""
-    assert reviewer_stage._detect_build_failure(
+    assert _diagnostics.detect_build_failure(
         COMPILED_THEN_CRASHED, "swift_test", passed=False) is None
 
 
 def test_compiled_then_crashed_is_recognised_as_its_own_outcome():
-    reason = reviewer_stage._detect_test_process_crash(COMPILED_THEN_CRASHED)
+    reason = _diagnostics.detect_test_process_crash(COMPILED_THEN_CRASHED)
     assert reason is not None
     assert "signal 5" in reason
 
@@ -73,14 +74,14 @@ def test_compiled_then_crashed_is_recognised_as_its_own_outcome():
 def test_emit_module_failure_is_still_a_build_failure():
     """DEV-435 regression guard. This is why the bare `error:` alternative
     exists and it must keep working — there is no completion marker here."""
-    reason = reviewer_stage._detect_build_failure(EMIT_MODULE_FAILURE, "swift_test",
+    reason = _diagnostics.detect_build_failure(EMIT_MODULE_FAILURE, "swift_test",
                                      passed=False)
     assert reason is not None
     assert "emit-module" in reason
 
 
 def test_attributed_diagnostic_is_unchanged():
-    reason = reviewer_stage._detect_build_failure(ATTRIBUTED_FAILURE, "swift_test",
+    reason = _diagnostics.detect_build_failure(ATTRIBUTED_FAILURE, "swift_test",
                                      passed=False)
     assert reason is not None
     assert "DeterministicRNG" in reason
@@ -90,7 +91,7 @@ def test_bare_error_before_a_completed_build_still_counts():
     """Without a completion marker the ordering rule cannot fire, so the old
     behaviour is preserved exactly."""
     out = "Building for debugging...\nerror: fatalError\n"
-    assert reviewer_stage._detect_build_failure(out, "swift_test", passed=False) is not None
+    assert _diagnostics.detect_build_failure(out, "swift_test", passed=False) is not None
 
 
 def test_fatal_error_after_a_completed_build_still_counts():
@@ -98,7 +99,7 @@ def test_fatal_error_after_a_completed_build_still_counts():
     Demoting it on ordering alone would change behaviour on real failures, so
     it is listed as a compile-stage error and wins wherever it appears."""
     out = "Build complete! (1.00s)\nerror: fatalError\n"
-    assert reviewer_stage._detect_build_failure(out, "swift_test", passed=False) is not None
+    assert _diagnostics.detect_build_failure(out, "swift_test", passed=False) is not None
 
 
 def test_attributed_error_after_a_completed_build_still_counts():
@@ -106,7 +107,7 @@ def test_attributed_error_after_a_completed_build_still_counts():
     a file is the compiler talking, whenever it appears."""
     out = ("Build complete! (1.00s)\n"
            "/wt/worktrees/s-1/Sources/A.swift:3:4: error: cannot find 'x'\n")
-    reason = reviewer_stage._detect_build_failure(out, "swift_test", passed=False)
+    reason = _diagnostics.detect_build_failure(out, "swift_test", passed=False)
     assert reason is not None
     assert "cannot find 'x'" in reason
 
@@ -114,30 +115,30 @@ def test_attributed_error_after_a_completed_build_still_counts():
 def test_an_earlier_real_error_is_not_masked_by_a_later_crash():
     """The scan keeps looking past a post-build process error."""
     combined = ATTRIBUTED_FAILURE + COMPILED_THEN_CRASHED
-    reason = reviewer_stage._detect_build_failure(combined, "swift_test", passed=False)
+    reason = _diagnostics.detect_build_failure(combined, "swift_test", passed=False)
     assert reason is not None
     assert "DeterministicRNG" in reason
 
 
 def test_xcodebuild_build_commands_failed_still_counts():
     out = "** BUILD SUCCEEDED **\nThe following build commands failed:\n"
-    assert reviewer_stage._detect_build_failure(
+    assert _diagnostics.detect_build_failure(
         out, "xcodebuild_test", passed=False) is not None
 
 
 def test_pytest_is_untouched():
     out = "ERROR collecting tests/test_x.py\nE   ModuleNotFoundError: no app\n"
-    assert reviewer_stage._detect_build_failure(out, "pytest", passed=False) is not None
+    assert _diagnostics.detect_build_failure(out, "pytest", passed=False) is not None
 
 
 def test_passing_run_is_still_never_a_build_failure():
-    assert reviewer_stage._detect_build_failure(
+    assert _diagnostics.detect_build_failure(
         COMPILED_THEN_CRASHED, "swift_test", passed=True) is None
 
 
 def test_normal_output_is_not_a_crash():
-    assert reviewer_stage._detect_test_process_crash("Executed 17 tests, 0 failures") is None
-    assert reviewer_stage._detect_test_process_crash("") is None
+    assert _diagnostics.detect_test_process_crash("Executed 17 tests, 0 failures") is None
+    assert _diagnostics.detect_test_process_crash("") is None
 
 
 # ── what the reviewer is told ────────────────────────────────────────────────

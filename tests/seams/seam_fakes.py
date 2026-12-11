@@ -13,7 +13,7 @@ real:
 * ``test_runner.fetch_repo_files`` and ``run_tests`` — the Mac runner and the
   sandbox. The fake returns the same tuples and the same diagnostic strings the
   real ones do, so ``problems_indicate_runner_outage``, ``is_runner_unreachable``,
-  ``_detect_build_failure`` and the structural output guard all run unmodified.
+  ``detect_build_failure`` and the structural output guard all run unmodified.
 
 Nothing here logs, sleeps or touches the network. Every call is recorded so a
 test can assert what the daemon asked for, not only what it did afterwards.

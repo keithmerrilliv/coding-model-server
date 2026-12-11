@@ -30,6 +30,7 @@ from coding_model_autonomous import diagnostics
 from coding_model_autonomous.models import (
     EventKind, GateStatus, GateType, SpecStatus, TaskStatus,
 )
+from coding_model_autonomous import diagnostics as _diagnostics
 
 # Verbatim from run 9's final build (spec_9ff962b9), including the caret echo
 # line, which repeats the message and must not be counted twice.
@@ -60,7 +61,7 @@ error: fatalError
 
 # Run 9's actual terminal shape: it compiled, all 19 tests were launched, and
 # the process trapped before any could report. Note the trailing driver line —
-# _detect_build_failure matches it, so this output is classified a build
+# detect_build_failure matches it, so this output is classified a build
 # failure even though it compiled. See the test that pins that below.
 RUN9_TRAP_BUILD = """\
 ◇ Test run started.
@@ -373,7 +374,7 @@ def test_compiled_with_no_summary_now_gets_a_repair_round(db, synth_spec):
 def test_run9_output_now_takes_the_warning_path(db, synth_spec):
     """Run 9's real terminal output. This test previously pinned a LIMITATION:
     the harness printed `error: Process … signal code 5` after a clean build,
-    _detect_build_failure matched that bare driver line, and the repair was
+    detect_build_failure matched that bare driver line, and the repair was
     told the code did not compile — false, and it buried the warning.
 
     DEV-548 made the ordering the discriminator, so the same bytes now reach
@@ -381,8 +382,8 @@ def test_run9_output_now_takes_the_warning_path(db, synth_spec):
     interesting thing about this fixture is that it *used* to go the other way.
     """
     spec, impl, spec_dir = synth_spec
-    assert synthesis_stage._attributed_diagnostics(RUN9_TRAP_BUILD) == []
-    assert reviewer_stage._detect_test_process_crash(RUN9_TRAP_BUILD) is not None
+    assert _diagnostics.attributed_diagnostics(RUN9_TRAP_BUILD) == []
+    assert _diagnostics.detect_test_process_crash(RUN9_TRAP_BUILD) is not None
     repaired, kwargs = _synth(db, spec, impl, spec_dir, RUN9_TRAP_BUILD)
     assert repaired is True
     assert kwargs["build_diagnostic"] is None, "it compiled — do not claim otherwise"

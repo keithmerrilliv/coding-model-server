@@ -39,6 +39,7 @@ from seam_harness import (
     make_executing_spec, make_pending_plan_spec, planner_reply, rejected_gates,
     reviewer_reply, scripted, wait_at, workspace_files,
 )
+from coding_model_autonomous import context as _context
 
 
 def _impl_ready(db, model, runner):
@@ -1345,7 +1346,7 @@ class TestUnknownIsNotAbsent:
         from it. The guard used to stand down silently; it now says so."""
         import logging
         assert "| Covers R1 through R4 |" in _UNREAD_TABLE_SPEC  # the rows are still there
-        assert code_generation._change_surface(_UNREAD_TABLE_SPEC).kind == "unrecognised"
+        assert _context.change_surface(_UNREAD_TABLE_SPEC).kind == "unrecognised"
         spec = make_pending_plan_spec(db, spec_md=_UNREAD_TABLE_SPEC)
         model.script("planner", Reply(planner_reply()))
 

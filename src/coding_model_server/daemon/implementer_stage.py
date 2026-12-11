@@ -60,12 +60,8 @@ from coding_model_autonomous.outcome import (
 logger = logging.getLogger("orchestrator")
 
 
-# DEV-632: the outage is raised by the context stage for every role; the
-# daemon-side name stays for its catch sites and tests.
-RunnerOutageAtImplement = RunnerOutage
 
 
-_ATTRIBUTED_ERROR_RE = _diagnostics.ATTRIBUTED_ERROR_RE
 
 
 def _run_implementer(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa: C901
@@ -161,7 +157,7 @@ def _run_implementer(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa:
             db, spec, task, spec_dir, spec_md, design_md,
             chosen_agent, clarifications, rejection_notes, tally=tally,
         )
-    except RunnerOutageAtImplement as e:
+    except RunnerOutage as e:
         # DEV-620: fetch failed transport-level before any model call —
         # park at zero cost instead of implementing blind.
         build_check._requeue_implement_for_runner_outage(db, spec, task, str(e))
@@ -575,10 +571,10 @@ def _diagnostic_completeness_note(output: str) -> str:
     and the human draw confident conclusions from a build log whose actual
     cause was never printed.
     """
-    bare = code_generation._unattributed_errors(output)
+    bare = _diagnostics.unattributed_errors(output)
     if not bare:
         return ""
-    has_located = bool(_ATTRIBUTED_ERROR_RE.search(output))
+    has_located = bool(_diagnostics.ATTRIBUTED_ERROR_RE.search(output))
     lines = "".join(f"  - {m}\n" for m in bare)
     note = (
         "⚠ **INCOMPLETE DIAGNOSTICS** — the build reported "
