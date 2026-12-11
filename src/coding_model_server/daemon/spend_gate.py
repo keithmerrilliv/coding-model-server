@@ -59,22 +59,25 @@ def blocked(db: Database, spec: Spec) -> bool:
     gate = common._latest_gate_of_type(db, spec.id, GateType.SPEND_CEILING)
     if gate is not None and gate.status is GateStatus.PENDING:
         return True
+    # An answered gate keeps the answer it was given (DEV-1055). Each answer
+    # is acted on once by what it leaves behind, not by rewriting the gate to
+    # "cancelled": a rejection ends the spec, and a spec that has ended is not
+    # ended again; an approval's raise names the gate it answered.
     if gate is not None and gate.status is GateStatus.REJECTED:
-        db.cancel_gate(gate.id)  # consumed: never acted on twice
-        logger.warning("spec %s: spend ceiling gate rejected — cancelling the spec", spec.id)
         try:
             db.cancel_spec(spec.id, reason="rejected at the spend ceiling gate", by="operator")
+            logger.warning("spec %s: spend ceiling gate rejected — cancelling the spec", spec.id)
         except SpecAlreadyTerminal:
             pass
         return True
     spent = spend.spend_of(db, spec.id)
-    if gate is not None and gate.status is GateStatus.APPROVED:
-        db.cancel_gate(gate.id)
+    if (gate is not None and gate.status is GateStatus.APPROVED
+            and not spend.raised_by_gate(db, spec.id, gate.id)):
         previous = ceiling_of(db, spec.id)
         raised = spend.raised_ceiling(gate.reviewer_notes, spent, previous)
         spend.set_ceiling(db, spec.id, raised,
                           (gate.responded_by_kind or "unknown", gate.responded_by_name or "?"),
-                          reason="approved at the spend ceiling gate")
+                          reason="approved at the spend ceiling gate", gate_id=gate.id)
         logger.info("spec %s: spend ceiling raised to %s", spec.id, raised.describe())
     ceiling = ceiling_of(db, spec.id)
     why = spend.crossed(spent, ceiling) if ceiling else None
