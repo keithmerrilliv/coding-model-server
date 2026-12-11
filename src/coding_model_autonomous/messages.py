@@ -357,15 +357,38 @@ def _render_approval_conditions(notes: str, *, approved: str,
     one-liners fixed" was talking to no one.
 
     The wording matters as much as the plumbing. This is NOT a rejection: the
-    artefact was approved and must not be re-litigated or rewritten wholesale.
-    It is a short list of conditions attached to that approval.
+    artefact was approved and must not be rewritten wholesale. But a condition
+    usually corrects one thing the artefact says, and the artefact is shown
+    unedited, so the wording must also say which of the two is right where
+    they disagree. Told only "do not re-litigate the design", a model keeps
+    the design's line and drops the condition (DEV-1060).
     """
     return (
         f"## Reviewer conditions on the approved {approved}\n\n"
-        f"The {approved} below was **approved** — do not redesign or "
-        f"re-litigate it. The {author} attached the following conditions to "
-        f"that approval, and they are HARD REQUIREMENTS at the same authority "
-        f"as the specification. Apply each one literally.\n\n"
+        f"The {approved} below was **approved with the conditions listed "
+        f"here**. Its text has NOT been edited to match them: where a "
+        f"condition and the {approved} disagree, the condition is right and "
+        f"that part of the {approved} is out of date. Everything else in the "
+        f"{approved} stands as written — do not redesign it. The {author}'s "
+        f"conditions are HARD REQUIREMENTS at the same authority as the "
+        f"specification. Apply each one literally.\n\n"
+        f"{notes.strip()}\n"
+    )
+
+
+def _render_condition_corrections(notes: str, *, approved: str) -> str:
+    """The same conditions again, directly after the artefact they correct.
+
+    The first rendering is read before the artefact; by the time the model
+    has read a design whose seams still show the uncorrected values, that
+    rendering is the furthest thing from where it writes. This one sits next
+    to the text it overrides (DEV-1060).
+    """
+    return (
+        f"\n\n## Corrections to the {approved} above\n\n"
+        f"The {approved} above still shows what the reviewer's conditions "
+        f"replace. Where the two disagree, write what the condition says, "
+        f"not what the {approved} says:\n\n"
         f"{notes.strip()}\n"
     )
 
@@ -782,6 +805,9 @@ def build_implementer_message(
         "\n\n## Architecture Design\n\n",
         design_md,
     ])
+    if approval_conditions and approval_conditions.strip():
+        user_parts.append(
+            _render_condition_corrections(approval_conditions, approved="design"))
     # After the design, so the model reads intent first and then the reality it
     # has to preserve — and close to the task instruction, where it is most
     # salient at the moment of writing (DEV-492).
@@ -1152,9 +1178,13 @@ def build_per_file_message(
     # routinely most of the prompt (~115k tokens and ~180 s of prefill per
     # file when the target line sat ahead of it). Nothing that names the
     # target, or grows as files are written, may go above the marker below.
+    # The corrections are the same for every call of the attempt, so they sit
+    # in the shared prefix with the design they correct.
+    corrections = (_render_condition_corrections(approval_conditions, approved="design")
+                   if approval_conditions and approval_conditions.strip() else "")
     parts.extend([
         "## Specification\n\n", spec_md,
-        "\n\n## Architecture Design\n\n", design_md,
+        "\n\n## Architecture Design\n\n", design_md, corrections,
         "\n\n## File Manifest (the full project)\n\n", manifest_block,
         "\n\n",
     ])
