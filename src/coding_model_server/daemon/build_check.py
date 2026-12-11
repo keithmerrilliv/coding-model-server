@@ -28,6 +28,7 @@ from coding_model_autonomous.normalize import (
 )
 from coding_model_server.daemon import common
 from coding_model_server.daemon import core
+from coding_model_server.daemon import planning
 from coding_model_autonomous.workspace import (
     ArtifactLedger,
     read_bytes_nofollow, symlink_in_path,
@@ -208,7 +209,7 @@ def _operator_test_strategy(spec: Spec) -> dict:
 # cases with it passed 53 of 54 on their first attempts. 35 of the archive's
 # 53 Electric Sheep xcodebuild plans lack the key. The project file states the
 # fact, so it is read from there: `<scheme>.xcodeproj/project.pbxproj` at the
-# spec's base_ref, through the same runner read the prompts' files come from.
+# spec's base_ref, through `planning._project_fact_file`.
 DERIVE_ACTOR_ISOLATION = os.getenv(
     "AUTONOMOUS_DERIVE_ACTOR_ISOLATION", "1").lower() not in ("0", "false", "no")
 _ISOLATION_SETTING_RE = re.compile(r'SWIFT_DEFAULT_ACTOR_ISOLATION\s*=\s*"?(\w+)"?\s*;')
@@ -232,15 +233,12 @@ def _derived_actor_isolation(ts: dict) -> "str | None":
     cached = _derived_isolation.get(key)
     if cached is not None and (cached[2] or time.monotonic() - cached[1] < _ISOLATION_RETRY_S):
         return cached[0]
-    try:
-        files, _problems = test_runner.fetch_repo_files(
-            key[0], [f"{key[1]}.xcodeproj/project.pbxproj"], base_ref=key[2], timeout=10)
-    except Exception:
-        files = []
-    if not files:
+    project = planning._project_fact_file(
+        key[0], f"{key[1]}.xcodeproj/project.pbxproj", key[2])
+    if project is None:
         _derived_isolation[key] = (None, time.monotonic(), False)
         return None
-    values = set(_ISOLATION_SETTING_RE.findall(files[0][1]))
+    values = set(_ISOLATION_SETTING_RE.findall(project))
     value = "MainActor" if "MainActor" in values else None
     _derived_isolation[key] = (value, time.monotonic(), True)
     if value:

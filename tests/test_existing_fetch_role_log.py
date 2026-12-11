@@ -62,10 +62,20 @@ def test_r3_architect_read_failure_logs_correctly(monkeypatch, caplog):
     assert view.existing_files == []
 
 
-def test_r4_the_stage_is_the_only_fetch_site():
-    """R4 (DEV-632): the daemon calls the runner's read path from exactly one
-    function — the context stage accessor — so no role can grow its own."""
+def test_r4_the_stage_is_the_only_fetch_site_for_context():
+    """R4 (DEV-632): the daemon reads prompt context from exactly one function,
+    the context stage accessor, so no role can grow its own fetch.
+
+    DEV-1047 added one more call to the runner's read path, and only one: the
+    project-fact reader beside the accessor, whose result is never served to a
+    role. Both live in planning.py; a third site anywhere fails here."""
     src = daemon_text()
     sites = [ln for ln in src.splitlines() if "fetch_repo_files" in ln]
-    assert sites == ["        fetch=test_runner.fetch_repo_files)"], sites
+    assert sorted(sites) == sorted([
+        "        fetch=test_runner.fetch_repo_files)",
+        "        files, _problems = test_runner.fetch_repo_files(",
+    ]), sites
     assert "role: str" in inspect.getsource(planning._spec_context)
+    assert "fetch_repo_files" in inspect.getsource(planning._project_fact_file)
+    planning_src = inspect.getsource(planning)
+    assert planning_src.count("fetch_repo_files") == len(sites)
