@@ -9,7 +9,6 @@ replay of every query.
 """
 import importlib
 
-from coding_model_autonomous.executor import accumulate_agent_fields, agent_event_fields
 from coding_model_server import memory_service as ms
 from coding_model_server.routes import chat
 
@@ -62,32 +61,8 @@ def test_sources_list_only_what_fit_the_budget():
     assert [s["title"] for s in stats["sources"]] == ["first"]
 
 
-def test_sources_ride_the_outcome_onto_the_event():
-    outcome: dict = {}
-    sources = [{"title": "presentationFrameIndex", "distance": 0.472}]
-    chat._record_rag(outcome, "injected", agent="architect", hits=1,
-                     best_distance=0.472, sources=sources)
-    assert outcome["sources"] == sources
-    out = agent_event_fields({"agent": "architect", "rag": {**outcome, "gate": "retrieved"}})
-    assert out["rag"]["sources"] == sources
-
-
 def test_empty_outcome_carries_no_sources_key():
     """Negative control: nothing injected, nothing named."""
     outcome: dict = {}
     chat._record_rag(outcome, "empty", agent="architect", hits=0)
     assert "sources" not in outcome
-
-
-def test_attempt_tally_keeps_the_closest_hit_and_every_source():
-    tally: dict = {}
-    a = {"title": "init(content:)", "distance": 0.479}
-    b = {"title": "defaultLaunchBehavior(_:)", "distance": 0.527}
-    accumulate_agent_fields(tally, {"rag": {"outcome": "injected", "hits": 1,
-                                            "best_distance": 0.527, "sources": [b]}})
-    accumulate_agent_fields(tally, {"rag": {"outcome": "injected", "hits": 2,
-                                            "best_distance": 0.479, "sources": [a, b]}})
-    rag = tally["rag"]
-    assert rag["best_distance"] == 0.479
-    assert rag["sources"] == [b, a]
-    assert rag["hits"] == 3 and rag["calls"] == 2

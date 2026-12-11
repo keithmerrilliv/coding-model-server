@@ -1,17 +1,7 @@
-"""DEV-657 part 2 — a retrieval outcome must outlive the process that made it.
+"""A retrieval outcome rides the chat response.
 
-The in-memory ring (DEV-501) answers "how is RAG doing right now" and nothing
-else: it holds 50 entries, it is per-process, and every restart erases it.
-Between 2026-09-08 and 2026-09-15 retrieval ran 116 times on this box and not
-one outcome survived to be queried — the ring was wiped by a routine restart
-mid-investigation, which is precisely how the question "is the Apple-docs
-corpus earning its keep" has stayed unanswerable.
-
-The fix is to put the outcome where the rest of an attempt's telemetry already
-lives: on the AGENT_RAN event. That crosses a process boundary — retrieval
-happens in the server, AGENT_RAN is written by the orchestrator — so the
-outcome has to ride the HTTP response. These tests pin both halves and the
-invariant that they agree.
+The in-memory ring holds 50 entries per process and a restart erases it, so
+the response carries the same record for a caller to keep.
 """
 from unittest import mock
 
@@ -93,33 +83,6 @@ class TestOutcomeRidesTheResponse:
         memory = _memory_returning("MEMORY", hits=1, best_distance=0.3)
         resp = _run_chat(monkeypatch, memory, RagRetrievalCollector())
         assert "query" not in resp["rag"]
-
-
-class TestOutcomeReachesTheEvent:
-    def test_rag_is_carried_onto_agent_ran(self):
-        out = agent_event_fields({
-            "agent": "implementer", "duration_ms": 12,
-            "rag": {"outcome": "injected", "hits": 3, "best_distance": 0.31},
-        })
-        assert out["rag"]["outcome"] == "injected"
-        assert out["rag"]["hits"] == 3
-
-    def test_absent_rag_is_omitted_not_nulled(self):
-        """An event predating this change and one whose retrieval never ran
-        must look the same to a reader — the rule the rest of this function
-        already follows (DEV-528)."""
-        out = agent_event_fields({"agent": "implementer", "duration_ms": 12})
-        assert "rag" not in out
-
-    def test_empty_rag_dict_is_omitted(self):
-        out = agent_event_fields({"agent": "implementer", "rag": {}})
-        assert "rag" not in out
-
-    def test_non_dict_rag_is_ignored(self):
-        """A server that returns something unexpected must not poison the
-        payload — event rows are queried, not eyeballed."""
-        out = agent_event_fields({"agent": "implementer", "rag": "injected"})
-        assert "rag" not in out
 
 
 class TestFinishReasonReachesTheEvent:

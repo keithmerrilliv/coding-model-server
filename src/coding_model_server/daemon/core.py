@@ -16,7 +16,6 @@ from coding_model_autonomous import (
     EventKind,
     GateStatus,
     apply_edits,
-    languages,
     settings,
 )
 from coding_model_autonomous import context as _context
@@ -138,27 +137,6 @@ def _repo_packages_for_spec(spec: Spec) -> set[str]:
     cannot import them (no verdict) from an implementer that imported the
     wrong thing (a verdict)."""
     return repo_packages(_planned_implement_outputs(spec))
-
-
-def _spec_language(spec: Spec) -> "str | None":
-    """The plan's declared language, for DEV-657's retrieval gate.
-
-    Read from the plan rather than guessed from file extensions: the plan is
-    the operator-approved statement of what this spec is, and all 82 stored
-    plans carry it. None means the plan could not be read, which the gate
-    treats as "not known to be covered" rather than as a default.
-    """
-    plan = _load_plan(spec)
-    declared = languages.normalize_language(plan.get("language"))
-    # DEV-781: when the plan cannot say, the implement phase's own paths
-    # can — a `.mm` is Objective-C++ whatever the prose called it. The plan
-    # wins when both exist; a disagreement is logged, not resolved.
-    implied = languages.language_from_paths(_context.planned_outputs(plan))
-    if declared and implied and declared != implied:
-        logger.info("spec %s: plan says language=%s but its implement "
-                    "outputs imply %s — using the plan's (DEV-781)",
-                    spec.id, declared, implied)
-    return declared or implied
 
 
 def _load_plan(spec: Spec) -> dict:
