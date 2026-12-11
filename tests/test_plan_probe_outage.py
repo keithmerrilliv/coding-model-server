@@ -25,7 +25,7 @@ def _spec():
 @pytest.fixture(autouse=True)
 def _no_sleep(monkeypatch):
     monkeypatch.setattr(d.time, "sleep", lambda s: None)
-    monkeypatch.setattr(planning, "_declared_file_modifications", lambda md: ["Sources/A.swift"])
+    monkeypatch.setattr(planning._context, "declared_modifications", lambda md: ["Sources/A.swift"])
 
 
 def test_probe_recovers_when_the_runner_comes_back_within_the_retries(monkeypatch):

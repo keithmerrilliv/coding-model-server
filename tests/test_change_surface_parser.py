@@ -12,6 +12,7 @@ from coding_model_server.daemon import planning
 from coding_model_server.daemon import core
 from coding_model_autonomous import test_runner
 from coding_model_autonomous import context
+from coding_model_autonomous import context as _context
 
 # Run 19's table, verbatim shape (descriptive second column).
 RUN19_TABLE = """
@@ -48,10 +49,10 @@ class TestPathRowTier:
 
     def test_run19_table_still_has_no_keyword_declarations(self):
         # The hard-stop tier stays keyword-only (greenfield tables must plan).
-        assert planning._declared_file_modifications(RUN19_TABLE) == []
+        assert _context.declared_modifications(RUN19_TABLE) == []
 
     def test_keyword_table_declares_only_modify_rows(self):
-        assert planning._declared_file_modifications(KEYWORD_TABLE) == [
+        assert _context.declared_modifications(KEYWORD_TABLE) == [
             "src/a.py", "src/b.py"]
 
     def test_keyword_rows_also_appear_as_path_rows(self):
@@ -60,7 +61,7 @@ class TestPathRowTier:
 
     def test_prose_without_backticked_table_yields_nothing(self):
         assert context.change_surface_path_rows(PROSE_ONLY) == []
-        assert planning._declared_file_modifications(PROSE_ONLY) == []
+        assert _context.declared_modifications(PROSE_ONLY) == []
 
     def test_header_and_non_path_cells_excluded(self):
         md = "| `Path` | x |\n|---|---|\n| `notes` | y |\n| `src/f.py` | z |\n"

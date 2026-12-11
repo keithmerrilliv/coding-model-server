@@ -58,16 +58,12 @@ logger = logging.getLogger("orchestrator")
 _ROLE_ORDER = {"architect": 0, "implementer": 1, "reviewer": 2}
 
 
-_detect_test_process_crash = _diagnostics.detect_test_process_crash
 
 
-_detect_build_failure = _diagnostics.detect_build_failure
 
 
-_validate_test_output_structure = _diagnostics.validate_test_output_structure
 
 
-_observed_a_test_run = _diagnostics.observed_a_test_run
 
 
 def _test_split_suffix(build_output: str) -> str:
@@ -185,7 +181,7 @@ def _build_check_line(build_passed: bool | None, build_output: str = "",
     never mistaken for "nobody has run this yet".
 
     DEV-477: a failed check is *not* evidence of a successful compile. It means
-    only that the run did not pass and _detect_build_failure recognised no
+    only that the run did not pass and _diagnostics.detect_build_failure recognised no
     diagnostic — which is equally true of a runner dispatch error, a worktree
     that failed to materialise, a timeout, or a sandbox refusal. None of those
     built anything. Claiming "compiled" there is worse than saying nothing: it
@@ -199,7 +195,7 @@ def _build_check_line(build_passed: bool | None, build_output: str = "",
     if build_passed:
         return ("Build check: **compiled and the suite passed"
                 f"{_test_split_suffix(build_output)}.**\n")
-    if _observed_a_test_run(build_output, framework):
+    if _diagnostics.observed_a_test_run(build_output, framework):
         return ("Build check: **compiled**, but the suite has failing tests — "
                 "the failures are behaviour, not a build error"
                 f"{_test_split_suffix(build_output)}.\n")
@@ -218,7 +214,7 @@ def _build_check_line(build_passed: bool | None, build_output: str = "",
     # that completed and then took a signal tells us a great deal — the code
     # compiles and traps at runtime — and calling that inconclusive would send
     # a reviewer looking for a build problem that does not exist.
-    crash = _detect_test_process_crash(build_output)
+    crash = _diagnostics.detect_test_process_crash(build_output)
     if crash:
         return (f"Build check: **compiled, then crashed** — {crash}. The build "
                 f"succeeded, so this is a runtime defect, not a build error. "
@@ -434,7 +430,7 @@ def _run_tests_with_guard(spec_id, spec_dir, framework, test_strategy, *,
     }
     passed, output = test_runner.run_tests(spec_dir, framework=framework, **framework_opts)
     if passed:
-        ok, reason = _validate_test_output_structure(output, framework)
+        ok, reason = _diagnostics.validate_test_output_structure(output, framework)
         if not ok:
             logger.warning(fail_log, spec_id, reason)
             passed = False

@@ -432,9 +432,7 @@ ALLOW_UNREAD_FILE_MODIFICATION = (
 # Centipede spec does both and must not be blocked. A change-surface row is an
 # explicit declaration that an existing file is an output.
 # DEV-632: candidate derivation lives in the context stage
-# (coding_model_autonomous.context); these names stay for the callers and
-# tests that grew up on them.
-_declared_file_modifications = _context.declared_modifications
+# (coding_model_autonomous.context).
 
 
 def _unreadable_declared_modifications(
@@ -454,7 +452,7 @@ def _unreadable_declared_modifications(
     """
     import yaml as _yaml
 
-    paths = _declared_file_modifications(spec_md)
+    paths = _context.declared_modifications(spec_md)
     if not paths:
         return []
     try:

@@ -19,7 +19,6 @@ import pytest
 from coding_model_server.daemon import implementer_stage
 from coding_model_server.daemon import code_generation
 from coding_model_server.daemon import reviewer_stage
-from coding_model_server.daemon import build_feedback
 from coding_model_server.daemon import core
 from coding_model_autonomous.languages.swift import prechecks as sp
 from coding_model_autonomous.executor import ImplementerResult
@@ -221,13 +220,13 @@ def test_report_is_recognised_by_the_orchestrators_build_failure_detector():
     it exactly as it reads a real build log."""
     report = sp.run_swift_prechecks(
         [("A.swift", "struct Foo {}\n"), ("B.swift", "struct Foo {}\n")]).report()
-    # _detect_build_failure treats it as a genuine build failure...
-    reason = reviewer_stage._detect_build_failure(report, "swift_test", passed=False)
+    # detect_build_failure treats it as a genuine build failure...
+    reason = _diagnostics.detect_build_failure(report, "swift_test", passed=False)
     assert reason is not None and "invalid redeclaration of 'Foo'" in reason
     # ...and the persistence detector can extract the location-stripped message,
     # so a repeated pre-check failure escalates to the architect just like a
     # repeated compiler diagnostic does.
-    assert "invalid redeclaration of 'Foo'" in build_feedback._diagnostic_messages(report)
+    assert "invalid redeclaration of 'Foo'" in _diagnostics.diagnostic_messages(report)
 
 
 # ── orchestrator wiring: same channel, no Mac dispatch ───────────────────────
@@ -322,6 +321,7 @@ def test_clean_swift_still_dispatches_to_the_mac(db, impl_spec):
 # ── DEV-764: unqualified static members in instance context ──────────────────
 
 from coding_model_autonomous.languages.swift.prechecks import unqualified_static_member_references
+from coding_model_autonomous import diagnostics as _diagnostics
 
 
 def _static(files):

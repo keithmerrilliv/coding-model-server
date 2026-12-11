@@ -3,7 +3,7 @@
 Run 19's retry: the Mac was off, fetch_repo_files returned no files and one
 connection problem, nothing logged, edit mode disarmed itself, and
 deep_implementer began regenerating an 8.5K-line surface from priors. The
-fetch now raises RunnerOutageAtImplement transport-level failures BEFORE any
+fetch now raises RunnerOutage for transport-level failures BEFORE any
 model call, and the implement runner parks the task with retry_count intact.
 """
 from types import SimpleNamespace
@@ -11,11 +11,10 @@ from types import SimpleNamespace
 import pytest
 
 import coding_model_server.orchestrator_daemon as d
-from coding_model_server.daemon import implementer_stage
 from coding_model_server.daemon import build_check
 from coding_model_server.daemon import planning
 from coding_model_server.daemon import core
-from coding_model_autonomous import test_runner
+from coding_model_autonomous import context, test_runner
 from coding_model_autonomous.models import TaskStatus
 
 TABLE = """
@@ -70,7 +69,7 @@ class TestFetchRaisesOnOutage:
             test_runner, "fetch_repo_files",
             lambda repo, paths, base_ref="HEAD", timeout=30:
             ([], [TRANSPORT_PROBLEM]))
-        with pytest.raises(implementer_stage.RunnerOutageAtImplement):
+        with pytest.raises(context.RunnerOutage):
             _ctx_files(self._spec(), TABLE)
 
     def test_per_path_problems_degrade_soft(self, monkeypatch):

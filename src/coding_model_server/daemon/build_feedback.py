@@ -17,13 +17,11 @@ from coding_model_autonomous import diagnostics as _diagnostics
 logger = logging.getLogger("orchestrator")
 
 
-_diagnostic_messages = _diagnostics.diagnostic_messages
 
 
-BuildWarning = _diagnostics.BuildWarning
 
 
-def _format_build_warnings(warnings: "list[BuildWarning]") -> str:
+def _format_build_warnings(warnings: "list[_diagnostics.BuildWarning]") -> str:
     """One `path:line:col: message [#id]` bullet per warning."""
     return "\n".join(
         f"  - {w.located()}: {w.message}"
@@ -47,7 +45,7 @@ def _reemit_instruction(whole_file_text: str) -> str:
     return whole_file_text
 
 
-def _build_warning_feedback(warnings: "list[BuildWarning]") -> str:
+def _build_warning_feedback(warnings: "list[_diagnostics.BuildWarning]") -> str:
     """Implementer-facing note for a build that compiled but is not trustworthy.
 
     Careful not to repeat DEV-477's mistake in the other direction: this build
@@ -80,7 +78,7 @@ def _persistent_diagnostics(db, spec_id: str, current_notes: str,
     consecutive attempts had identical error SETS, yet `'mutating' is not
     valid on instance methods in classes` was present in four of five."""
     return _outcome.persistent_diagnostics(
-        db, spec_id, _diagnostic_messages(current_notes), lookback=lookback)
+        db, spec_id, _diagnostics.diagnostic_messages(current_notes), lookback=lookback)
 
 
 def _consecutive_identical_failures(db, spec_id: str, current_notes: str,
@@ -93,7 +91,7 @@ def _consecutive_identical_failures(db, spec_id: str, current_notes: str,
     selection is wrong, not the generation. See
     outcome.consecutive_same_diagnostics for ``already_recorded``."""
     return _outcome.consecutive_same_diagnostics(
-        db, spec_id, _diagnostic_messages(current_notes),
+        db, spec_id, _diagnostics.diagnostic_messages(current_notes),
         already_recorded=already_recorded)
 
 

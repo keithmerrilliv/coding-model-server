@@ -11,10 +11,10 @@ import logging
 
 from coding_model_server.daemon import execution
 from coding_model_server.daemon import architect_stage
-from coding_model_server.daemon import planning
 from coding_model_autonomous import test_strategy as ts
 from coding_model_autonomous.context import change_surface
 from coding_model_autonomous import context
+from coding_model_autonomous import context as _context
 
 PROSE = "# Spec\n\nJust prose. No table.\n"
 KEYWORD = "| Path | Action |\n|---|---|\n| `src/a.py` | modify — add x |\n| `tests/t.py` | new |\n"
@@ -58,7 +58,7 @@ class TestKind:
     def test_any_matches_the_pre_dev630_truthiness(self):
         for md in (PROSE, KEYWORD, RUN19, UNREAD):
             cs = change_surface(md)
-            assert cs.any == bool(planning._declared_file_modifications(md)
+            assert cs.any == bool(_context.declared_modifications(md)
                                   or context.change_surface_path_rows(md))
 
 

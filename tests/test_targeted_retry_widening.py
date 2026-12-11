@@ -23,6 +23,7 @@ from coding_model_server.daemon import build_feedback
 # tests record verdicts the way the pipeline does.
 
 from coding_model_autonomous import outcome as _outcome
+from coding_model_autonomous import diagnostics as _diagnostics
 
 
 def _reject(db, spec_id, notes, *, cls=None):
@@ -41,23 +42,23 @@ def test_same_defect_across_dispatches_has_one_identity():
          "error: cannot find 'World' in scope")
     b = ("/tmp/wt-2/Sources/World.swift:9:2: "
          "error: cannot find 'World' in scope")
-    assert build_feedback._diagnostic_messages(a) == build_feedback._diagnostic_messages(b)
+    assert _diagnostics.diagnostic_messages(a) == _diagnostics.diagnostic_messages(b)
 
 
 def test_ordering_does_not_change_the_identity():
     a = "x.swift:1:1: error: alpha\ny.swift:2:2: error: beta\n"
     b = "y.swift:9:9: error: beta\nx.swift:8:8: error: alpha\n"
-    assert build_feedback._diagnostic_messages(a) == build_feedback._diagnostic_messages(b)
+    assert _diagnostics.diagnostic_messages(a) == _diagnostics.diagnostic_messages(b)
 
 
 def test_different_defects_differ():
     a = "x.swift:1:1: error: cannot find 'World' in scope"
     b = "x.swift:1:1: error: cannot convert value of type 'Int'"
-    assert build_feedback._diagnostic_messages(a) != build_feedback._diagnostic_messages(b)
+    assert _diagnostics.diagnostic_messages(a) != _diagnostics.diagnostic_messages(b)
 
 
 def test_no_errors_gives_no_identity():
-    assert build_feedback._diagnostic_messages("all good") == set()
+    assert _diagnostics.diagnostic_messages("all good") == set()
 
 
 ERR_A = "T.swift:7:17: error: cannot find 'World' in scope"

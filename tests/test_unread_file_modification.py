@@ -22,6 +22,7 @@ import pytest
 
 from coding_model_server import orchestrator_daemon as od
 from coding_model_server.daemon import planning
+from coding_model_autonomous import context as _context
 
 
 class TestChangeSurfaceDetection:
@@ -51,12 +52,12 @@ existing SwiftPM package with the deterministic simulation core.
 """
 
     def test_modify_rows_are_found(self):
-        found = planning._declared_file_modifications(self.MODIFY_SPEC)
+        found = _context.declared_modifications(self.MODIFY_SPEC)
         assert "ElectricSheep/HallucinationEngine.swift" in found
         assert "ElectricSheep/ContentView.swift" in found
 
     def test_create_rows_are_not_flagged(self):
-        found = planning._declared_file_modifications(self.MODIFY_SPEC)
+        found = _context.declared_modifications(self.MODIFY_SPEC)
         assert not any("GenerationTaskController" in p for p in found)
         assert not any("GenerationCancellationTests" in p for p in found)
         assert len(found) == 2
@@ -65,18 +66,18 @@ existing SwiftPM package with the deterministic simulation core.
         """The false positive that would matter most: a naive search for
         "modify" blocks a working spec. Centipede has no change-surface table
         and its only "modify" is a negative constraint."""
-        assert planning._declared_file_modifications(self.GREENFIELD_SPEC) == []
+        assert _context.declared_modifications(self.GREENFIELD_SPEC) == []
 
     def test_header_row_is_not_a_path(self):
-        assert "Path" not in planning._declared_file_modifications(self.MODIFY_SPEC)
+        assert "Path" not in _context.declared_modifications(self.MODIFY_SPEC)
 
     def test_empty_spec(self):
-        assert planning._declared_file_modifications("") == []
+        assert _context.declared_modifications("") == []
 
     @pytest.mark.parametrize("action", ["modify", "Modify", "modified", "**modify**"])
     def test_action_spellings(self, action):
         md = f"| Path | Action |\n|---|---|\n| `a/b.swift` | {action} (line 1) |\n"
-        assert planning._declared_file_modifications(md) == ["a/b.swift"]
+        assert _context.declared_modifications(md) == ["a/b.swift"]
 
 
 class TestGuardIsWiredIntoTheGate:

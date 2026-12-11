@@ -23,6 +23,7 @@ from coding_model_server.daemon import code_generation
 from coding_model_server.daemon import reviewer_stage
 from coding_model_server.daemon import core
 from coding_model_autonomous.models import GateStatus, SpecStatus
+from coding_model_autonomous import diagnostics as _diagnostics
 
 # A real swift-testing summary and a real XCTest summary.
 SWIFT_TESTING_FAIL = (
@@ -95,17 +96,17 @@ def test_pytest_without_a_summary_is_inconclusive():
 def test_observation_never_guesses_on_swift():
     """Swift patterns are unvalidated against a real green run, so absence of
     a match must mean 'no evidence', never 'assume it ran'."""
-    assert reviewer_stage._observed_a_test_run(SWIFT_TESTING_FAIL, "swift_test") is True
-    assert reviewer_stage._observed_a_test_run(XCTEST_FAIL, "swift_test") is True
-    assert reviewer_stage._observed_a_test_run(REAL_BUILD_FAILURE, "swift_test") is False
-    assert reviewer_stage._observed_a_test_run(DISPATCH_FAILURE, "swift_test") is False
+    assert _diagnostics.observed_a_test_run(SWIFT_TESTING_FAIL, "swift_test") is True
+    assert _diagnostics.observed_a_test_run(XCTEST_FAIL, "swift_test") is True
+    assert _diagnostics.observed_a_test_run(REAL_BUILD_FAILURE, "swift_test") is False
+    assert _diagnostics.observed_a_test_run(DISPATCH_FAILURE, "swift_test") is False
 
 
 def test_the_guard_itself_is_untouched():
-    """_observed_a_test_run must not have tightened the anti-hallucination
+    """observed_a_test_run must not have tightened the anti-hallucination
     guard — that one gates control flow, and a false negative there fails a
     genuinely passing suite."""
-    ok, _ = reviewer_stage._validate_test_output_structure(REAL_BUILD_FAILURE, "swift_test")
+    ok, _ = _diagnostics.validate_test_output_structure(REAL_BUILD_FAILURE, "swift_test")
     assert ok is True
 
 
@@ -206,7 +207,7 @@ def test_every_recorded_run4_build_failure_is_correctly_classified():
             continue
         seen += 1
         text = f.read_text()
-        assert reviewer_stage._detect_build_failure(text, "swift_test", False) is not None
+        assert _diagnostics.detect_build_failure(text, "swift_test", False) is not None
         assert "**compiled**" not in reviewer_stage._build_check_line(False, text, "swift_test")
     assert seen >= 2, f"expected several recorded failures, saw {seen}"
 
@@ -224,9 +225,9 @@ Test case 'GPULayoutTests/size()' passed on 'My Mac - ElectricSheep (1713)' (1.5
 
 
 def test_xcodebuild_parallel_output_counts_as_an_observed_run():
-    assert reviewer_stage._observed_a_test_run(XCODEBUILD_PARALLEL_FAIL, "xcodebuild_test") is True
-    assert reviewer_stage._observed_a_test_run("** TEST SUCCEEDED **\n", "xcodebuild_test") is True
-    assert reviewer_stage._observed_a_test_run(REAL_BUILD_FAILURE, "xcodebuild_test") is False
+    assert _diagnostics.observed_a_test_run(XCODEBUILD_PARALLEL_FAIL, "xcodebuild_test") is True
+    assert _diagnostics.observed_a_test_run("** TEST SUCCEEDED **\n", "xcodebuild_test") is True
+    assert _diagnostics.observed_a_test_run(REAL_BUILD_FAILURE, "xcodebuild_test") is False
 
 
 def test_xcodebuild_parallel_red_suite_is_reported_as_compiled_not_inconclusive():
