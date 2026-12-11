@@ -1041,3 +1041,41 @@ def run_swift_prechecks(
     # DEV-784: only when the spec's test_strategy declares the target's default.
     violations += nonisolated_closure_calls_isolated_method(generated_files, default_isolation)
     return SwiftPrecheckResult(violations=violations)
+
+
+# xcodebuild compiles the app target first and cancels testing when it fails,
+# so the test target's sources are never handed to the compiler: 31 of the 41
+# archived xcodebuild failures with located errors stopped there. A retry that
+# fixes the one reported error then meets the test file's errors for the first
+# time (spec_3521ed7e retry 1: one app-target error reported, five calls to a
+# non-existent `assertFalse` in the test file not reported).
+_XCODE_TEST_SOURCE_COMPILED_RE = re.compile(
+    r"^SwiftCompile normal \S+ (?!Compiling).*Tests/[^ ]+\.swift \(in target '\w+Tests'",
+    re.M)
+
+
+def _is_test_source(path: str) -> bool:
+    parts = path.replace("\\", "/").split("/")
+    return path.endswith(".swift") and any(
+        part.endswith("Tests") for part in parts[:-1])
+
+
+def uncompiled_test_files(build_output: str, framework: str,
+                          artifact_paths: "list[str]",
+                          cited_paths: "list[str]") -> "list[str]":
+    """The attempt's test files a failed xcodebuild run never compiled.
+
+    Only for `xcodebuild_test`, where the stop is visible in the log: no
+    located diagnostic names a test file (*cited_paths* are the files the
+    located diagnostics do name) and no test source reached SwiftCompile.
+    SwiftPM prints nothing that separates "not reached" from "compiled
+    clean", so a `swift_test` build reports none.
+    """
+    if str(framework or "").lower() != "xcodebuild_test":
+        return []
+    tests = [p for p in artifact_paths if _is_test_source(p)]
+    if not tests or any(_is_test_source(p) for p in cited_paths):
+        return []
+    if _XCODE_TEST_SOURCE_COMPILED_RE.search(build_output or ""):
+        return []
+    return tests

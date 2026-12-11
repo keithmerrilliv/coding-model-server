@@ -365,7 +365,8 @@ class BuildCheck:
 
 
 def _pre_gate_build_check(db: Database, spec: Spec, task, spec_dir: Path,
-                          files: list, protected_files) -> BuildCheck:
+                          files: list, protected_files, *,
+                          after_compile_fix: bool = False) -> BuildCheck:
     # DEV-429: build the code before asking a human to review it. A gate that
     # opens on code which cannot compile spends the expensive resource (the
     # reviewer) on something the free one (the compiler) already decided. The
@@ -448,6 +449,10 @@ def _pre_gate_build_check(db: Database, spec: Spec, task, spec_dir: Path,
                              "test_process_crashed":
                                  _diagnostics.detect_test_process_crash(build_output),
                              "retry": task.retry_count}
+            if after_compile_fix:
+                # The attempt's second build, on the files its compile-fix
+                # turn re-emitted: a query can tell the two apart.
+                build_payload["after_compile_fix"] = True
             # DEV-675: which results were the spec's own tests and which
             # were the repository's, so "the suite passed" is a count the
             # gate and the event both carry.

@@ -212,6 +212,7 @@ markers) gets re-asked rather than failing the spec:
 | `AUTONOMOUS_SPEND_CEILING_TOKENS` | unset | Default ceiling on a spec's total prompt plus completion tokens (DEV-973). Reaching it opens a `spend_ceiling` gate before the next task starts. Unset means no default. A ceiling set on the spec (`coding-model-autonomous ceiling <spec> --tokens N`) wins over this. |
 | `AUTONOMOUS_SPEND_CEILING_MODEL_MINUTES` | unset | The same, in minutes of model time. Time waiting at a gate is not counted. |
 | `AUTONOMOUS_FOLLOW_UP_FILES` | `2` |
+| `AUTONOMOUS_COMPILE_FIX_FILES` | `2` | The compile-fix turn (DEV-1046). When an attempt's build fails on errors the compiler located in files the attempt wrote, each cited file is shown back to the same agent with the diagnostics and asked for again whole, and the build runs a second time before the attempt is charged. This is the most files one attempt may be asked to fix; more cited files than that, or none, and the attempt is charged as before. `0` turns the turn off. Not used in manifest mode. |
 
 **Daemon and storage**
 

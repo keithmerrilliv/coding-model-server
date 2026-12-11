@@ -18,7 +18,7 @@ from coding_model_autonomous import (
 )
 from coding_model_autonomous.models import Spec
 from coding_model_autonomous import (
-    apply_edits, citations, settings, test_runner,
+    apply_edits, citations, languages, settings, test_runner,
 )
 from coding_model_autonomous.retry_policy import (
     _clean_spec_dir_for_retry,
@@ -367,6 +367,19 @@ def _run_implementer(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa:
                                   protected_files)
     if check.requeued:
         return
+    if check.reason is not None:
+        fixed = _compile_fix_turn(
+            db, spec, task, spec_dir, spec_md, design_md, list(result.files),
+            check, agent_event_fields(tally).get("agent") or chosen_agent,
+            clarifications, tally, protected_files)
+        if fixed is not None:
+            result.files, more_outcomes = fixed
+            write_outcomes = list(write_outcomes) + list(more_outcomes)
+            check = build_check._pre_gate_build_check(
+                db, spec, task, spec_dir, result.files, protected_files,
+                after_compile_fix=True)
+            if check.requeued:
+                return
     build_reason, build_output, build_passed = (check.reason, check.output,
                                                 check.passed)
     build_framework, blocking_warnings = check.framework, check.blocking_warnings
@@ -558,9 +571,38 @@ def _build_failure_feedback(build_output: str, build_reason: str,
         f"to review yet. First compiler diagnostic:\n\n"
         f"    {headline}\n\n"
         f"{_diagnostic_completeness_note(clean)}"
+        f"{_uncompiled_tests_note(clean, framework, artifact_paths, cited)}"
         f"{citations.render_cited_diagnostics(cited, repair=False)}"
         f"{build_feedback._reemit_instruction('Fix every diagnostic below and re-emit ALL files.')}\n\n"
         f"```\n{actionable}\n```\n"
+    )
+
+
+def _uncompiled_tests_note(output: str, framework: str,
+                           artifact_paths: "list[str]", cited: list) -> str:
+    """Say which of the attempt's test files the failed build never compiled.
+
+    The errors listed are then only the first layer: fixing them and nothing
+    else spends the next attempt discovering what the test files hold.
+    """
+    pack = languages.pack_for_framework(framework)
+    if pack is None:
+        return ""
+    unchecked = pack.uncompiled_test_files(
+        output, framework, list(artifact_paths),
+        [d.artifact for d in cited if d.artifact])
+    if not unchecked:
+        return ""
+    listed = "".join(f"  - `{p}`\n" for p in unchecked)
+    return (
+        "⚠ **TEST FILES NOT COMPILED** — the build stopped before the test "
+        "target, so the compiler has not looked at:\n\n"
+        f"{listed}\n"
+        "The diagnostics below are therefore not the whole list. Before "
+        "re-emitting, re-read each of these files against the same rules the "
+        "diagnostics name (throwing calls need `try`, actor isolation, only "
+        "assertion functions the test framework really provides), and fix "
+        "what you find there too.\n\n"
     )
 
 
@@ -814,6 +856,8 @@ def _follow_up_files(db: Database, spec: Spec, task, spec_md: str,
                      clarifications: list, rejection_notes: "str | None",
                      tally: "dict | None", *, whole_file: bool = False,
                      bases: "dict[str, str] | None" = None,
+                     own_output: "dict[str, str] | None" = None,
+                     limit: "int | None" = None,
                      ) -> "list[tuple[str, str]]":
     """Ask for files a single-call attempt still needs, one short call each.
 
@@ -827,6 +871,9 @@ def _follow_up_files(db: Database, spec: Spec, task, spec_md: str,
     ``whole_file`` asks for an existing file whole (its edit blocks have
     just failed to apply); ``bases`` adds content the edits were anchored
     on that the repository does not have (a previous attempt's new file).
+    ``own_output`` is what this attempt itself wrote at a path: it is shown
+    in place of the repository's version, because the compiler's line numbers
+    are into it (the compile-fix turn). ``limit`` replaces ``FOLLOW_UP_FILES``.
     Returns the ``(path, content)`` pairs that came back. Stops at the
     first file that does not: the attempt is then charged as it would have
     been, so a second call for a later file would be wasted.
@@ -846,14 +893,16 @@ def _follow_up_files(db: Database, spec: Spec, task, spec_md: str,
         # Only for a path the repository does not have: an existing file was
         # shown to the model as it stands at base_ref, and is asked for so.
         existing.setdefault(base_path, base)
+    existing.update(own_output or {})
+    limit = settings.FOLLOW_UP_FILES if limit is None else limit
     names = list(dict.fromkeys(list(planned) + [p for p, _ in written] + list(paths)))
     entries = [ManifestEntry(path=p, purpose="declared by the approved plan's "
                              "implement phase", exports="") for p in names]
     by_path = {e.path: e for e in entries}
     conditions = core._approved_gate_conditions(db, spec.id, GateType.DESIGN_APPROVAL)
     got: "list[tuple[str, str]]" = []
-    for path in paths[:settings.FOLLOW_UP_FILES]:
-        if path in unknown:
+    for path in paths[:limit]:
+        if path in unknown and path not in (own_output or {}):
             # Whether it exists is not known, so neither form can be asked for.
             break
         try:
@@ -871,9 +920,96 @@ def _follow_up_files(db: Database, spec: Spec, task, spec_md: str,
             break
         got.append((path, content))
     logger.info("spec %s: follow-up asked for %d file(s), %d supplied: %s",
-                spec.id, min(len(paths), settings.FOLLOW_UP_FILES), len(got),
+                spec.id, min(len(paths), limit), len(got),
                 ", ".join(p for p, _ in got) or "none")
     return got
+
+
+_COMPILE_FIX_PREAMBLE = (
+    "## Compile-fix turn\n\n"
+    "The file shown below as the existing content of `{path}` is the version "
+    "YOU wrote a moment ago in this attempt. It was built, and the build "
+    "failed. The compiler's diagnostics follow; the line numbers are into "
+    "that version.\n\n"
+    "Re-emit this ONE file, complete, with every diagnostic that names it "
+    "fixed. Change nothing the diagnostics do not require: the rest of the "
+    "file, and the other files of this attempt, stay as they are.\n\n"
+)
+
+
+def _compile_fix_turn(db: Database, spec: Spec, task, spec_dir, spec_md: str,
+                      design_md: str, files: "list[tuple[str, str]]",
+                      check, agent: "str | None", clarifications: list,
+                      tally: "dict | None", protected_files,
+                      ) -> "tuple[list, list] | None":
+    """One more turn for an attempt whose build failed in its own files.
+
+    Each file the compiler located an error in is shown back to the agent
+    that wrote it, with the same feedback a retry would get, and asked for
+    again whole. Returns ``(files, write_outcomes)`` for the attempt to carry
+    on with (the caller builds it a second time), or None when the attempt
+    is charged as before:
+
+    * the build's errors name no file this attempt wrote, or more files than
+      ``COMPILE_FIX_FILES`` (that is a regeneration, which is what a retry is);
+    * the failure is the sandbox's, not the code's;
+    * a cited file did not come back, or came back unchanged.
+
+    Not in manifest mode, whose per-file calls already retry on their own
+    output.
+    """
+    if settings.COMPILE_FIX_FILES <= 0 or (spec_dir / "manifest.json").is_file():
+        return None
+    framework = check.framework
+    provisioning = classify_test_run(
+        check.output, role="implementer", passed=False,
+        build_reason=check.reason, unreachable=False,
+        packages=core._repo_packages_for_spec(spec))
+    if provisioning is not None and \
+            provisioning.cls is FailureClass.SANDBOX_PROVISIONING:
+        return None
+    by_path = dict(files)
+    clean = _diagnostics.ANSI_SGR_RE.sub("", check.output or "")
+    cited = _diagnostics.located_diagnostics(clean, list(by_path))
+    protected = {p for p, _ in (protected_files or [])}
+    paths = list(dict.fromkeys(
+        d.artifact for d in cited if d.artifact and d.artifact not in protected))
+    if not paths or len(paths) > settings.COMPILE_FIX_FILES:
+        common._anomaly(db, spec, task, "implementer", anomaly="compile_fix_turn",
+                        asked=[], supplied=[], cited_files=len(paths),
+                        diagnostics=len(cited), retry=task.retry_count,
+                        skipped="no cited file" if not paths else "too many files")
+        return None
+    feedback = _build_failure_feedback(clean, check.reason, framework, list(by_path))
+    got: "list[tuple[str, str]]" = []
+    for path in paths:
+        one = _follow_up_files(
+            db, spec, task, spec_md, design_md, [path],
+            [(p, c) for p, c in files if p != path], agent, clarifications,
+            _COMPILE_FIX_PREAMBLE.format(path=path) + feedback, tally,
+            whole_file=True, own_output={path: by_path[path]}, limit=1)
+        if not one or one[0][1].strip() == by_path[path].strip():
+            break
+        got.extend(one)
+    common._anomaly(db, spec, task, "implementer", anomaly="compile_fix_turn",
+                    asked=paths, supplied=[p for p, _ in got],
+                    cited_files=len(paths), diagnostics=len(cited),
+                    retry=task.retry_count)
+    if len(got) != len(paths):
+        return None
+    got = build_check._normalize_generated_files(
+        db, spec, task, got, "implementer", protected_files=protected_files)
+    landed, outcomes = core._write_role_files(
+        db, spec, task, spec_dir, got, role="implementer")
+    if {p for p, _ in landed} != set(paths):
+        # The ledger refused or renamed one: the workspace no longer holds
+        # the attempt the model was shown, so it is not built again.
+        return None
+    fixed = dict(landed)
+    logger.info("spec %s: build failed on %d located diagnostic(s) in %s; "
+                "compile-fix turn re-emitted %s and the build runs again",
+                spec.id, len(cited), ", ".join(paths), ", ".join(fixed))
+    return [(p, fixed.get(p, c)) for p, c in files], outcomes
 
 
 # Why an edit set did not apply, for the reasons a whole-file follow-up can

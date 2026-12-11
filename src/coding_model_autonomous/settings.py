@@ -361,6 +361,16 @@ PER_FILE_PARSE_RETRIES = int(os.getenv("AUTONOMOUS_PER_FILE_PARSE_RETRIES", "2")
 CARRY_CITED_OUTPUTS = os.getenv("AUTONOMOUS_CARRY_CITED_OUTPUTS", "1").strip().lower() not in ("0", "false", "no", "off")
 FOLLOW_UP_FILES = int(os.getenv("AUTONOMOUS_FOLLOW_UP_FILES", "2"))
 
+# An attempt whose build fails on errors the compiler located in its own files
+# gets one more turn before it is charged: each cited file is shown back with
+# the compiler's words and asked for again, and the build is run a second
+# time. A retry costs a whole regeneration by a rotated model that never saw
+# this attempt's code; the errors a compiler states plainly (a missing `try`,
+# a main-actor hop, a wrong pointer type) do not need one.
+# COMPILE_FIX_FILES: how many cited files one attempt may be asked to fix.
+# 0 turns the turn off.
+COMPILE_FIX_FILES = int(os.getenv("AUTONOMOUS_COMPILE_FIX_FILES", "2"))
+
 # DEV-604: a large existing file cannot be faithfully re-emitted whole inside
 # PER_FILE_MAX_TOKENS — runs 18 and 19 shipped fragments (33 of 117 lines;
 # 43 of 5,804) exactly this way. When a manifest entry already exists, edit

@@ -805,6 +805,25 @@ short of one file is cheaper to finish than to regenerate:
   (`AUTONOMOUS_MANIFEST_WHOLE_FILE_MAX_CHARS`) and a placeholder or
   mislabelled path are charged as before.
 
+A third assist comes after the build check. **An attempt whose build fails on
+errors the compiler located in files it wrote gets one compile-fix turn**
+before it is charged. Each cited file (at most `AUTONOMOUS_COMPILE_FIX_FILES`)
+is shown back to the agent that wrote it, as it wrote it, with the same
+feedback a retry would get, and asked for again whole; the attempt is then
+built a second time and that build is the verdict. A retry regenerates every
+file with a rotated model that never saw the failing code, which is a poor
+answer to a missing `try`. The turn is not taken when the errors name no file
+of the attempt, name more files than the limit, or are the sandbox's; a cited
+file that comes back unchanged or not at all ends it. The first build's
+`test_ran` event stays in the store and the second carries
+`after_compile_fix`; the `compile_fix_turn` anomaly records what was asked
+for and supplied.
+
+When an `xcodebuild_test` build stops in the app target, no test source is
+compiled, so the diagnostics are the first layer only. The feedback then
+names the attempt's test files as **not compiled** and asks for them to be
+re-read against the same rules.
+
 Manifest mode keeps DEV-106's own verification, which checks the *architect's*
 file list and can restore a dropped file from a retry snapshot; it detects
 itself by `manifest.json` and the DEV-645 check stands aside on the same
