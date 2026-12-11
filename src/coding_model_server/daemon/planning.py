@@ -624,6 +624,28 @@ def _spec_context(
     return ctx
 
 
+def _project_fact_file(repo: str, path: str, base_ref: str) -> "str | None":
+    """One repository file, read to learn a FACT about the target (DEV-1047).
+
+    The second door to the runner's read path, beside `_spec_context`, and
+    deliberately not the same one. What comes through `_spec_context` is
+    context: it is persisted in context.json and served to a role as an
+    editable or protected file. A project file read to answer "is this target
+    default-isolated to the main actor?" must be neither, or the implementer
+    is handed a 2,000-line project.pbxproj to edit. So the caller gets the
+    text and nothing is recorded.
+
+    None when the file does not read, whatever the reason: the caller decides
+    nothing from a file it did not see.
+    """
+    try:
+        files, _problems = test_runner.fetch_repo_files(
+            repo, [path], base_ref=base_ref, timeout=10)
+    except Exception:
+        return None
+    return files[0][1] if files else None
+
+
 def _protected_files_soft(db: Database, spec: Spec, spec_md: str, *,
                           role: str) -> list[tuple[str, str]]:
     """Protected files for callers that run AFTER a role's output exists —
