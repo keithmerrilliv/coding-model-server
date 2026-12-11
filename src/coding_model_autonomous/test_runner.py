@@ -1974,6 +1974,7 @@ def fetch_repo_files(
             files.append((path, content))
     state = data.get("ref_state")
     if isinstance(state, dict):
+        state = _judged_against_local_delivery(repo, base_ref, state)
         if ref_state is not None:
             ref_state.update(state)
             ref_state.setdefault("source", "runner")
@@ -1993,6 +1994,94 @@ def fetch_repo_files(
                 str((state or {}).get("local_sha") or "?")[:12] if isinstance(state, dict) else "?",
                 len(paths), len(files), len(problems))
     return files, problems
+
+
+def _local_delivery_repository(repo: str) -> "Path | None":
+    """The repository's delivery remote when that is a directory on this host,
+    else None (a GitHub URL, an unset remote, a path that is not there)."""
+    from . import delivery          # delivery does not import this module
+    url = delivery.delivery_remotes().get(repo) or ""
+    if url.startswith("file://"):
+        url = url[len("file://"):]
+    if not url.startswith("/"):
+        return None
+    path = Path(url)
+    return path if path.is_dir() else None
+
+
+def _git_in(repository: Path, *args: str) -> "subprocess.CompletedProcess[str]":
+    return subprocess.run(["git", "--git-dir", str(repository), *args],
+                          capture_output=True, text=True, timeout=10, check=False)
+
+
+def _judged_against_local_delivery(repo: str, base_ref: str, state: dict) -> dict:
+    """*state* as the runner reported it, or re-judged against the repository's
+    local delivery remote when it has one (DEV-1024).
+
+    The runner compares its clone with the clone's `origin`. For a repository
+    that delivers to a bare repository on this host, `origin` is somewhere
+    else: the client's GitHub, which is held back on purpose until the
+    operator pushes. There the runner's "NOT origin/<ref>" is true of every
+    read and says the opposite of what matters, since the clone is ahead. The
+    reference that answers "is this clone current?" is the delivery
+    repository, so the clone is judged against that:
+
+    * the same commit: in sync;
+    * the clone is an ancestor of the delivery branch: behind, which is the
+      DEV-701 case and still a warning;
+    * the clone is ahead of the delivery branch, or at a commit the delivery
+      repository has never received: current, with a note saying which;
+    * both hold commits the other lacks: not in sync.
+
+    Anything that cannot be read leaves the runner's answer alone. Never
+    raises: this is telemetry riding on a read.
+    """
+    local = state.get("local_sha")
+    if not local:
+        return state
+    try:
+        repository = _local_delivery_repository(repo)
+        if repository is None:
+            return state
+        found = _git_in(repository, "rev-parse", "--verify", "--quiet",
+                        f"refs/heads/{base_ref}^{{commit}}")
+        reference = found.stdout.strip()
+        if found.returncode != 0 or not reference:
+            return state
+        judged = {**state, "remote": str(repository), "remote_sha": reference}
+        if reference == local:
+            return {**judged, "in_sync": True, "note": None}
+
+        def is_ancestor(older: str, newer: str) -> bool:
+            return _git_in(repository, "merge-base", "--is-ancestor",
+                           older, newer).returncode == 0
+
+        known = _git_in(repository, "cat-file", "-e", f"{local}^{{commit}}").returncode == 0
+        if known and is_ancestor(local, reference):
+            return {**judged, "in_sync": False, "note": (
+                f"this clone's {base_ref} is BEHIND the delivery repository "
+                f"{repository}: it is serving {local[:12]} while the delivery "
+                f"branch is at {reference[:12]}; every file read here predates "
+                f"whatever was delivered since")}
+        if not known:
+            # A commit the delivery repository has never received cannot be
+            # one it has moved past.
+            return {**judged, "in_sync": True, "note": (
+                f"this clone's {base_ref} ({local[:12]}) is a commit the "
+                f"delivery repository {repository} does not hold; it is not "
+                f"behind its branch ({reference[:12]})")}
+        if is_ancestor(reference, local):
+            return {**judged, "in_sync": True, "note": (
+                f"this clone's {base_ref} ({local[:12]}) is ahead of the "
+                f"delivery repository {repository} ({reference[:12]})")}
+        return {**judged, "in_sync": False, "note": (
+            f"this clone's {base_ref} ({local[:12]}) and the delivery "
+            f"repository {repository} ({reference[:12]}) have each moved "
+            f"without the other")}
+    except Exception as exc:
+        logger.info("read_files: repo=%s could not be compared with its "
+                    "delivery repository (%s); keeping the runner's answer", repo, exc)
+        return state
 
 
 def problems_indicate_runner_outage(
