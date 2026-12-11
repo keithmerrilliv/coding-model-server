@@ -85,11 +85,23 @@ def ceiling_for(db, spec_id: str, *, tier_default: Optional[dict] = None) -> Cei
     return env_ceiling() or ceiling_from_mapping(tier_default, "tier default")
 
 
-def set_ceiling(db, spec_id: str, ceiling: Ceiling, by: "tuple[str, str]", reason: str = "") -> None:
-    db.record_event(
-        EventKind.SPEND_CEILING_SET, spec_id=spec_id,
-        payload={"tokens": ceiling.tokens, "model_minutes": ceiling.model_minutes,
-                 "by": {"kind": by[0], "name": by[1]}, "reason": reason})
+def set_ceiling(db, spec_id: str, ceiling: Ceiling, by: "tuple[str, str]", reason: str = "",
+                gate_id: "str | None" = None) -> None:
+    """Record the spec's ceiling. *gate_id* names the spend-ceiling gate whose
+    approval this raise answers, so the approval is applied exactly once
+    (``raised_by_gate``) while the gate keeps the answer it was given."""
+    payload = {"tokens": ceiling.tokens, "model_minutes": ceiling.model_minutes,
+               "by": {"kind": by[0], "name": by[1]}, "reason": reason}
+    if gate_id:
+        payload["gate_id"] = gate_id
+    db.record_event(EventKind.SPEND_CEILING_SET, spec_id=spec_id, payload=payload)
+
+
+def raised_by_gate(db, spec_id: str, gate_id: str) -> bool:
+    """Whether the ceiling has already been raised on this gate's approval."""
+    events = db.list_events_by_kind(spec_id=spec_id, kind=EventKind.SPEND_CEILING_SET,
+                                    limit=1000)
+    return any((e.payload or {}).get("gate_id") == gate_id for e in events)
 
 
 def crossed(spend: Spend, ceiling: Ceiling) -> Optional[str]:

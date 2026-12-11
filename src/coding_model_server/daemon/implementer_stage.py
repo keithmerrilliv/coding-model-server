@@ -281,6 +281,33 @@ def _run_implementer(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa:
     # dropped one dooms the test loop to ERR_MODULE_NOT_FOUND forever
     # (DEV-106). Restore what the snapshots have; flag the rest loudly.
     restored, still_missing = code_generation._verify_manifest_workspace(db, spec, task, spec_dir)
+    if still_missing:
+        # DEV-897: a declared file that no call produced and no snapshot has
+        # is the same verdict in manifest mode as in single-call mode. It used
+        # to be a warning on the code-review gate: spec_0c2093f3's per-file
+        # call for one file was truncated, the log said "MISSING ...
+        # unrecoverable", and the attempt went to a human with the file
+        # absent. A truncation is ours, so it is a no-verdict; anything else
+        # is the model's answer, charged and rotated.
+        if tally.get("truncated"):
+            logger.warning(
+                "spec %s: %d manifest file(s) missing after a per-file call "
+                "was TRUNCATED (agent=%s): %s; no-verdict, not charged",
+                spec.id, len(still_missing), tally.get("agent", "?"),
+                ", ".join(still_missing))
+            core._dispose(db, spec, task, Failure(
+                FailureClass.TRUNCATED, "implementer", "model_call",
+                f"finish_reason=length in a per-file call "
+                f"(agent={tally.get('agent', '?')}); "
+                f"{len(still_missing)} manifest file(s) were not produced: "
+                + ", ".join(still_missing), rotate=True,
+                extra={"agent": tally.get("agent"),
+                       "max_tokens": tally.get("max_tokens"),
+                       "missing": still_missing}))
+            return
+        _route_missing_planned_outputs(db, spec, task, spec_md, still_missing,
+                                       result.marker_anomalies, spec_dir=spec_dir)
+        return
 
     # DEV-645: single-call mode's equivalent of the check above. Placed with
     # it, after the write so the ledger still records what this attempt did
@@ -452,11 +479,19 @@ def _run_implementer(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa:
         # MAX_RETRIES forever — each pass costs a full generation plus a runner
         # dispatch, and the spec can never reach the synthesis escape hatch
         # that exists precisely for "every attempt failed differently".
+        # DEV-819: the failure carries its first located diagnostic, so its
+        # invariant key is that diagnostic's file and message. Without it the
+        # key falls back to the detail's first line, which on swift_test is
+        # the bare "SwiftCompile ... failed": two unrelated errors in one file
+        # then look like the same failure and end the rotation early.
+        first = next(iter(_diagnostics.located_diagnostics(build_output or "")),
+                     None) if build_reason is not None else None
         core._dispose(db, spec, task, Failure(
             FailureClass.BUILD_FAILURE, "implementer", "build_check",
             build_reason if build_reason is not None else
             f"{len(blocking_warnings)} blocking warning(s)",
             feedback=feedback,
+            located=(first.path, first.message) if first else None,
             extra={"warnings": len(blocking_warnings)}))
         return
 
@@ -492,14 +527,6 @@ def _run_implementer(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa:
         file_list += "\n" + "\n".join(
             f"- `{p}` (restored from a prior attempt's snapshot — not "
             f"regenerated this round)" for p in restored)
-    missing_block = ""
-    if still_missing:
-        missing_block = (
-            "\n\n⚠ **MANIFEST FILES MISSING FROM THE WORKSPACE** — the "
-            "implementer never produced these declared files and no snapshot "
-            "has them; tests that import them can only fail:\n\n"
-            + "\n".join(f"- `{p}`" for p in still_missing) + "\n"
-        )
     # DEV-478: give the reviewer the runner's own words, not just a verdict.
     # Without this the gate says "the suite has failing tests" and names none
     # of them, and the only other copy is the artifact written above.
@@ -538,7 +565,7 @@ def _run_implementer(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa:
             f"{reviewer_stage._build_check_line(build_passed, build_output, build_framework)}"
             f"{reviewer_stage._test_delta_line(spec_dir, result.files, build_framework, spec_md)}\n"
             f"The implementer produced the following files:\n\n{file_list}\n"
-            f"{missing_block}{protected_block}{tolerant_block}{ledger_block}{build_excerpt}\n"
+            f"{protected_block}{tolerant_block}{ledger_block}{build_excerpt}\n"
             f"Approve to proceed to testing, or reject with notes.\n"
         ),
     )
@@ -616,7 +643,7 @@ def _diagnostic_completeness_note(output: str) -> str:
     bare = _diagnostics.unattributed_errors(output)
     if not bare:
         return ""
-    has_located = bool(_diagnostics.ATTRIBUTED_ERROR_RE.search(output))
+    has_located = bool(_diagnostics.located_diagnostics(output))
     lines = "".join(f"  - {m}\n" for m in bare)
     note = (
         "⚠ **INCOMPLETE DIAGNOSTICS** — the build reported "
