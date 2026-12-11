@@ -124,14 +124,41 @@ class TestTheStop:
         execution._process_executing(db, spec)
 
         assert len(started) == 1
-        assert db.get_gate(gate.id).status is GateStatus.CANCELLED  # consumed
+        # DEV-1055: the gate keeps the answer it was given.
+        assert db.get_gate(gate.id).status is GateStatus.APPROVED
         assert spend_gate.ceiling_of(db, spec.id).tokens == 5000
         # And the new ceiling stops it again when reached.
         _call(db, spec, prompt=4000)
         execution._process_executing(db, spec)
         assert len(started) == 1
-        assert [g.status for g in _ceiling_gates(db, spec)] == [GateStatus.CANCELLED,
+        assert [g.status for g in _ceiling_gates(db, spec)] == [GateStatus.APPROVED,
                                                                GateStatus.PENDING]
+
+    def test_an_approval_is_applied_once_across_passes_and_restarts(self, db, running, monkeypatch):
+        """Without notes a raise adds the ceiling's own size on top of what is
+        spent, so applying one approval twice would raise it twice."""
+        spec, _ = running
+        monkeypatch.setattr(execution, "_start_task", lambda *a: None)
+        spend.set_ceiling(db, spec.id, spend.Ceiling(tokens=1000), ("human", "keith"))
+        _call(db, spec, prompt=1100)
+        execution._process_executing(db, spec)
+        (gate,) = _ceiling_gates(db, spec)
+        db.respond_to_gate(gate.id, "approved", responded_by=("human", "keith"))
+
+        execution._process_executing(db, spec)
+        first = spend_gate.ceiling_of(db, spec.id).tokens
+        _call(db, spec, prompt=100)                 # more spend, still under it
+        for _ in range(3):                          # later passes; a restart reads the same store
+            assert spend_gate.blocked(db, spec) is False
+
+        assert spend_gate.ceiling_of(db, spec.id).tokens == first == 2100
+        raises = [e for e in db.list_events_by_kind(
+            spec_id=spec.id, kind=EventKind.SPEND_CEILING_SET, limit=50)
+            if (e.payload or {}).get("gate_id") == gate.id]
+        assert len(raises) == 1
+        answers = [e for e in db.list_events_by_kind(
+            spec_id=spec.id, kind=EventKind.GATE_RESPONDED, limit=50) if e.gate_id == gate.id]
+        assert [(e.payload or {}).get("decision") for e in answers] == ["approved"]
 
     def test_rejecting_cancels_the_spec(self, db, running, monkeypatch):
         spec, task = running
@@ -144,6 +171,8 @@ class TestTheStop:
         execution._process_executing(db, spec)
         assert db.get_spec(spec.id).status is SpecStatus.CANCELLED
         assert db.get_task(task.id).status is TaskStatus.SKIPPED
+        assert db.get_gate(gate.id).status is GateStatus.REJECTED    # DEV-1055
+        assert spend_gate.blocked(db, spec) is True                  # and stays ended
 
     def test_the_tier_default_applies_only_while_the_policy_may_answer(self, db, running, monkeypatch):
         spec, _ = running
