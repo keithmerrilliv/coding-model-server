@@ -453,10 +453,13 @@ def _gate_rejection(task, gate) -> Failure:
                        feedback=notes)
     if task.role == "implementer":
         # The human's REJECTED code_review gate already carries the notes
-        # _run_implementer reads; a synthetic copy would only duplicate it.
+        # _run_implementer reads, so `dispose` opens no synthetic copy of it
+        # (DEV-684). A rejection with no notes is the exception: the retry
+        # reads the newest rejected gate that HAS notes, and without a copy
+        # carrying the stand-in text it would pick up an older attempt's.
         return Failure(FailureClass.REVIEW_REJECTED, "implementer", "gate", detail,
                        feedback=notes or "Rejected at the code review gate.",
-                       extra={"gate_carries_notes": True})
+                       extra={"gate_carries_notes": bool(notes.strip())})
     return Failure(FailureClass.REVIEW_REJECTED, "reviewer", "gate", detail,
                    feedback=notes or "Rejected at the release gate.",
                    charge_role="implementer")
