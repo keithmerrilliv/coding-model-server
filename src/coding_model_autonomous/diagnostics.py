@@ -379,6 +379,15 @@ MACRO_LOCATED_RE = re.compile(
     r"\s*`- (?P<path>\S.*?\.\w+):(?P<line>\d+):(?P<col>\d+): note: expanded code originates here",
     re.MULTILINE,
 )
+# DEV-819: the Swift driver reports a parse error as `error: path:L:C message`,
+# with the `error:` in front and no colon after the column. Neither pattern
+# above reads it, so spec_3ec48e60's five syntax errors located nothing: the
+# retry was headlined with a bare driver line and two different failures in
+# one file keyed the same.
+DRIVER_LOCATED_RE = re.compile(
+    r"^error: (?P<path>/\S.*?\.\w+):(?P<line>\d+):(?P<col>\d+) (?P<msg>.+?)\s*$",
+    re.MULTILINE,
+)
 
 
 @dataclass(frozen=True)
@@ -413,15 +422,17 @@ def map_to_artifact(diag_path: str, artifact_paths: "list[str]") -> str | None:
 def located_diagnostics(output: str,
                         artifact_paths: "list[str] | None" = None
                         ) -> list[LocatedDiagnostic]:
-    """Every ``path:line:col: error: msg`` in *output*, ANSI-stripped, in
-    order, deduplicated on (path, line, message)."""
+    """Every located error in *output* (``path:line:col: error: msg``, a
+    macro expansion's, and the driver's ``error: path:line:col msg``),
+    ANSI-stripped, in order, deduplicated on (path, line, message)."""
     if not output:
         return []
     text = ANSI_SGR_RE.sub("", output)
     seen: set = set()
     out: list[LocatedDiagnostic] = []
     matches = sorted(
-        list(LOCATED_RE.finditer(text)) + list(MACRO_LOCATED_RE.finditer(text)),
+        list(LOCATED_RE.finditer(text)) + list(MACRO_LOCATED_RE.finditer(text))
+        + list(DRIVER_LOCATED_RE.finditer(text)),
         key=lambda m: m.start())
     for m in matches:
         key = (m.group("path"), int(m.group("line")), m.group("msg"))
@@ -475,6 +486,8 @@ def unattributed_errors(output: str) -> list[str]:
         return []
     seen, out = set(), []
     for match in BARE_ERROR_RE.finditer(output):
+        if DRIVER_LOCATED_RE.match(match.group(0)):
+            continue        # `error: path:L:C msg` names its file and line
         msg = match.group(1).strip()
         if msg and msg not in seen:
             seen.add(msg)
