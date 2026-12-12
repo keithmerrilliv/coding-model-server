@@ -335,3 +335,29 @@ def test_a_real_suite_does_not_excuse_a_missing_test():
 
 def test_an_unknown_suite_does_not_resolve():
     assert _suite_unresolved("- src/x.test.ts::No such suite > nested case") != []
+
+
+# ── DEV-1063: a quoted title after the suite name ────────────────────────────
+
+def test_a_quoted_title_after_a_suite_resolves():
+    """spec_3abf619d: `Suite > "title"`, the quotes around the title only."""
+    assert _suite_unresolved(
+        '- C1 → src/x.test.ts::Outer > Inner suite > "nested case"') == []
+    assert _suite_unresolved(
+        "- C1 → src/x.test.ts::C1 cursor paging equivalence > 'reads same issues "
+        "in same order as DC sync across 4 token pages'") == []
+
+
+def test_quoted_suite_names_resolve():
+    assert _suite_unresolved(
+        '- src/x.test.ts::"Outer" > "Inner suite" > "nested case"') == []
+
+
+def test_a_quoted_title_nobody_wrote_is_still_reported():
+    assert _suite_unresolved(
+        '- src/x.test.ts::Outer > Inner suite > "a test nobody wrote"') != []
+
+
+def test_a_quoted_title_under_an_unknown_suite_is_still_reported():
+    assert _suite_unresolved(
+        '- src/x.test.ts::No such suite > "nested case"') != []
