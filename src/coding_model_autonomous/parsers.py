@@ -277,11 +277,14 @@ def _unresolvable_citations(
                 bare = bare.rstrip().rstrip(")").rstrip("\"'")
             cited = bare.lstrip("\"'").strip()
             # `Suite > test`: every part before the last must be a suite the
-            # file declares, and the last must name one of its tests.
+            # file declares, and the last must name one of its tests. Each
+            # part may carry its own quotes (`Suite > "the title"`), which the
+            # stripping above cannot reach past the suite name (DEV-1063).
             if _SUITE_SEPARATOR in cited:
                 *suites, test = cited.split(_SUITE_SEPARATOR)
-                if set(s.strip() for s in suites) <= _declared_suites(content):
-                    cited = test.strip()
+                if (set(s.strip().strip("\"'") for s in suites)
+                        <= _declared_suites(content)):
+                    cited = test.strip().lstrip("\"'").strip()
         if not _names_a_declared_test(cited, _declared_tests(content)):
             shown = cited if len(cited) <= 80 else cited[:77] + "..."
             bad.append(f"{path}::{shown}")
