@@ -54,11 +54,8 @@ Run Python scripts from the repo root with `venv/bin/python scripts/<name>`.
 | `eval_agents.py` + `eval_tasks.json` | Blind, counterbalanced head-to-head between two agents, scored by an external judge. |
 | `replay_synthesis.py <agent> [--specs …] [--population done] [--prompt-only]` | Replays every archived synthesis through `<agent>`, using the daemon's own synthesis code on scratch copies of the workspace and the database as they stood when synthesis started. It scores the output with the pipeline's tests, pinned to the commit the run was planned against, and writes one JSONL row per spec to `var/replay_synthesis/`. Read-only against the archive. Model calls hit the live server, so run it with nothing in flight. `--prompt-only` hashes the prompts without calling a model. |
 
-## RAG maintenance
+## Apple Deep Docs maintenance
 
 | Script | What it does |
 | --- | --- |
-| `rag_utils.py` | Inspect and query the memory database. |
-| `cleanup_memory.py [--execute]` | Removes low-quality entries. Dry run by default. |
-| `purge_bulk_code.py [--execute]` | Removes bulk-ingested code samples. Dry run by default; keeps Apple docs unless `--include-apple-docs`. |
 | `update_deep_docs_mcp.sh` | Updates the vendored Apple Deep Docs MCP and keeps the update only if it still works; behind `coding-model-mcp-update.timer`. |

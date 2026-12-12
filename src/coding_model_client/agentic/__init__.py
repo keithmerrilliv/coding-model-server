@@ -1,1 +1,1 @@
-"""Agentic RAG layer — scratchpad, planner, budget, classifier, confidence."""
+"""Agentic layer — scratchpad, planner, budget, classifier, confidence."""

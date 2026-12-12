@@ -12,7 +12,7 @@ while `_active_requests > 0`, so a leaked count looks both busy AND fresh
 forever. The discriminator is `_live_proxies` — a genuine in-flight request
 always has a proxy_* executing behind its reservation; an abandoned one never
 does. A leak is only reaped after it has persisted for ORPHAN_SLOT_REAP_S, so
-the legitimate reserve→proxy gap (RAG + tokenize) is never disturbed.
+the legitimate reserve→proxy gap (tokenize) is never disturbed.
 """
 from unittest import mock
 
@@ -73,7 +73,7 @@ def test_a_leaked_reservation_is_reaped_once_it_goes_stale(monkeypatch):
 
 
 def test_the_reap_is_not_immediate(monkeypatch):
-    """The reserve→proxy gap (RAG + tokenize) must never be reaped: a fresh
+    """The reserve→proxy gap (tokenize) must never be reaped: a fresh
     reservation with no proxy yet still defers the swap."""
     mgr = _manager_running(MODEL_A)
     _leaked(mgr)

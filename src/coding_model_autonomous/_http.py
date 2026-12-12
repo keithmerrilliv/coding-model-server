@@ -6,8 +6,8 @@ This centralises the session, the URL, the auth header, and an optional
 transient-5xx retry so those three stop duplicating it.
 
 Server-side counterpart to ``coding_model_client/http.py`` — kept separate on purpose:
-this package talks to the *local* server over loopback (``skip_memory`` defaulted
-on for structured prompts), and must not depend on the client package.
+this package talks to the *local* server over loopback, and must not depend on
+the client package.
 
 The helper returns the raw :class:`requests.Response`; callers own status
 checking and body parsing so each keeps its existing error semantics.
@@ -87,16 +87,14 @@ def _headers() -> dict:
     return headers
 
 
-def post_chat_completion(model, messages, *, timeout, skip_memory=True,
-                         retry_5xx=False, **params):
+def post_chat_completion(model, messages, *, timeout, retry_5xx=False,
+                         **params):
     """POST a chat completion to the local coding-model-server; return raw Response.
 
     Args:
         model: Agent/model name routed by the server.
         messages: OpenAI-style message list.
         timeout: Per-request timeout in seconds (callers' values vary widely).
-        skip_memory: Opt out of server-side RAG injection (default True — chat
-            memory is noise for autonomous structured prompts).
         retry_5xx: If True, retry transient 5xx responses on the _BACKOFFS
             schedule (used by call_agent to survive model-swap OOMs).
         **params: Extra payload fields (temperature, max_tokens, tools, ...).
@@ -105,7 +103,6 @@ def post_chat_completion(model, messages, *, timeout, skip_memory=True,
         "model": model,
         "messages": messages,
         "stream": False,
-        "skip_memory": skip_memory,
         **params,
     }
     headers = _headers()

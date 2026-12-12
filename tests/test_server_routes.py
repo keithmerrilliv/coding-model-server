@@ -7,7 +7,7 @@ into separate modules. They deliberately avoid endpoints that need a live model
 or the lifespan-initialized services.
 
 TestClient is used WITHOUT its context-manager form so the lifespan (GPU
-sampler, MCP subprocess, ChromaDB) does not run — we only exercise pure-read
+sampler, MCP subprocess) does not run — we only exercise pure-read
 routes plus the route table itself.
 """
 from fastapi.testclient import TestClient
@@ -24,12 +24,8 @@ EXPECTED_PATHS = {
     "/health",
     "/v1/models",
     "/v1/chat/completions",
-    "/v1/memory",
-    "/v1/memory/search",
-    "/v1/memory/ingest",
     "/v1/tools/search",
     "/v1/tools/apple_deep_docs",
-    "/v1/files/upload",
     "/v1/autonomous/specs",
     "/v1/autonomous/specs/{spec_id}",
     "/v1/autonomous/specs/{spec_id}/events",
@@ -104,27 +100,26 @@ def test_openapi_schema_builds():
 def test_lifespan_publishes_services_to_runtime():
     """Guard the runtime.services indirection introduced by the split.
 
-    Routes read runtime.services.memory at call-time, populated by the app
+    Routes read runtime.services.web_search at call-time, populated by the app
     lifespan. This drives the full path: lifespan publishes a (stubbed)
     service, and a route reads it and returns its result. Heavy inits are
-    mocked so no ChromaDB / MCP subprocess / GPU sampler is touched.
+    mocked so no MCP subprocess or GPU sampler is touched.
     """
     from unittest import mock
 
     import coding_model_server.server as srv
     from coding_model_server import runtime
 
-    fake_mem = mock.Mock()
-    fake_mem.search_memory.return_value = [{"text": "hit"}]
-    with mock.patch.object(srv, "MemoryService", return_value=fake_mem), \
-            mock.patch.object(srv, "WebSearchService", return_value=mock.Mock()), \
+    fake_search = mock.Mock()
+    fake_search.search.return_value = "hit"
+    with mock.patch.object(srv, "WebSearchService", return_value=fake_search), \
             mock.patch.object(srv, "AppleDeepDocsService") as ADD, \
             mock.patch.object(srv.gpu_sampler, "start"), \
             mock.patch.object(srv.gpu_sampler, "stop"), \
             mock.patch.object(runtime.llama_server_manager, "shutdown"):
         ADD.return_value.start.return_value = False
         with TestClient(srv.app) as lifespan_client:  # context form runs lifespan
-            assert runtime.services.memory is fake_mem
-            r = lifespan_client.post("/v1/memory/search", json={"query": "x"})
+            assert runtime.services.web_search is fake_search
+            r = lifespan_client.post("/v1/tools/search", json={"query": "x"})
             assert r.status_code == 200
-            assert r.json() == {"results": [{"text": "hit"}]}
+            assert r.json() == {"result": "hit"}

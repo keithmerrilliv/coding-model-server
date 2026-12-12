@@ -34,7 +34,6 @@ def _drive_stream(monkeypatch, admission):
     fake_mgr.proxy_stream.side_effect = _stream
     monkeypatch.setattr(chat, "llama_server_manager", fake_mgr)
     monkeypatch.setattr(chat, "chat_admission", admission)
-    monkeypatch.setattr(chat.runtime.services, "memory", None, raising=False)
 
     request = ChatCompletionRequest(
         model="implementer",
@@ -143,7 +142,6 @@ def test_in_band_error_chunk_is_recorded_as_a_failure(monkeypatch):
     fake_mgr.proxy_stream.side_effect = _stream_with_error
     monkeypatch.setattr(chat_mod, "llama_server_manager", fake_mgr)
     monkeypatch.setattr(chat_mod, "chat_admission", mock.Mock())
-    monkeypatch.setattr(chat_mod.runtime.services, "memory", None, raising=False)
 
     request = ChatCompletionRequest(
         model="implementer",

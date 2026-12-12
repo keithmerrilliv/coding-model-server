@@ -46,7 +46,7 @@ pip install --upgrade pip
 # is the single source of truth for dependencies; `-e .` installs the core
 # deps and makes coding_model_server / coding_model_client / coding_model_autonomous importable plus
 # wires the coding-model-client / coding-model-autonomous console scripts. Add the client
-# extras (rich, beautifulsoup4) with `pip install -e '.[client]'`.
+# extras (rich) with `pip install -e '.[client]'`.
 echo "Installing dependencies and packages (pip install -e .)..."
 pip install -e .
 

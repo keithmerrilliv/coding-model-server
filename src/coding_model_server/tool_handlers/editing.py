@@ -45,7 +45,7 @@ _SANITIZE_PATTERNS = [
     (re.compile(r'<\|endoftext\|>'), ''),
     (re.compile(r'</s>\s*$'), ''),
     # Our own tool markers that should never appear inside file content
-    (re.compile(r'<{1,3}(?:REMOTE_EXEC|SAVE_MEMORY|WEB_SEARCH|CUPERTINO|APPLE_DEEP_DOCS|INGEST_PDF|DEEP_INGEST)>{1,3}'), ''),
+    (re.compile(r'<{1,3}(?:REMOTE_EXEC|WEB_SEARCH|CUPERTINO|APPLE_DEEP_DOCS)>{1,3}'), ''),
 ]
 
 
@@ -206,8 +206,6 @@ def _compact_summary(tag, arg, result):
     elif tag == 'GREP':
         pattern = arg.strip().split('|')[0][:30]
         return f"  [grep] {pattern} ({line_count} results)"
-    elif tag == 'SAVE_MEMORY':
-        return f"  [memory] saved ({result_len} chars)"
     elif tag == 'WEB_SEARCH':
         return f"  [search] {arg.strip()[:40]}"
     else:

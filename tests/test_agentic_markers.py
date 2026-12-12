@@ -3,7 +3,7 @@
 Models emit ``<<<CONFIDENCE>>>N`` with inconsistent bracket counts
 (``<CONFIDENCE>`` … ``<<<CONFIDENCE>>>``); the 1-3 bracket tolerance is
 load-bearing. These also pin the gate's retrieve-vs-synthesize decisions, which
-steer the agentic RAG loop.
+steer the agentic loop.
 """
 from coding_model_client.agentic.confidence import ConfidenceGate
 

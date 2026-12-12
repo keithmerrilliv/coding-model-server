@@ -164,7 +164,7 @@ class LlamaServerManager:
     # DEV-582: how long a reservation may sit with no proxy executing behind it
     # before the swap guard treats it as leaked and reaps it. Must comfortably
     # exceed the legitimate gap between ensure_running(reserve_slot=True) and
-    # the proxy starting (RAG retrieval + /tokenize budget round-trips — seconds),
+    # the proxy starting (/tokenize budget round-trips — seconds),
     # while staying far below "a human notices the pipeline is wedged".
     ORPHAN_SLOT_REAP_S = float(os.getenv("LLAMA_ORPHAN_SLOT_REAP_S", "120"))
     HEALTH_POLL_INTERVAL = 0.5
@@ -1244,7 +1244,7 @@ class LlamaServerManager:
         ``_live_proxies > 0`` refuses immediately and resets the clock. Only a
         reservation with NO proxy behind it is a leak candidate, and only after
         it has persisted for ORPHAN_SLOT_REAP_S: there is a legitimate window
-        (RAG + tokenize, seconds) between reserving the slot and the proxy
+        (tokenize, seconds) between reserving the slot and the proxy
         starting, and reaping inside that window would swap the model out from
         under a request that is about to POST to it.
 

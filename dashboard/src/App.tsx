@@ -6,7 +6,6 @@ import AgentsGrid from './components/AgentsGrid';
 import SpecsTable from './components/SpecsTable';
 import SpecDetail from './components/SpecDetail';
 import GpuPanel from './components/GpuPanel';
-import RagPanel from './components/RagPanel';
 import EndpointMetrics from './components/EndpointMetrics';
 import HostTelemetry from './components/HostTelemetry';
 import ActiveModelCard from './components/ActiveModelCard';
@@ -68,7 +67,6 @@ const MetricsPage: React.FC = () => (
         CPU — and the GPU panel alone made the machine look cheaper than it
         is. */}
     <HostTelemetry />
-    <RagPanel />
     <EndpointMetrics />
   </>
 );

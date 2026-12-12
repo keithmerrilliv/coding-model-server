@@ -225,10 +225,6 @@ def _render_plan_constraints(plan_yaml: str) -> "str | None":
     return "".join(block).rstrip()
 
 
-# ── RAG retrieval queries ────────────────────────────────────────────────────
-#
-# The server embeds the last user message by default, which is right for chat
-# and wrong here: our user messages lead with the whole spec and design, and
 def _render_reference_files(reference_files: list[tuple[str, str]],
                             *, omitted: list[str] | None = None) -> str:
     """Read-only view of files the spec puts off-limits (DEV-492 / DEV-427).

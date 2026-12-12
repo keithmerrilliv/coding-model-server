@@ -23,7 +23,7 @@ class ToolState:
     print_colored = None        # print_colored(text, color) callable
     logger = None
     temp_tracker = None          # dict with an 'add' callable
-    external_handlers = None     # dict: save_memory, web_search, ingest_pdf, ...
+    external_handlers = None     # dict: web_search, handle_apple_deep_docs
     rich_console = None
     permission_mode = 'default'  # 'default' | 'acceptEdits' | 'yolo'
     verbose_mode = True          # True=full output, False=compact one-liners

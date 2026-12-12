@@ -34,20 +34,16 @@ def fake_llama_manager():
     return mgr
 
 
-def drive_chat(monkeypatch, *, model="implementer", messages=None, memory=None,
-               collector=None, manager=None, **request_kwargs):
+def drive_chat(monkeypatch, *, model="implementer", messages=None,
+               manager=None, **request_kwargs):
     """Run one non-streaming chat_completions call; return (result, manager).
 
-    ``memory`` is the retrieval service (None turns RAG off), ``collector``
-    replaces ``chat.rag_metrics`` when given, and ``manager`` replaces the
-    default fake llama manager. ``messages`` defaults to one user "hello".
+    ``manager`` replaces the default fake llama manager. ``messages`` defaults
+    to one user "hello".
     """
     mgr = manager if manager is not None else fake_llama_manager()
     monkeypatch.setattr(chat, "llama_server_manager", mgr)
     monkeypatch.setattr(chat, "chat_admission", mock.Mock())
-    if collector is not None:
-        monkeypatch.setattr(chat, "rag_metrics", collector)
-    monkeypatch.setattr(chat.runtime.services, "memory", memory, raising=False)
     if messages is None:
         messages = [ChatMessage(role="user", content="hello")]
     request = ChatCompletionRequest(

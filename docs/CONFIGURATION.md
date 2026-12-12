@@ -24,14 +24,12 @@ whatever `.env.example` happens to ship.
 | `ALLOW_REMOTE_EXEC_YOLO` | *(unset)* | Defense-in-depth: even in `PERMISSION_MODE=yolo`, `<<<REMOTE_EXEC>>>` shell commands still prompt unless this is set to `1`. Two opt-ins must compromise (yolo flag + this env) before LLM-emitted shell runs silently. |
 | `EXTRA_AUTO_APPROVE_COMMANDS` | *(unset)* | CSV of extra base commands eligible for silent execution, for build tooling the built-in allow-list doesn't cover. See [Shell auto-approval](#shell-auto-approval). |
 | `CORS_ORIGINS` | `localhost,127.0.0.1` | CSV of allowed CORS origins. Must include port (e.g. `http://localhost:3000`) for browser dashboards. `allow_credentials` is automatically disabled when `*` is in the list. |
-| `INGEST_ALLOWED_DIR` | *(unset)* | Directory under which `/v1/memory/ingest` accepts paths (in addition to system temp). Realpath-resolved before the prefix check, so symlinks can't escape. |
 | `MAC_RUNNER_URL` | `http://127.0.0.1:5050` | Where the orchestrator dispatches `swift_test` / `xcodebuild_test` jobs. Default assumes an SSH reverse tunnel from the Mac. |
 | `MAC_RUNNER_API_KEY` | *(empty)* | Shared secret — must match `CODING_MODEL_RUNNER_API_KEY` in the Mac runner's `~/.config/coding-model-runner/.env`. |
 | `MAC_RUNNER_HTTP_HEADROOM` | `360` | Seconds the HTTP call to the runner may run past the test timeout. The runner resolves packages before the test's own timeout starts, for up to its `CODING_MODEL_RUNNER_RESOLVE_TIMEOUT` (300). Raise this if that is raised; too little reads a slow run as an unreachable runner and dispatches it again. |
 | `CODING_MODEL_SANDBOX_NODE_ROOT` | *(auto)* | Node install root bound into the test sandbox, so `node_test`/`jest`/`vitest` specs have a `node` on PATH. Usually required: the orchestrator's systemd PATH has no Node, and nvm installs it under `/home`, which the sandbox masks with tmpfs. |
 | `CODING_MODEL_NPM_INSTALL_TIMEOUT` | `300` | Seconds allowed for the `jest`/`vitest` dependency-install phase. Budgeted separately from the test timeout — a cold React install fetches a few hundred MB. |
 | `CODING_MODEL_MIN_COMPLETION_TOKENS` | `16` | Floor on the completion budget after the prompt is subtracted from the window. A request that cannot be given this many output tokens is refused up front instead of clamped to a stub the caller's parser then fails on (DEV-195). |
-| `CODING_MODEL_MEMORY_COUNT_WARN` | `100000` | Memory-collection size at which the server logs a warning that retrieval quality and per-query scan cost are degrading. No automatic eviction (DEV-162). |
 | `CODING_MODEL_MODELS_ROOT` | `~/.lmstudio/models` | Root the relative GGUF paths in `roster.py` resolve against, and where `scripts/download_models.py` puts its downloads. |
 | `CODING_MODEL_POLL_ACCESS_LOG` | `/tmp/coding-model-poll-access.log` | Where the dashboard's ~1 Hz polls (`/health`, `/v1/admin/*`, the autonomous status reads) are logged instead of the main access log. Empty drops them silently. |
 | `CODING_MODEL_REQUIRE_SECCOMP` | `0` | `1` makes a test dispatch refuse to run when the seccomp filter cannot be installed inside bubblewrap; the default warns and runs with bubblewrap alone. |
@@ -68,14 +66,9 @@ because every one of them is a VRAM-budget decision that has been measured.
 
 | `CODING_MODEL_SERVER_URL` | `http://<CODING_MODEL_SERVER_IP>:<CODING_MODEL_SERVER_PORT>` | Overrides the whole base URL every interactive client and the autonomous CLI talk to — for tunnels and hostnames. |
 
-### Memory / RAG
+### Apple Deep Docs
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `CODING_MODEL_MEMORY_DB` | `<repo>/var/memory_db` | ChromaDB persistence directory. |
-| `MEMORY_RELEVANCE_THRESHOLD` | `0.52` | **Maximum cosine distance** for a memory to be injected into a chat request — a hit is kept when `distance <= threshold`, so RAISING this makes retrieval *looser*, not stricter. 0.52 since DEV-834: every replayed hit at or above it was off-topic. |
-| `PDF_CHUNK_SIZE` | `1000` | Characters per chunk when ingesting a PDF. |
-| `PDF_CHUNK_OVERLAP` | `200` | Overlap between PDF chunks. |
-| `INGEST_MAX_FILE_SIZE` | `104857600` (100MB) | Per-file byte cap enforced by `/v1/memory/ingest`. `0` disables. |
 | `APPLE_DEEP_DOCS_PATH` | *(unset → `tools/appledeepdoc-mcp`)* | Directory holding the Apple Deep Docs MCP server (`main.py` + `venv/`). |
 
 ### Autonomous mode (orchestrator)

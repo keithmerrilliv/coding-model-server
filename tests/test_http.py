@@ -47,10 +47,9 @@ def test_extra_params_merged_into_payload():
     assert payload["stream"] is False
 
 
-def test_review_specific_skip_memory_flag_passes_through():
-    # review.py relies on skip_memory; ensure arbitrary payload flags survive.
-    post = _call(model="m", messages=[], timeout=10, skip_memory=True)
-    assert post.call_args.kwargs["json"]["skip_memory"] is True
+def test_arbitrary_payload_flags_pass_through():
+    post = _call(model="m", messages=[], timeout=10, top_p=0.9)
+    assert post.call_args.kwargs["json"]["top_p"] == 0.9
 
 
 def test_headers_always_include_content_type():

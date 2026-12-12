@@ -73,7 +73,7 @@ class TestDeepDocsIsUsable:
                        "guess, and every wrong guess returns 'Unknown tool'")
 
     def test_the_evolution_tools_are_named(self):
-        """Swift Evolution is the one corpus the scraped RAG cannot cover, so
+        """Swift Evolution is a corpus nothing else in the prompt covers, so
         it is the specific reason to keep this MCP at all."""
         assert "search_swift_evolution" in _reference_text()
 
@@ -130,11 +130,3 @@ class TestUpdaterIsWiredUp:
             and ":-/home/youruser" in p.read_text(errors="replace")
         ]
         assert offenders == []
-
-    def test_timers_do_not_collide(self):
-        """The docs refresh runs Sun 02:00 for hours; this must not overlap."""
-        import pathlib
-        root = pathlib.Path(__file__).resolve().parents[1]
-        mcp = (root / "systemd" / "coding-model-mcp-update.timer").read_text()
-        docs = (root / "systemd" / "coding-model-apple-docs-refresh.timer").read_text()
-        assert "02:00:00" in docs and "04:00:00" in mcp

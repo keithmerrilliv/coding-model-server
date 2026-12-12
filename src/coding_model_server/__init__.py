@@ -1,8 +1,8 @@
 """Coding Model multi-agent server package.
 
 Hosts the FastAPI inference server (``server``, ``routes/``,
-``llama_server``, ``streaming``, ``memory_service``, ``metrics``,
-``mcp_service``, ``web_search_service``, ``code_chunker``), the agent roster
+``llama_server``, ``streaming``, ``metrics``, ``mcp_service``,
+``web_search_service``), the agent roster
 (``config``), and the autonomous orchestrator daemon
 (``orchestrator_daemon``).
 

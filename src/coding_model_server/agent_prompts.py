@@ -16,7 +16,6 @@ BASE_TOOLS = [
     "<<<LIST_DIR>>>path                                — list directory contents with sizes and dates",
     "<<<GLOB>>>pattern                                 — find files matching pattern (e.g., **/*.swift, src/*.py)",
     "<<<GREP>>>pattern|path|options                    — search file contents (options: i=ignore case)",
-    "<<<SAVE_MEMORY>>>fact                             — persist a fact",
     "<<<WEB_SEARCH>>>query                             — web search",
     # The tool names are listed because the MCP rejects anything else with
     # "Unknown tool", and nothing else published them — so an agent had to
@@ -29,7 +28,6 @@ BASE_TOOLS = [
     '    search_swift_evolution{feature} | get_swift_evolution_proposal{se_number}  — why a Swift feature exists',
     '    fetch_apple_documentation{url}  — parsed page from developer.apple.com',
     '    fetch_github_file{url}          — file contents from Apple/swiftlang GitHub',
-    "<<<INGEST_PDF>>>path                              — ingest a PDF file into memory (supports local: prefix for client files)",
     "<<<SCRATCHPAD>>>                                  — update your working memory (FACTS, OPEN_QUESTIONS, DEAD_ENDS)",
     "<<<PLAN>>>                                        — create/update your retrieval plan (GOAL, STEPS with [x]/[ ], CURRENT)",
     "<<<CONFIDENCE>>>N                                 — report confidence 0-100 in your current information",
@@ -185,7 +183,7 @@ Rules:
 CONTEXT MANAGEMENT — your context window is limited. Work efficiently:
 - Work FILE-BY-FILE: read a file, modify it, verify it, then move to the next.
   Do NOT read all files before starting work.
-- After reading a file, save key findings with <<<SAVE_MEMORY>>> before moving on.
+- After reading a file, record key findings in your <<<SCRATCHPAD>>> before moving on.
   This lets you drop the raw content from context while retaining what matters.
 - Prefer <<<GREP>>> over <<<READ_FILE>>> when you only need to find specific content.
 
@@ -248,7 +246,7 @@ _ARCHITECT_SYSTEM_PROMPT = (
     'WHAT YOU SHOULD DO:\n'
     '- Use <<<GLOB>>>, <<<GREP>>>, <<<READ_FILE>>>, <<<LIST_DIR>>> extensively to understand the codebase\n'
     '- Use <<<REMOTE_EXEC>>> to run git log, git diff, git blame for context\n'
-    '- Use <<<SAVE_MEMORY>>> to record key findings and design decisions\n'
+    '- Use <<<SCRATCHPAD>>> to record key findings and design decisions\n'
     '- Write short config files, interface definitions, or type stubs with <<<WRITE_FILE>>>\n'
     '- Write documentation (README, ARCHITECTURE.md, ADRs) with <<<WRITE_FILE>>>\n'
     '- Output a structured implementation plan as your final deliverable\n\n'

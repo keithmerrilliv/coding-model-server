@@ -1,4 +1,4 @@
-"""AgenticContext — aggregates all five agentic RAG features.
+"""AgenticContext — aggregates all five agentic features.
 
 This is the single object the orchestrator interacts with.  It
 encapsulates classifier, budget, scratchpad, planner, and confidence
@@ -31,7 +31,7 @@ _PLAN_STRIP_RE = re.compile(
 
 
 class AgenticContext:
-    """Aggregates all agentic RAG features for a single task."""
+    """Aggregates all agentic features for a single task."""
 
     def __init__(self, user_query: str):
         self.query_type = classify_query(user_query)

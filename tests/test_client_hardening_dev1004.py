@@ -3,7 +3,7 @@
 Four defects in the interactive client's tool handlers:
 
   * SEC-7  live credential stores were missing from the protected-path list;
-  * SEC-3  GREP / LIST_DIR / GLOB / INGEST_PDF never ran the protected-path
+  * SEC-3  GREP / LIST_DIR / GLOB never ran the protected-path
            gate that READ_FILE runs;
   * SEC-6  the REMOTE_EXEC auto-approve gate let git global options (-c, -C,
            --git-dir, ...) and writing/exec flags (rg --pre, sort -o, ...)
@@ -81,7 +81,7 @@ def test_credential_store_entries_do_not_over_match(path):
     assert not protected, f"{path} wrongly protected ({reason})"
 
 
-# ── SEC-3: GREP / LIST_DIR / GLOB / INGEST_PDF run the protected-path gate ──
+# ── SEC-3: GREP / LIST_DIR / GLOB run the protected-path gate ──
 
 def _answer(monkeypatch, reply):
     """Make the protected-path prompt answer `reply`, recording each prompt."""
@@ -186,34 +186,6 @@ class TestGlobGate:
         assert "credentials" not in out
         assert "old.env" not in out
         assert "protected path(s) skipped" in out
-
-
-class TestIngestPdfGate:
-    def test_protected_local_file_is_not_uploaded(self, secret_tree, monkeypatch):
-        prompts = _answer(monkeypatch, "n")
-        calls = []
-        monkeypatch.setattr("requests.post", lambda *a, **k: calls.append(a))
-        state.external_handlers = {"ingest_pdf": lambda p: calls.append(p) or "ingested"}
-        out = th.ingest_pdf_content(f"local:{secret_tree / 'env-backups' / 'prod.env'}")
-        assert prompts
-        assert out.startswith("Denied:")
-        assert calls == []
-
-    def test_protected_server_path_is_not_ingested(self, secret_tree, monkeypatch):
-        prompts = _answer(monkeypatch, "n")
-        calls = []
-        state.external_handlers = {"ingest_pdf": lambda p: calls.append(p) or "ingested"}
-        out = th.ingest_pdf_content(str(secret_tree / "proj" / "keys" / "id_rsa"))
-        assert prompts
-        assert out.startswith("Denied:")
-        assert calls == []
-
-    def test_ordinary_server_path_is_ingested(self, secret_tree, monkeypatch):
-        _no_prompt(monkeypatch)
-        calls = []
-        state.external_handlers = {"ingest_pdf": lambda p: calls.append(p) or "ingested"}
-        assert th.ingest_pdf_content(str(secret_tree / "proj" / "manual.pdf")) == "ingested"
-        assert calls
 
 
 def test_read_file_gate_unchanged(secret_tree, monkeypatch):

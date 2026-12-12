@@ -1,15 +1,10 @@
 """Regression guards for the src/ package restructure.
 
-Two import bugs survived the move to the ``src/`` layout because nothing
-imported the affected paths under test:
+An import bug survived the move to the ``src/`` layout because nothing
+imported the affected path under test: ``compaction.py`` used a module-level
+``_SESSION`` that was never defined (NameError at call time, not import time).
 
-  1. ``compaction.py`` used a module-level ``_SESSION`` that was never defined
-     (NameError at call time, not import time).
-  2. ``memory_service.py`` used a bare ``from code_chunker import …`` that can't
-     resolve inside the ``coding_model_server`` package; the ImportError was swallowed,
-     silently disabling code chunking.
-
-These tests generalise each bug to its whole class so the next instance is
+These tests generalise the bug to its whole class so the next instance is
 caught anywhere in the tree, plus a broad import-smoke over the packages.
 """
 import ast
@@ -60,24 +55,6 @@ def test_modules_using_session_define_it():
         if _uses_session(tree) and not _defines_or_imports_session(tree):
             offenders.append(os.path.relpath(path, SRC))
     assert not offenders, f"_SESSION used without a module-level definition/import in: {offenders}"
-
-
-# --- Bug class 2: code_chunker must resolve as a package member ----------------
-
-def test_code_chunker_importable_as_package():
-    # The bad `from code_chunker import` could never resolve this.
-    mod = importlib.import_module("coding_model_server.code_chunker")
-    assert hasattr(mod, "CodeChunker")
-
-
-def test_memory_service_chunker_enabled_when_dep_present():
-    import coding_model_server.memory_service as ms
-    assert importlib.util.find_spec("tree_sitter") is not None, (
-        "tree-sitter is a declared dependency (DEV-977); reinstall with pip install -e .")
-    assert ms._chunker is not None, (
-        "code_chunker import is broken again — _chunker is None despite "
-        "tree-sitter being installed (src/ layout import regression)"
-    )
 
 
 # --- Broad import smoke -------------------------------------------------------

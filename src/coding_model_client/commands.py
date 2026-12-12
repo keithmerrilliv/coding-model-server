@@ -56,12 +56,6 @@ def handle_user_command(user_input, history, model, agent_theme):  # noqa: C901
         print_colored(f"\n{COLORS['BOLD']}DOCUMENTATION TOOLS:{COLORS['ENDC']}", COLORS['BLUE'])
         print("  /apple <tool> <args> - Search Apple Deep Docs on the Linux server")
         print("                         Example: /apple search_swift_evolution {\"feature\": \"actors\"}")
-        print("  /ingest <path>       - Ingest a PDF into memory (supports server files or local: prefix for client files)")
-        print("  /ingest-code <dir>   - Ingest a codebase directory with AST-aware chunking")
-        print("                         Examples: /ingest /home/user/Metal4_Specs.pdf")
-        print("                                   /ingest local:/Users/me/Reports/annual.pdf")
-        print("  /scrape [framework]  - Refresh Apple docs in the RAG (no arg = ALL, takes hours)")
-        print("                         Example: /scrape Metal   |   /scrape XCTest")
 
         print_colored(f"\n{COLORS['BOLD']}AGENT SHORTCUTS:{COLORS['ENDC']}", COLORS['BLUE'])
         print("  @<agent_name> [msg]  - Switch agent and optionally send message in one go")
@@ -85,59 +79,6 @@ def handle_user_command(user_input, history, model, agent_theme):  # noqa: C901
             for name, detail in agents:
                 print(f"    {name.ljust(18)} - {detail}")
         print_colored("----------------------------\n", COLORS['HEADER'])
-        return True, model
-
-    # ── Ingest codebase ────────────────────────────────────────────────────
-    if user_input.lower().startswith('/ingest-code '):
-        from coding_model_client.services import ingest_codebase
-        parts = user_input.split(' ', 1)
-        if len(parts) < 2 or not parts[1].strip():
-            print_colored("Usage: /ingest-code <directory>", COLORS['FAIL'])
-            print_colored("  Ingests code files with AST-aware chunking into RAG memory.", COLORS['BLUE'])
-            return True, model
-        directory = parts[1].strip()
-        result = ingest_codebase(directory)
-        print_colored(f"\n{result}\n", COLORS['GREEN'])
-        return True, model
-
-    # ── Ingest PDF ────────────────────────────────────────────────────────
-    if user_input.lower().startswith('/ingest '):
-        parts = user_input.split(' ', 1)
-        if len(parts) < 2 or not parts[1].strip():
-            print_colored("Usage: /ingest <path> (path can be on server or local: prefix for client files)", COLORS['FAIL'])
-            print_colored("  Examples:", COLORS['BLUE'])
-            print_colored("    /ingest /path/on/server.pdf", COLORS['BLUE'])
-            print_colored("    /ingest local:/path/on/client.pdf", COLORS['BLUE'])
-            return True, model
-        path = parts[1].strip()
-        result = _tool_handlers.ingest_pdf_content(path)
-        print_colored(f"\n{result}\n", COLORS['GREEN'])
-        return True, model
-
-    # ── Scrape documentation ──────────────────────────────────────────────
-    if user_input.lower().startswith('/scrape'):
-        parts = user_input.split(' ', 1)
-        framework_arg = ""
-        if len(parts) > 1 and parts[1].strip():
-            framework_arg = f" {parts[1].strip()}"
-            print_colored(f"Refreshing documentation for '{parts[1].strip()}' (crawl, then replace in the RAG)...", COLORS['CYAN'])
-        else:
-            print_colored("Refreshing ALL Apple documentation — this crawls ~30k pages and takes hours.", COLORS['WARNING'])
-        # /scrape has been broken twice. scraping/main.py never existed, so it
-        # failed 100% of the time (DEV-165); the replacement pointed here at
-        # scrape_all_apple_frameworks.py, which imported four scrapers needing
-        # a `cupertino` binary that cannot be installed as documented and an
-        # `mcp_client` module that was never in the repo — so it also could not
-        # work, just less visibly (DEV-471).
-        #
-        # refresh_apple_docs.sh is the real entry point: it crawls Apple's own
-        # documentation JSON, then REPLACES each framework in the collection
-        # (delete where framework=X, then ingest X) rather than appending, and
-        # refuses to publish a harvest that collapsed against the last run.
-        # Naming a framework refreshes just that one.
-        scrape_cmd = f"./scraping/refresh_apple_docs.sh{framework_arg}"
-        result = _tool_handlers.execute_remote_command(scrape_cmd)
-        print_colored(f"\n{result}\n", COLORS['GREEN'])
         return True, model
 
     # ── Quick agent switch (@mention) ─────────────────────────────────────

@@ -5,7 +5,7 @@ the fields an operator reads: whether a model is loaded, how many review gates
 are waiting on a human (DEV-430), and that a broken task store degrades
 /health to "unknown" instead of failing it. The app is driven through
 TestClient without its context manager, so the lifespan (llama-server, GPU
-sampler, MCP, ChromaDB) never starts; the two singletons meta reads are
+sampler, MCP) never starts; the two singletons meta reads are
 replaced on the module.
 """
 from unittest import mock
