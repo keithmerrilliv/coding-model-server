@@ -34,7 +34,7 @@ def post_chat_completion(model, messages, *, timeout, stream=False, **params):
             widely across call sites, so there is deliberately no default).
         stream: Whether to request a streamed response.
         **params: Extra payload fields merged in (e.g. ``temperature``,
-            ``max_tokens``, ``skip_memory``).
+            ``max_tokens``).
     """
     payload = {"model": model, "messages": messages, "stream": stream, **params}
     return _SESSION.post(

@@ -2,7 +2,7 @@
 
 planner and executor were each hand-rolling the same POST to the
 local coding-model-server. These pin the consolidated helper: payload shape, the
-skip_memory default, extra-param passthrough (tools/tool_choice),
+extra-param passthrough (tools/tool_choice),
 and — most importantly — the opt-in transient-5xx backoff that executor.call_agent
 relies on to survive model-swap CUDA OOMs.
 
@@ -32,15 +32,7 @@ def test_basic_payload_and_url():
     assert args[0] == http.API_URL
     assert kwargs["json"]["model"] == "reviewer"
     assert kwargs["json"]["stream"] is False
-    assert kwargs["json"]["skip_memory"] is True   # default on
     assert kwargs["timeout"] == 60
-
-
-def test_skip_memory_can_be_disabled():
-    with mock.patch.object(http._SESSION, "post") as post:
-        post.return_value = _resp(200)
-        http.post_chat_completion("m", [], timeout=10, skip_memory=False)
-    assert post.call_args.kwargs["json"]["skip_memory"] is False
 
 
 def test_extra_params_passed_through():

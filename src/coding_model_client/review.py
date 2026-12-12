@@ -150,7 +150,6 @@ def _call_local_model(diff: str, agent: str) -> str:
         timeout=REVIEW_TIMEOUT,
         max_tokens=REVIEW_MAX_TOKENS,
         temperature=0.2,
-        skip_memory=True,
     )
     resp.raise_for_status()
     data = resp.json()

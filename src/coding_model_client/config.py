@@ -18,13 +18,10 @@ class Config:
         "CODING_MODEL_SERVER_URL", f"http://{LINUX_SERVER_IP}:{SERVER_PORT}"
     ).rstrip("/")
     API_URL = f"{BASE_URL}/v1/chat/completions"
-    MEMORY_API_URL = f"{BASE_URL}/v1/memory"
-    INGEST_API_URL = f"{BASE_URL}/v1/memory/ingest"
     SEARCH_API_URL = f"{BASE_URL}/v1/tools/search"
     DEEP_DOCS_API_URL = f"{BASE_URL}/v1/tools/apple_deep_docs"
     HEALTH_URL = f"{BASE_URL}/health"
     MODELS_URL = f"{BASE_URL}/v1/models"
-    FILES_UPLOAD_URL = f"{BASE_URL}/v1/files/upload"
     ADMIN_API_KEY = os.getenv("ADMIN_API_KEY", "")
 
     @property

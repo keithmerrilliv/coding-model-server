@@ -10,7 +10,6 @@ singletons and lifespan-managed services live in coding_model_server.runtime.
 import logging
 import os
 import re
-import threading
 import time
 import uuid
 from contextlib import asynccontextmanager
@@ -25,9 +24,8 @@ from coding_model_server.logging_filters import (
     RoutePollAccessLines, build_poll_access_logger,
 )
 from coding_model_server.mcp_service import AppleDeepDocsService
-from coding_model_server.memory_service import MemoryService
 from coding_model_server.metrics import gpu_sampler, host_sampler, request_metrics
-from coding_model_server.routes import admin, autonomous, chat, meta, memory
+from coding_model_server.routes import admin, autonomous, chat, meta, tools
 from coding_model_server.web_search_service import WebSearchService
 
 # Configure logging
@@ -36,11 +34,6 @@ logging.basicConfig(
     format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
 )
 logger = logging.getLogger(__name__)
-
-# Backoff for a failed background memory init: fast enough to recover soon
-# after the network comes up, slow enough not to spin on a broken install.
-MEMORY_INIT_RETRY_MIN_S = 30
-MEMORY_INIT_RETRY_MAX_S = 600
 
 
 # ============================================================================
@@ -76,35 +69,6 @@ async def lifespan(app: FastAPI):
     host_sampler.start()
 
     logger.info("Server starting up...")
-
-    # Memory init pays the chromadb + sentence-transformers/torch imports
-    # (~6-15s, hundreds of MB). Doing it inline delayed /health past every
-    # redeploy's health-wait window (DEV-139); nothing on the chat path
-    # needs memory until it's used, and every consumer already handles
-    # services.memory being None (requests during the warm-up window are
-    # simply served without RAG).
-    # A failed init keeps retrying with backoff rather than giving up: one bad
-    # boot (DNS not up yet) otherwise left RAG off for the whole process
-    # lifetime, and a None service records no RAG outcome at all, so the
-    # outage read as "never ran" on the dashboard (DEV-918).
-    def _init_memory_service():
-        delay = MEMORY_INIT_RETRY_MIN_S
-        while True:
-            try:
-                logger.info("Initializing Memory Service (background)...")
-                runtime.services.memory = MemoryService()
-                logger.info("Memory Service initialized successfully")
-                return
-            except Exception as e:
-                runtime.services.memory = None
-                logger.error("Failed to initialize memory service: %s — "
-                             "retrying in %ds", e, delay)
-            time.sleep(delay)
-            delay = min(delay * 2, MEMORY_INIT_RETRY_MAX_S)
-
-    threading.Thread(
-        target=_init_memory_service, name="memory-init", daemon=True,
-    ).start()
 
     try:
         logger.info("Initializing Web Search Service...")
@@ -319,7 +283,7 @@ async def http_exception_handler(request: Request, exc: HTTPException):
 # ============================================================================
 
 app.include_router(meta.router)
-app.include_router(memory.router)
+app.include_router(tools.router)
 app.include_router(autonomous.router)
 app.include_router(admin.router)
 app.include_router(chat.router)

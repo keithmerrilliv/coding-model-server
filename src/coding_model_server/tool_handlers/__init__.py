@@ -64,9 +64,8 @@ def configure(config, colors, print_colored_fn, logger_inst, temp_tracker, exter
         print_colored_fn: print_colored(text, color) function.
         logger_inst: logging.Logger instance.
         temp_tracker: dict with key 'add' mapping to a function that registers a temp file path.
-        external_handlers: dict with keys 'save_memory', 'web_search',
-            'handle_apple_deep_docs', 'ingest_pdf',
-            'ingest_url_content' mapping to their respective functions.
+        external_handlers: dict with keys 'web_search' and
+            'handle_apple_deep_docs' mapping to their respective functions.
         **kwargs: Extended options — rich_console, permission_mode, verbose_mode.
     """
     state.config = config
@@ -125,6 +124,5 @@ from coding_model_server.tool_handlers.files import (  # noqa: E402
 # Marker parsing + dispatch (the top layer) lives in .dispatch.
 from coding_model_server.tool_handlers.dispatch import (  # noqa: E402
     extract_fallback_commands,
-    ingest_pdf_content,
     process_remote_commands,
 )

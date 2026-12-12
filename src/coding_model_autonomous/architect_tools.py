@@ -57,7 +57,7 @@ READ_TOOLS = ("READ_FILE",)
 # name so the model stops asking rather than burning rounds on silence.
 UNAVAILABLE_TOOLS = ("LIST_DIR", "GLOB", "GREP", "FIND")
 # Tools refused on principle. The architect writes a design, not code.
-REFUSED_TOOLS = ("WRITE_FILE", "EDIT_FILE", "REMOTE_EXEC", "SAVE_MEMORY")
+REFUSED_TOOLS = ("WRITE_FILE", "EDIT_FILE", "REMOTE_EXEC")
 
 _ALL = READ_TOOLS + UNAVAILABLE_TOOLS + REFUSED_TOOLS
 _MARKER_RE = re.compile(

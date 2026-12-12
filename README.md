@@ -96,14 +96,14 @@ Full ticket-by-ticket detail: [CHANGELOG.md](CHANGELOG.md).
 │ src/coding_model_client/          │                        │ coding_model_server.server          │
 │   main.py                         │                        │   (FastAPI :5000)                   │
 │   orchestrator.py                 │                        │                                     │
-│   completion.py                   │        HTTP/SSE        │ ├─ routes/ (chat, memory,           │
+│   completion.py                   │        HTTP/SSE        │ ├─ routes/ (chat, tools,            │
 │   compaction.py                   │◄──────────────────────►│ │    autonomous, admin, meta)       │
 │   commands.py                     │  /v1/chat/completions  │ ├─ llama_server backend             │
 │   history.py                      │                        │ │    (one llama-server subprocess)  │
-│                                   │                        │ ├─ memory_service (ChromaDB + RAG)  │
-│ imports                           │                        │ ├─ web_search_service               │
-│ coding_model_server.tool_handlers │                        │ ├─ mcp_service (Apple Deep Docs)    │
-│ and runs tools LOCALLY            │                        │ └─ orchestrator_daemon (autonomous) │
+│                                   │                        │ ├─ web_search_service               │
+│ imports                           │                        │ ├─ mcp_service (Apple Deep Docs)    │
+│ coding_model_server.tool_handlers │                        │ └─ orchestrator_daemon (autonomous) │
+│ and runs tools LOCALLY            │                        │                                     │
 └───────────────────────────────────┘                        └─────────────────────────────────────┘
 ```
 
@@ -166,7 +166,7 @@ curl localhost:5000/health  # sanity check
 Dependencies live in `pyproject.toml` (single source of truth). `bin/setup.sh`
 runs `pip install -e .`, which installs the core deps, makes the three `src/`
 packages importable, and wires the `coding-model-client` / `coding-model-autonomous` console
-scripts. For the client's optional niceties (rich output, scraping) add the
+scripts. For the client's optional niceties (rich output) add the
 extra: `pip install -e '.[client]'`.
 
 Or as a systemd service. The units in `systemd/` are **templates** — they ship
@@ -184,9 +184,8 @@ journalctl -u coding-model-server -f   # view logs
 `systemd/` ships four services you will want — `coding-model-server` (inference
 API), `coding-model-orchestrator` (autonomous mode), `coding-model-dashboard`
 (static dashboard on :3001) and `coding-model-monitor` (resource sampler) — plus
-two optional timer-driven jobs, `coding-model-apple-docs-refresh` and
-`coding-model-mcp-update`, which only matter if you use the Apple-docs RAG
-collection. Every one is a template; substitute as above.
+one optional timer-driven job, `coding-model-mcp-update`, which only matters if
+you use the Apple Deep Docs MCP. Every one is a template; substitute as above.
 
 After pulling code or editing a `systemd/*.service` unit, redeploy the running
 services (syncs units, reloads, restarts server → orchestrator → dashboard in
@@ -338,10 +337,7 @@ in particular would be ambiguous, since `dense_architect` plans and
 | Command | Description |
 |---------|-------------|
 | `/review` | Fan the uncommitted git diff out to 4 judges (Claude, Gemini, `implementer`, `deep_reviewer`) |
-| `/ingest <path>` | Ingest a PDF into RAG memory (`local:` prefix for client-side files) |
-| `/ingest-code <dir>` | Ingest a codebase with AST-aware chunking |
 | `/apple <tool> <args>` | Apple Deep Docs MCP (server-side) |
-| `/scrape [framework]` | Run the documentation scraper. No argument = ALL frameworks (~30k pages — takes hours) |
 
 ## Tool System
 
@@ -357,10 +353,8 @@ the model sees is `Config.BASE_TOOLS`, defined in `src/coding_model_server/agent
 | `<<<LIST_DIR>>>path` | List directory |
 | `<<<GLOB>>>pattern` | Find files by pattern |
 | `<<<GREP>>>pattern\|path\|options` | Search file contents |
-| `<<<SAVE_MEMORY>>>fact` | Save to RAG memory |
 | `<<<WEB_SEARCH>>>query` | Web search |
 | `<<<APPLE_DEEP_DOCS>>>{"tool":...}` | Apple docs (server MCP) |
-| `<<<INGEST_PDF>>>path` | Ingest a PDF into memory |
 | `<<<SCRATCHPAD>>>` | Update working memory (FACTS, OPEN_QUESTIONS, DEAD_ENDS) |
 | `<<<PLAN>>>` | Create/update a retrieval plan |
 | `<<<CONFIDENCE>>>N` | Report confidence 0–100 |
@@ -639,11 +633,6 @@ header (or `Authorization: Bearer <key>`).
 | `GET /health` | Health check (`status`, `model_loaded`, `agents`) |
 | `GET /v1/models` | List available agents |
 | `POST /v1/chat/completions` | Chat completion (streaming/non-streaming) |
-| `POST /v1/memory` | Save to RAG memory (200K char limit, content-hash dedup) |
-| `POST /v1/memory/search` | Search RAG memory |
-| `POST /v1/memory/delete` | Delete memories by id and/or metadata filter |
-| `POST /v1/memory/ingest` | Ingest a PDF into memory |
-| `POST /v1/files/upload` | Upload a file to the server |
 | `POST /v1/tools/search` | Web search |
 | `POST /v1/tools/apple_deep_docs` | Apple Deep Docs MCP call |
 | `POST /v1/autonomous/specs` | Submit a markdown spec |
@@ -657,7 +646,6 @@ header (or `Authorization: Bearer <key>`).
 | `POST /v1/autonomous/gates/{id}/respond` | Approve or reject a gate |
 | `GET /v1/admin/metrics` | Request metrics |
 | `GET /v1/admin/gpu_stats` | GPU sampler output |
-| `GET /v1/admin/rag_stats` | RAG retrieval outcomes (skipped/empty/injected/…) for the dashboard |
 | `GET /v1/admin/active_model` | Which model is currently loaded |
 
 ## Project Structure
@@ -675,7 +663,7 @@ coding-model-server/
 ├── src/
 │   ├── coding_model_server/     # FastAPI server + orchestrator daemon + shared modules
 │   │   ├── server.py           #   FastAPI app assembly, CORS, router wiring
-│   │   ├── routes/             #   Endpoints: chat, memory, autonomous, admin, meta
+│   │   ├── routes/             #   Endpoints: chat, tools, autonomous, admin, meta
 │   │   ├── config.py           #   Config: server settings; the interface to the two below
 │   │   ├── roster.py           #   Model configs (with their measurements) and the agents
 │   │   ├── agent_prompts.py    #   Interactive agents' prompts, tool reference, budget guidance
@@ -687,13 +675,11 @@ coding-model-server/
 │   │   ├── tool_handlers/      #   Tool dispatch, permissions, file ops, shell,
 │   │   │                       #   safety gates — imported and RUN BY THE CLIENT
 │   │   ├── tool_state.py       #   Permission mode, write counts, checkpoints
-│   │   ├── memory_service.py   #   ChromaDB RAG service
 │   │   ├── web_search_service.py
 │   │   ├── mcp_service.py      #   Apple Deep Docs MCP client (JSON-RPC handshake)
 │   │   ├── streaming.py        #   SSE chunking, ThinkingStripper
 │   │   ├── external_judges.py  #   Claude / Gemini call wrappers (client /review, scripts/eval_agents.py)
-│   │   ├── metrics.py          #   GPU sampler + request metrics
-│   │   └── code_chunker.py     #   tree-sitter-aware code chunking for RAG
+│   │   └── metrics.py          #   GPU sampler + request metrics
 │   ├── coding_model_client/     # Modular chat client package
 │   │   ├── main.py             #   Chat loop, startup
 │   │   ├── __main__.py         #   `python -m coding_model_client` entry
@@ -703,11 +689,11 @@ coding-model-server/
 │   │   ├── commands.py         #   Slash command handlers
 │   │   ├── review.py           #   /review multi-judge fan-out
 │   │   ├── autonomous.py       #   `coding-model-autonomous` CLI entry
-│   │   ├── services.py         #   Server-side service calls (ingest, scrape, MCP)
+│   │   ├── services.py         #   Server-side service calls (web search, MCP)
 │   │   ├── history.py          #   Session persistence
 │   │   ├── config.py           #   Client-side configuration, constants
 │   │   ├── models.py           #   Agent theme management
-│   │   └── agentic/            #   RAG: scratchpad, planner, budget, confidence
+│   │   └── agentic/            #   Scratchpad, planner, budget, confidence
 │   └── coding_model_autonomous/ # The pipeline: task store, kernel, agents
 │       │                       #   ── store ──
 │       ├── db.py               #   SQLite-backed task store (WAL, thread-safe)
@@ -755,7 +741,6 @@ coding-model-server/
 ├── polkit/                     # polkit rule: sudo-free restart of the units (redeploy.sh)
 ├── git-server/                 # git-shell wrapper + pre-receive hook for pipeline attempt branches
 ├── tools/                      # llama-server binary + shared libs, appledeepdoc-mcp (gitignored — you supply them)
-├── scraping/                   # Apple documentation scraper
 ├── dashboard/                  # TypeScript React dashboard
 ├── mac_runner/                 # Swift/Xcode test runner service; deploys on the Mac, not here
 ├── docs/
@@ -765,11 +750,10 @@ coding-model-server/
 │   ├── SERVING.md              #   How the server swaps models on one GPU
 │   ├── MAC_RUNNER.md           #   The Mac runner: install, update, the two-host deploy rule
 │   ├── CONFIGURATION.md        #   Env vars, agent-config knobs, systemd
-│   ├── RAG_UPDATES.md          #   RAG database + agentic query layer
 │   ├── SECURITY_MIGRATION.md   #   The loopback + admin-key hardening, and how to undo it
 │   ├── specs/                  #   Specs the pipeline has been run against (author's projects)
 │   └── designs/                #   Design proposals that preceded larger tickets
-├── var/                        # Runtime state, git-ignored: tasks_db/, memory_db/, server_stats.csv
+├── var/                        # Runtime state, git-ignored: tasks_db/, server_stats.csv
 └── .archive/                   # Superseded backups, git-ignored
 ```
 

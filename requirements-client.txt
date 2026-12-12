@@ -1,6 +1,6 @@
 # Client dependencies are declared in pyproject.toml under the `client` extra.
 #
-# Install the chat client with its optional niceties (rich, beautifulsoup4):
+# Install the chat client with its optional niceties (rich):
 #     pip install -e '.[client]'
 #
 # This file is kept only as a pointer for `pip install -r` muscle memory; it

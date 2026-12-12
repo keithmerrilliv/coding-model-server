@@ -21,7 +21,6 @@ import asyncio
 from unittest import mock
 
 from chat_harness import drive_chat
-from coding_model_server.routes import chat
 
 
 def _has_running_loop() -> bool:
@@ -32,7 +31,7 @@ def _has_running_loop() -> bool:
         return False
 
 
-def _run_chat(monkeypatch, *, memory=None):
+def _run_chat(monkeypatch):
     """Drive chat_completions with mocked singletons; return the observed dict.
 
     observed records, for each blocking call, whether a running event loop was
@@ -56,7 +55,7 @@ def _run_chat(monkeypatch, *, memory=None):
     fake_mgr.tokenize.side_effect = _record_tokenize
     fake_mgr.proxy_sync.side_effect = _record_proxy_sync
 
-    result, _ = drive_chat(monkeypatch, memory=memory, manager=fake_mgr)
+    result, _ = drive_chat(monkeypatch, manager=fake_mgr)
     return result, observed, fake_mgr
 
 
@@ -83,25 +82,3 @@ def test_tokenize_budget_estimation_is_offloaded_off_the_event_loop(monkeypatch)
     assert all(seen is False for seen in observed["tokenize_on_loop"]), (
         "every /tokenize round-trip must run off the event loop (DEV-113)"
     )
-
-
-def test_rag_suffix_is_tokenized_apart_from_the_base_prompt(monkeypatch):
-    """DEV-113 cache split: the volatile RAG block must be tokenized as its own
-    string, never concatenated onto the stable base prompt (which would change
-    the base's hash every retrieval and defeat the tokenize cache)."""
-    fake_memory = mock.Mock()
-    marker = "MEMORY-BLOCK-UNIQUE-abc123"
-    fake_memory.get_context_string.return_value = marker
-
-    _, observed, fake_mgr = _run_chat(monkeypatch, memory=fake_memory)
-
-    tokenized = [c.args[0] for c in fake_mgr.tokenize.call_args_list]
-    # The base agent prompt is tokenized as a standalone string...
-    base_prompt = chat.Config.AGENTS["implementer"]["system_prompt"]
-    assert base_prompt in tokenized, "base system prompt must be tokenized on its own"
-    # ...and no tokenized string is the base with the memory block glued on.
-    assert not any(marker in t and t != marker and base_prompt in t for t in tokenized), (
-        "base prompt and RAG block must not be tokenized as one concatenated string"
-    )
-    # The RAG block itself is tokenized separately (it carries the marker).
-    assert any(marker in t for t in tokenized), "RAG suffix must be tokenized separately"

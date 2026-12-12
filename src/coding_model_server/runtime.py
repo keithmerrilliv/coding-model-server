@@ -6,9 +6,9 @@ process-wide singletons and the lifespan-initialized services without a circular
 import back to the app module.
 
 The long-lived singletons (``llama_server_manager``, ``chat_admission``) are
-created at import. The services that depend on heavy startup (memory, web
-search, Apple Deep Docs MCP) are created in the app lifespan and published onto
-the mutable ``services`` holder — routes read ``services.memory`` etc. at
+created at import. The services that depend on heavy startup (web search,
+Apple Deep Docs MCP) are created in the app lifespan and published onto
+the mutable ``services`` holder — routes read ``services.web_search`` etc. at
 call-time, after lifespan has populated them.
 """
 import hmac
@@ -190,10 +190,9 @@ chat_admission = AdmissionController(CHAT_MAX_INFLIGHT)
 class _Services:
     """Mutable holder for services initialized in the app lifespan.
 
-    Routes access these at call-time (``runtime.services.memory``), so they see
+    Routes access these at call-time (``runtime.services.web_search``), so they see
     whatever lifespan published rather than capturing ``None`` at import.
     """
-    memory = None          # MemoryService
     web_search = None       # WebSearchService
     apple_deep_docs = None  # AppleDeepDocsService
 

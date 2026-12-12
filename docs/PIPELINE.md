@@ -277,14 +277,13 @@ because each is a single yes/no with one consequence.
 | **Artifact paths** (`delivery.unsafe_artifact_reason`, `workspace.artifact_path`) | At every artifact write, and again before delivery | That the path is relative, has no `..` and no `.git` component, and that neither the file nor a directory above it in the workspace is a symlink; after the clone, that the destination does not resolve outside it or into its `.git` | The write is refused and recorded (`refused_git_control`); delivery refuses the whole set before any git command, naming the path |
 | **Base assessment** (`delivery.assess_base`, DEV-756, DEV-810) | Before delivery, against a fresh clone of the default branch | Whether the delivered snapshot would delete tests the default branch has | A deletion is refused on any base. A rename on a current base is delivered with both names recorded. A rename on a stale or unrecorded base is refused, since decay and intent cannot be told apart there |
 
-## Three things called "corpus"
+## Two things called "corpus"
 
-The word was used for all three of these and the ambiguity cost real time, so
-each now has its own name. Only the first is still called a corpus.
+The word was used for both of these and the ambiguity cost real time, so each
+now has its own name.
 
 | name | what it is | where it lives |
 |---|---|---|
-| **the retrieval corpus** | the RAG collection the server's memory search reads: 30,290 chunks scraped from developer.apple.com (SwiftUI, RealityKit, Metal, Foundation, Swift, ARKit …). Nothing but Apple API documentation is in it. The pipeline no longer retrieves from it (DEV-1062); the interactive client still can. | Chroma collection `qwen_agent_memory` under `var/memory_db` |
 | **the spec archive** | every completed pipeline run kept on disk — plan, spec, design, assembled context, test output. What a new guard is measured against before it ships, so "it fires on 22 of 96 real specs" is a number rather than a hope (DEV-712). | `var/tasks_db/specs/` — **gitignored**, so a worktree has none of it and its tests collect nothing there |
 | **the synthesis corpus** | the prior attempts' files that synthesis builds a repair from. Always written with the qualifier. | `retry_history/` in a spec's workspace |
 

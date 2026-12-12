@@ -163,8 +163,8 @@ class FakeModelServer:
         return [c for c in self.calls if c.role == role]
 
     # the seam itself ---------------------------------------------------------
-    def post(self, model, messages, *, timeout=None, skip_memory=True,
-             retry_5xx=False, **params):
+    def post(self, model, messages, *, timeout=None, retry_5xx=False,
+             **params):
         role = role_of(messages)
         queue = self.scripts.get(role)
         if queue:

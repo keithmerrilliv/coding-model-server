@@ -3,16 +3,14 @@
 process_remote_commands scans an agent response for <<<TAG>>> markers and runs
 the matching handler from files/shell (plus external handlers via state); the
 git-style SEARCH/REPLACE normalizer and the markdown-code-block fallback live
-here too. ingest_pdf_content is dispatch-only, so it stays with this layer.
+here too.
 """
-import os
 import re
 from typing import List, Optional
 
 from coding_model_server.tool_state import state
 from coding_model_server.tool_handlers.editing import _compact_summary, _strip_confidence_markers
 from coding_model_server.tool_handlers.files import (
-    _confirm_protected_read,
     edit_file_content,
     glob_files,
     grep_search,
@@ -28,7 +26,7 @@ from coding_model_server.tool_handlers.shell import execute_remote_command
 # machine through one of these, so they get an approval gate at dispatch time.
 # APPLE_DEEP_DOCS also egresses, but only to fixed Apple documentation
 # endpoints — they carry no attacker-chosen destination, so they are not gated.
-_OUTBOUND_FETCH_TAGS = frozenset({'WEB_SEARCH', 'DEEP_INGEST'})
+_OUTBOUND_FETCH_TAGS = frozenset({'WEB_SEARCH'})
 
 
 def _confirm_outbound_fetch(tag, arg):
@@ -174,11 +172,8 @@ def process_remote_commands(response_text: str) -> Optional[str]:
         'LIST_DIR':       lambda arg: list_directory(arg),
         'GLOB':           lambda arg: glob_files(arg),
         'GREP':           lambda arg: grep_search(arg),
-        'SAVE_MEMORY':    lambda arg: state.external_handlers['save_memory'](arg.strip()),
         'WEB_SEARCH':     lambda arg: state.external_handlers['web_search'](arg.strip()),
         'APPLE_DEEP_DOCS': lambda arg: state.external_handlers['handle_apple_deep_docs'](arg.strip()),
-        'INGEST_PDF':     lambda arg: ingest_pdf_content(arg),
-        'DEEP_INGEST':    lambda arg: state.external_handlers['ingest_url_content'](arg.strip()),
     }
 
     # Build regex from known tags so internal markers (<<<OLD>>>, <<<NEW>>>) are not
@@ -329,91 +324,3 @@ def extract_fallback_commands(response_text: str) -> List[str]:
             commands.append(block)
 
     return commands
-
-
-def ingest_pdf_content(payload):
-    """Ingest a PDF file into memory. Can handle both local client files and server files.
-
-    Payload format:
-        /path/to/document.pdf       - Path to PDF file (on client or server)
-        local:/path/to/document.pdf - Explicitly indicates client-side file to upload first
-
-    Examples:
-        /home/user/docs/manual.pdf
-        local:/Users/me/Documents/report.pdf
-    """
-    try:
-        import base64
-        import requests
-
-        path = payload.strip()
-        if not path:
-            return "Error: No PDF path provided"
-
-        # Check if this is a local file that needs to be uploaded
-        if path.startswith('local:') or not path.startswith('/'):
-            # This is a local file path - we need to upload it first
-            if path.startswith('local:'):
-                local_path = path[6:]  # Remove 'local:' prefix
-            else:
-                local_path = path
-
-            # Expand user path if needed
-            local_path = os.path.expanduser(local_path)
-
-            # Check if file exists locally
-            if not os.path.exists(local_path):
-                return f"Error: Local file not found: {local_path}"
-
-            # The upload sends the file's bytes off this machine, so a
-            # protected path asks first, as READ_FILE does.
-            denial = _confirm_protected_read(local_path, 'ingest', 'file')
-            if denial is not None:
-                return denial
-
-            # Read the file content
-            with open(local_path, 'rb') as f:
-                file_content = f.read()
-
-            # Encode as base64
-            encoded_content = base64.b64encode(file_content).decode('utf-8')
-
-            # Upload the file to the server
-            upload_payload = {
-                "filename": os.path.basename(local_path),
-                "content": encoded_content
-            }
-
-            upload_url = getattr(
-                state.config, "FILES_UPLOAD_URL",
-                f"http://{state.config.LINUX_SERVER_IP}:5000/v1/files/upload",
-            )
-            state.print_colored(f"Uploading {local_path} to server...", state.colors['CYAN'])
-
-            response = requests.post(upload_url, json=upload_payload, timeout=state.config.LONG_REQUEST_TIMEOUT)
-            if response.status_code != 200:
-                return f"Error uploading file: {response.text}"
-
-            upload_result = response.json()
-            server_path = upload_result.get("path", "")
-
-            if not server_path:
-                return "Error: Upload succeeded but no path returned"
-
-            state.print_colored(f"File uploaded to server: {server_path}", state.colors['GREEN'])
-
-            # Now ingest the uploaded file
-            result = state.external_handlers['ingest_pdf'](server_path)
-            return result
-        else:
-            # This is a server-side file path - ingest directly. When the
-            # client runs on the server host it is also a local path, so the
-            # protected-path gate applies here too.
-            denial = _confirm_protected_read(path, 'ingest', 'file')
-            if denial is not None:
-                return denial
-            result = state.external_handlers['ingest_pdf'](path)
-            return result
-    except Exception as e:
-        state.logger.error("Error ingesting PDF %s: %s", path, str(e))
-        return f"Error ingesting PDF: {str(e)}"

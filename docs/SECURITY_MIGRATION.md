@@ -31,9 +31,9 @@ checkout.
 # Linux server — full server dependency set.
 cd ~/Dev/coding-model-server && venv/bin/pip install -e .
 
-# Mac dev machine — client only. --no-deps avoids building llama-cpp-python,
-# transformers, and chromadb, none of which the client needs. The client runs
-# on requests + python-dotenv; rich and beautifulsoup4 are optional extras.
+# Mac dev machine — client only. --no-deps skips the server's dependencies,
+# none of which the client needs. The client runs on requests + python-dotenv;
+# rich is an optional extra.
 cd /Users/youruser/Dev/coding-model-server && venv/bin/pip install -e . --no-deps
 ```
 
@@ -199,12 +199,12 @@ On the Linux server:
 ss -lntp | grep 5000
 
 # Auth is enforced — this should return 401.
-curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:5000/v1/memory
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:5000/v1/admin/metrics
 
 # With the new key it should succeed.
 curl -s -o /dev/null -w '%{http_code}\n' \
   -H "X-Admin-Key: $(grep ^ADMIN_API_KEY ~/.config/coding-model-server/.env | cut -d= -f2-)" \
-  http://127.0.0.1:5000/v1/memory
+  http://127.0.0.1:5000/v1/admin/metrics
 
 # Orchestrator can invoke the sandbox — run a trivial spec through the
 # executing state and check the log for `running tests via bwrap`.
@@ -433,7 +433,6 @@ list.
 
 - **Shell execution**: `src/coding_model_server/tool_handlers/shell.py` still uses `subprocess.run(..., shell=True)` gated by a regex deny-list. The default is now off (`ALLOW_SHELL_MODE=false`), but turning it on still exposes the class of bypasses called out in the audit. A parsed-allowlist rewrite is the proper fix.
 - **Shell is not workspace-confined**: `WRITE_FILE` / `EDIT_FILE` are hard-confined to the workspace (see `CODING_MODEL_WORKSPACE` in `docs/CONFIGURATION.md`), and shell commands *run* with the workspace as their CWD — but that is a default, not a jail. With `shell=True` a command can still `cd` out and write anywhere the user can. Confining it needs the same sandboxing the item above calls for.
-- **Scraping SSRF**: `scraping/*` and `ingest_url_content` accept arbitrary URLs and follow redirects. Not addressed in this pass.
 - **Rate limiting**: still none. A misbehaving client can DoS the server even when authenticated.
 - ~~**Mac runner sandbox is disabled in practice**~~ **Resolved (DEV-422, DEV-705):** app-hosted XCTest cannot run under `sandbox-exec` (DEV-403), so `xcodebuild_test` now runs in a throwaway tart VM, and `swift_test` runs under the `sandbox-exec` profile with the sandbox switch on. See [MAC_RUNNER.md](MAC_RUNNER.md).
 - **`EnvironmentFile=-` fails open**: the systemd units tolerate a missing env file by design (the leading dash). If the `.env` is ever moved or mistyped, the server starts with an empty `ADMIN_API_KEY` instead of failing loudly. The lifespan guard in `runtime.py` catches this (it refuses to boot unauthenticated), but the units themselves will not complain — check `journalctl` after any change to the env path.

@@ -20,7 +20,6 @@ async def root():
         "endpoints": {
             "models": "/v1/models",
             "chat": "/v1/chat/completions",
-            "memory": "/v1/memory",
             "search": "/v1/tools/search",
             "health": "/health",
             "docs": "/docs"

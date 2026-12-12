@@ -127,7 +127,6 @@ sequenceDiagram
     O->>R: POST /v1/chat/completions
     R->>R: admit_or_503
     R->>M: ensure_running, reserve_slot=True, in a worker thread
-    Note over R: RAG retrieval runs at the same time
     M->>M: take the swap lock, signature differs, guard passes
     M->>Old: save slot KV, if 8,192 or more tokens are cached
     M->>Old: SIGTERM the process group, SIGKILL after 10 s

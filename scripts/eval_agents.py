@@ -89,8 +89,8 @@ def scrub(text):
 # material in the prompt, so an inspecting model finds nothing and must answer
 # from what it was given — the same footing as a model that never inspects.
 _READ_TOOLS = ("READ_FILE", "LIST_DIR", "GLOB", "GREP")
-_REFUSED_TOOLS = ("REMOTE_EXEC", "WRITE_FILE", "EDIT_FILE", "SAVE_MEMORY", "WEB_SEARCH",
-                  "APPLE_DEEP_DOCS", "INGEST_PDF", "DEEP_INGEST")
+_REFUSED_TOOLS = ("REMOTE_EXEC", "WRITE_FILE", "EDIT_FILE", "WEB_SEARCH",
+                  "APPLE_DEEP_DOCS")
 _ACK_TOOLS = ("PLAN", "SCRATCHPAD", "CONFIDENCE")
 _ALL_TAGS = _READ_TOOLS + _REFUSED_TOOLS + _ACK_TOOLS
 # A marker's argument is one line for the path/pattern tools and runs to the
@@ -262,7 +262,7 @@ def _completion(server, headers, agent, messages, max_tokens):
 
 
 def ask_agent(server, headers, agent, prompt, max_tokens, system=None, tool_loop=0, sandbox=None):
-    """One answer through the real server path (system prompt, budget, RAG).
+    """One answer through the real server path (system prompt, budget).
 
     With tool_loop == 0 this is exactly one completion, judged as is. With
     tool_loop == N, a completion that carries tool markers gets them answered
