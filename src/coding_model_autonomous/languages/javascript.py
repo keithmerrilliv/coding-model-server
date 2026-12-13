@@ -70,10 +70,36 @@ def count_js_tests(source: str) -> int:
     return len(_JS_TEST_RE.findall(source))
 
 
+# A file-scope declaration in JavaScript or TypeScript. `export default`
+# followed by an anonymous function or class is named "default"; `export
+# default <expression>`, `export { … }` and `import` are statements.
+_DECLARATION_HEADER_RE = re.compile(
+    r"(?:export[ \t]+)?(?P<default>default[ \t]+)?(?:declare[ \t]+)?"
+    r"(?:abstract[ \t]+)?(?:async[ \t]+)?"
+    r"(?P<kw>function\*?|class|interface|type|enum|namespace|module|const|let|var)"
+    r"(?:[ \t]+(?P<name>[A-Za-z_$][\w$]*))?")
+
+
 class JavaScriptPack(LanguagePack):
     name = "javascript"
     frameworks = frozenset({"jest", "vitest", "node_test"})
     counts_tests = True
+
+    splits_declarations = True
+    declaration_lead_prefixes = ("//", "/*", "@")
+
+    def declaration_header(self, line: str) -> Optional[tuple[str, str]]:
+        m = _DECLARATION_HEADER_RE.match(line)
+        if m is None:
+            return None
+        kind = m.group("kw").rstrip("*")
+        if m.group("name"):
+            return kind, m.group("name")
+        # Only a default export may be anonymous; `const` with no name is a
+        # destructuring statement.
+        if m.group("default") and kind in ("function", "class"):
+            return kind, "default"
+        return None
 
     def count_tests(self, source: str) -> int:
         return count_js_tests(source)

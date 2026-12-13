@@ -123,6 +123,26 @@ _TOPLEVEL_DECL_RE = re.compile(
     re.MULTILINE)
 
 
+# Any file-scope declaration, for splitting a file into the regions a
+# rewrite can be attributed to. Unlike _TOPLEVEL_DECL_RE this takes
+# `extension` (keyed by the type it extends, so it never collides with that
+# type's own declaration), functions and stored globals, and it reads one
+# line, not a file. An attribute on a line of its own is not a header: it
+# leads the declaration below it.
+_DECLARATION_HEADER_RE = re.compile(
+    r"(?:@[A-Za-z_]\w*(?:[ \t]*\([^)]*\))?[ \t]+)*"
+    r"(?:(?:public|internal|fileprivate|private|package|final|open|indirect"
+    r"|static|nonisolated|distributed|lazy|weak)(?:\([a-z]+\))?[ \t]+)*"
+    r"(struct|class|enum|protocol|actor|extension|typealias|func|let|var)"
+    r"[ \t]+([A-Za-z_][\w.]*)")
+
+
+def declaration_header(line: str) -> "tuple[str, str] | None":
+    """``(kind, name)`` when a column-0 *line* opens a file-scope declaration."""
+    m = _DECLARATION_HEADER_RE.match(line)
+    return (m.group(1), m.group(2)) if m else None
+
+
 @dataclass(frozen=True)
 class Declaration:
     """One top-level type declaration: where it is and what it names."""

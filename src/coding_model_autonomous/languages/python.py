@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from typing import Optional
 
 from .base import RULE_SEAM_IMPORTS, LanguagePack
 
@@ -49,6 +50,14 @@ def _count_pytest_tests(source: str) -> int:
     return count
 
 
+# A file-scope `def`/`class`, or a file-scope assignment to one plain name
+# (a constant, a compiled pattern, a table). Augmented assignment and
+# attribute or subscript targets change an existing object and are statements.
+_DECLARATION_HEADER_RE = re.compile(
+    r"(?:(?:async[ \t]+)?(?P<kw>def|class)[ \t]+(?P<name>[A-Za-z_]\w*)"
+    r"|(?P<target>[A-Za-z_]\w*)[ \t]*(?::[^=\n]+)?=(?!=))")
+
+
 class PythonPack(LanguagePack):
     name = "python"
     frameworks = frozenset({"pytest"})
@@ -62,6 +71,18 @@ class PythonPack(LanguagePack):
     })
 
     counts_tests = True
+
+    splits_declarations = True
+    declaration_lead_prefixes = ("#", "@")
+
+    def declaration_header(self, line: str) -> Optional[tuple[str, str]]:
+        m = _DECLARATION_HEADER_RE.match(line)
+        if m is None:
+            return None
+        if m.group("name"):
+            return ("class" if m.group("kw") == "class" else "def",
+                    m.group("name"))
+        return "assignment", m.group("target")
 
     def count_tests(self, source: str) -> int:
         return _count_pytest_tests(source)
