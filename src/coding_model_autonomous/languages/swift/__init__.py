@@ -80,7 +80,8 @@ class SwiftPack(LanguagePack):
     def count_tests(self, source: str) -> int:
         return counting.count_swift_tests(source)
 
-    def normalize(self, path: str, content: str) -> tuple[str, Optional[str]]:
+    def normalize(self, path: str, content: str,
+                  base: Optional[str] = None) -> tuple[str, Optional[str]]:
         if not path.endswith(".swift"):
             return content, None
         new_content, needed = fixes._ensure_foundation_import(content)

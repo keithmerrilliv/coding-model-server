@@ -61,18 +61,22 @@ def protected_type_collisions(
 
 def normalize_boilerplate(
     files: list[tuple[str, str]],
+    bases: "dict[str, str] | None" = None,
 ) -> tuple[list[tuple[str, str]], list[str]]:
     """Deterministically fix boilerplate the reviewer checks. Returns the
     (possibly rewritten) file list and a list of human-readable change notes.
 
     The fixes are the language packs' (``LanguagePack.normalize``): today,
     exact-pinned package.json ranges and a missing Swift `import Foundation`
-    (DEV-540).
+    (DEV-540). *bases* maps a path to the repository's version of it, so a
+    fix can leave alone what the repository already had.
     """
     out: list[tuple[str, str]] = []
     notes: list[str] = []
+    bases = bases or {}
     for path, content in files:
-        content, file_notes = languages.normalize_file(path, content)
+        content, file_notes = languages.normalize_file(
+            path, content, bases.get(path))
         notes += file_notes
         out.append((path, content))
     return out, notes
