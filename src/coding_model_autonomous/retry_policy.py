@@ -596,6 +596,43 @@ def previous_plans(db: Database, spec_id: str, task_id: str) -> list:
             if getattr(ev, "task_id", None) == task_id]
 
 
+# The feedback a retry is shown is the last attempt's alone, and the rotation
+# hands each retry to a different model. Without the older verdicts, attempt
+# N+2 walks into the failure attempt N already met: the model that learned of
+# it is not the one being asked. The history is kept out of the feedback text
+# on purpose — it grows every retry, so folding it in would change
+# `feedback_digest` each time and no dispatch could ever be recognised as a
+# repeat of an earlier one.
+ATTEMPT_HISTORY_DETAIL_CHARS = 240
+
+
+def attempt_history(db: Database, spec_id: str, task_id: str,
+                    before_retry: int) -> list:
+    """Oldest first: one ``{retry, agent, cls, detail}`` row per attempt of
+    *task_id* before *before_retry* that ended in a verdict, ``detail`` being
+    the first line of the failure text. Empty unless at least two attempts
+    qualify — a single one is the attempt whose full feedback the prompt
+    already carries, and repeating it as a history of one says nothing."""
+    by_retry: dict = {}
+    for p in _classified_on_task(db, spec_id, task_id):  # newest first
+        retry = p.get("retry")
+        if (p.get("outcome") != "verdict" or not isinstance(retry, int)
+                or retry >= before_retry or retry in by_retry):
+            continue
+        lines = str(p.get("detail") or "").strip().splitlines()
+        detail = " ".join(lines[0].split()) if lines else ""
+        # The applier ends its first line by introducing a SEARCH preview
+        # that sits on the lines below, which the history does not carry.
+        detail = detail.removesuffix("The SEARCH was:").rstrip()
+        if len(detail) > ATTEMPT_HISTORY_DETAIL_CHARS:
+            detail = detail[:ATTEMPT_HISTORY_DETAIL_CHARS - 1].rstrip() + "…"
+        by_retry[retry] = {"retry": retry, "agent": p.get("agent") or "",
+                           "cls": p.get("cls") or "", "detail": detail}
+    if len(by_retry) < 2:
+        return []
+    return [by_retry[r] for r in sorted(by_retry)]
+
+
 def identical_earlier_attempt(plan: AttemptPlan, prior_plans: list) -> Optional[int]:
     """The retry index of an earlier attempt with the same levers, or None."""
     for p in prior_plans:
