@@ -109,7 +109,7 @@ class ApplyResult:
     error: str | None = None        # precise diagnostic when not ok
     failed_index: int | None = None  # 1-based index of the block that failed
     failed_block: EditBlock | None = None
-    reason: str | None = None       # "empty_search" | "not_found" | "ambiguous"
+    reason: str | None = None       # "empty_search" | "not_found" | "ambiguous" | "consumed_by_earlier"
     # DEV-638: how each block landed, in order — which ladder tier matched it
     # and (for the fuzzy tier) how similar the matched window was.
     applied: list["AppliedBlock"] = field(default_factory=list)
@@ -629,6 +629,41 @@ def _splice(content: str, start: int, size: int,
     return "\n".join(lines)
 
 
+def _line_run_in(needle: list[str], haystack: list[str]) -> bool:
+    """Whether ``needle`` occurs as a contiguous run of ``haystack``'s lines."""
+    n = len(needle)
+    return any(haystack[i:i + n] == needle
+               for i in range(len(haystack) - n + 1))
+
+
+def _consumed_by_earlier(blocks: list[EditBlock],
+                         idx: int) -> "tuple[int, str] | None":
+    """Why block ``idx`` (1-based) cannot be found, when an earlier block of
+    the same file is the reason: ``(earlier index, "lies inside" | "contains")``.
+
+    Both SEARCH texts were quoted from the file as it was shown, but blocks
+    apply one after another. When one SEARCH is a run of lines of the other,
+    the earlier block has already replaced the lines the later one quotes, so
+    no retry of the same edit set can apply — the two changes must share a
+    block. Asked only once the ladder has found nothing: an earlier REPLACE
+    that keeps the quoted lines leaves the later block findable, and that is
+    not an error. Lines compare with trailing whitespace ignored, the loosest
+    difference the model introduces when it quotes the same lines twice.
+    """
+    mine = [ln.rstrip() for ln in blocks[idx - 1].search.split("\n")]
+    if not any(mine):
+        return None
+    for other in range(idx - 1, 0, -1):  # nearest earlier block first
+        theirs = [ln.rstrip() for ln in blocks[other - 1].search.split("\n")]
+        if not any(theirs):
+            continue
+        if _line_run_in(mine, theirs):
+            return other, "lies inside"
+        if _line_run_in(theirs, mine):
+            return other, "contains"
+    return None
+
+
 def apply_search_replace(current: str, blocks: list[EditBlock]) -> ApplyResult:
     """Apply anchored edit blocks to ``current``; return new content or an error.
 
@@ -749,6 +784,20 @@ def apply_search_replace(current: str, blocks: list[EditBlock]) -> ApplyResult:
                 closest = (f" Closest window: {near[0][0]:.2f} similarity at "
                            f"line {near[0][1] + 1}, below the {threshold:.2f} "
                            "threshold.")
+        earlier = _consumed_by_earlier(blocks, idx)
+        if earlier is not None:
+            other, relation = earlier
+            return ApplyResult(
+                ok=False,
+                error=(f"edit block #{idx}: its SEARCH {relation} edit block "
+                       f"#{other}'s SEARCH, and block #{other} has already "
+                       "rewritten those lines — blocks apply in order, each "
+                       "against the file as the blocks before it left it. "
+                       f"Make both changes in ONE block, or anchor block "
+                       f"#{idx} on lines no earlier block touches. "
+                       f"The SEARCH was:\n{_snippet(block.search)}"),
+                failed_index=idx, failed_block=block,
+                reason="consumed_by_earlier", applied=applied)
         return ApplyResult(
             ok=False,
             error=(f"edit block #{idx}: SEARCH text not found in the current "

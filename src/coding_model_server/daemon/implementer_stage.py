@@ -1043,7 +1043,8 @@ def _compile_fix_turn(db: Database, spec: Spec, task, spec_dir, spec_md: str,
 # answer: the path is a real file and the anchors missed. A placeholder or
 # mislabelled path names no file, so there is nothing to ask for.
 _RECOVERABLE_APPLY_REASONS = frozenset({
-    "not_found", "ambiguous", "empty_search", "malformed", "no_base"})
+    "not_found", "consumed_by_earlier", "ambiguous", "empty_search",
+    "malformed", "no_base"})
 
 
 def _recover_unappliable_files(db: Database, spec: Spec, task, spec_dir,

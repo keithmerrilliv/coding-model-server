@@ -20,6 +20,7 @@ from coding_model_autonomous import (
     apply_edits, languages, settings,
 )
 from coding_model_autonomous.retry_policy import (
+    attempt_history as _attempt_history,
     rotation as _implementer_rotation,)
 from coding_model_autonomous.parsers import (
     ImplementerResult,
@@ -124,6 +125,8 @@ def _generate_implementation(
     standing_rules = languages.render_target_rules(
         build_check._operator_test_strategy(spec))   # DEV-784
 
+    history = _attempt_history(db, spec.id, task.id, task.retry_count)
+
     def _implementer_prompt(existing, reference, omitted_e=None, omitted_r=None):
         return build_implementer_message(
             spec_md, design_md, rejection_notes=rejection_notes,
@@ -134,7 +137,8 @@ def _generate_implementation(
             edit_mode=settings.DIFF_BASED_EDITS and bool(existing),
             new_files=new_files,
             omitted_existing=omitted_e, omitted_reference=omitted_r,
-            standing_rules=standing_rules or None)
+            standing_rules=standing_rules or None,
+            attempt_history=history)
 
     # DEV-633: budget the two file sections against the window that will
     # actually receive them, BEFORE rendering. fixed_chars is what this exact
@@ -814,6 +818,8 @@ def _generate_one_file(
                 return c
         return None
 
+    history = _attempt_history(db, spec.id, task.id, task.retry_count)
+
     def _per_file_prompt(reference, omitted=None, edit_errors=None):
         return build_per_file_message(
             spec_md, design_md, manifest_entries, entry,
@@ -822,7 +828,7 @@ def _generate_one_file(
             reference_files=reference,
             approval_conditions=approval_conditions,
             edit_mode=edit_mode, edit_errors=edit_errors,
-            omitted_reference=omitted)
+            omitted_reference=omitted, attempt_history=history)
 
     # DEV-633: the protected section is the only droppable part of a per-file
     # prompt — the target's own content and the manifest are what the call is

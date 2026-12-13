@@ -678,6 +678,32 @@ def _render_existing_files(existing_files: list[tuple[str, str]],
     return "".join(out)
 
 
+def render_attempt_history(rows: "list[dict] | None") -> str:
+    """The earlier attempts on this task as a prompt section, or "" when
+    there are none to show (retry_policy.attempt_history decides that).
+
+    A list, not a table: the failure text is quoted from compilers and from
+    the edit applier, and either may hold a `|`.
+    """
+    if not rows:
+        return ""
+    lines = [
+        "\n\n## Earlier Attempts on This Task\n\n",
+        "Every attempt so far, oldest first. Each was made by the agent "
+        "named, and you may not be the one that made it. The feedback above "
+        "is the last attempt's in full; the older failures below are not "
+        "repeated in it. Check what you emit against each one, so that none "
+        "of them comes back:\n\n",
+    ]
+    for row in rows:
+        who = f" ({row.get('agent')})" if row.get("agent") else ""
+        what = row.get("cls") or "failed"
+        detail = f" — {row.get('detail')}" if row.get("detail") else ""
+        lines.append(f"- Attempt {int(row.get('retry', 0)) + 1}{who}: "
+                     f"{what}{detail}\n")
+    return "".join(lines)
+
+
 def build_implementer_message(
     spec_md: str,
     design_md: str,
@@ -692,6 +718,7 @@ def build_implementer_message(
     omitted_reference: list[str] | None = None,
     unresolved: list[str] | None = None,
     standing_rules: str | None = None,
+    attempt_history: list[dict] | None = None,
 ) -> list[dict[str, str]]:
     # DEV-581: edit-mode only changes anything when there ARE existing files to
     # edit. With no existing files the response is all new whole files, so the
@@ -806,6 +833,7 @@ def build_implementer_message(
         user_parts.extend([
             "\n\n## Previous Attempt — Review Feedback\n\n",
             rejection_notes,
+            render_attempt_history(attempt_history),
             task_line,
         ])
     else:
@@ -1068,6 +1096,7 @@ def build_per_file_message(
     edit_mode: bool = False,
     edit_errors: str | None = None,
     omitted_reference: list[str] | None = None,
+    attempt_history: list[dict] | None = None,
 ) -> list[dict[str, str]]:
     # DEV-604: edit mode only means anything when the target already exists.
     # With no existing content the file is new, whole-file emission is correct,
@@ -1160,6 +1189,9 @@ def build_per_file_message(
             "\n## Reviewer feedback to address in this file\n\n",
             rejection_notes, "\n",
         ])
+        history = render_attempt_history(attempt_history)
+        if history:
+            parts.extend([history, "\n"])
     if edit_mode and edit_errors:
         parts.extend([
             "\n## Your previous edit blocks failed to apply\n\n",
