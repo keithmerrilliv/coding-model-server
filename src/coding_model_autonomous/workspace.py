@@ -897,6 +897,16 @@ class ArtifactLedger:
         return all(o.identical for o in outcomes
                    if o.action in (ACTION_RENAMED, *REFUSALS))
 
+    def contents(self, paths: Iterable[str]) -> "dict[str, str]":
+        """What the workspace holds at each of *paths*; unreadable or missing
+        ones are left out."""
+        out = {}
+        for rel in dict.fromkeys(paths):
+            content = self._read(rel)
+            if content is not None:
+                out[rel] = content
+        return out
+
     def size_block(self, paths: Iterable[str], heading: str) -> str:
         """Per-file line counts against the repository version (DEV-636):
         61 vs 6,130 must read as a red flag on the gate."""

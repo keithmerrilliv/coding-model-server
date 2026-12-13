@@ -96,6 +96,20 @@ class LanguagePack:
         """Test declarations in *source*."""
         return 0
 
+    # Whether declaration_header is implemented. A pack that cannot tell one
+    # top-level declaration from the next reports no rewritten declarations,
+    # rather than calling a whole file one changed region.
+    splits_declarations = False
+    #: How a column-0 line starts when it is a comment, attribute or
+    #: decorator that belongs to the declaration directly below it.
+    declaration_lead_prefixes: tuple[str, ...] = ()
+
+    def declaration_header(self, line: str) -> Optional[tuple[str, str]]:
+        """``(kind, name)`` when *line*, which starts at column 0, opens a
+        file-scope declaration; None for any other line (an import, a
+        statement, a preprocessor line)."""
+        return None
+
     def normalize(self, path: str, content: str) -> tuple[str, Optional[str]]:
         """A deterministic boilerplate fix: ``(content, note)``, where a None
         note means the file was left unchanged."""
