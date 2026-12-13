@@ -59,6 +59,7 @@ import os
 import re
 import time
 from dataclasses import asdict, dataclass, field, replace
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional
 
@@ -498,6 +499,10 @@ class SpecContext:
     fetched_at: float = 0.0
     fetched_by: str = ""            # the role whose call ran the fetch
     fetches: int = 0                # runner round-trips this context has cost
+    # The plan's test framework. It decides where a read is served from
+    # (test_runner.tested_repository), so a mid-dispatch read through
+    # reader() comes from the same tree as the files assembled here.
+    framework: Optional[str] = None
     stale: bool = False             # runtime only: a refresh found the runner down
 
     # ── construction ────────────────────────────────────────────────────────
@@ -654,12 +659,13 @@ class SpecContext:
         """
         if not self.repo:
             return None
-        repo, base_ref = self.repo, self.base_ref
+        repo, base_ref, framework = self.repo, self.base_ref, self.framework
 
         def read(paths: Iterable[str]) -> tuple[list[tuple[str, str]],
                                                 list[str]]:
             return test_runner.fetch_repo_files(repo, list(paths),
-                                                base_ref=base_ref)
+                                                base_ref=base_ref,
+                                                framework=framework)
         return read
 
     # ── reuse policy ────────────────────────────────────────────────────────
@@ -801,6 +807,12 @@ def assemble(
     strategy = _strategy(plan)
     repo = strategy.get("repo")
     base_ref = strategy.get("base_ref") or "HEAD"
+    framework = strategy.get("framework")
+    if test_runner.tested_repository(repo, framework) is not None:
+        # The tests run on this host in a tree built from the repository's
+        # delivery remote, so the files are read from there whatever reader
+        # the caller supplied: a role must edit the tree its work is tested on.
+        fetch = partial(test_runner.fetch_repo_files, framework=framework)
     declared = declared_modifications(spec_md)
     candidates = list(dict.fromkeys([
         *declared, *change_surface_path_rows(spec_md),
@@ -836,7 +848,7 @@ def assemble(
         ctx = SpecContext(spec_id=spec_id, repo=repo, base_ref=base_ref,
                           candidates=candidates, declared=declared,
                           protected_paths=protected, fetched_at=now,
-                          fetched_by=role)
+                          fetched_by=role, framework=framework)
         return ctx, False
 
     ref_err = test_runner.unsafe_ref_reason(base_ref)
@@ -848,7 +860,7 @@ def assemble(
         ctx = SpecContext(spec_id=spec_id, repo=repo, base_ref=base_ref,
                           candidates=candidates, declared=declared,
                           protected_paths=protected, fetched_at=now,
-                          fetched_by=role)
+                          fetched_by=role, framework=framework)
         protected_set = set(protected)
         ctx.omitted = [
             Omission(p, SECTION_PROTECTED if p in protected_set
@@ -881,7 +893,7 @@ def assemble(
         ctx = SpecContext(spec_id=spec_id, repo=repo, base_ref=base_ref,
                           candidates=candidates, declared=declared,
                           protected_paths=protected, fetched_at=now,
-                          fetched_by=role)
+                          fetched_by=role, framework=framework)
         protected_set = set(protected)
         ctx.omitted = [
             Omission(p, SECTION_PROTECTED if p in protected_set
@@ -898,7 +910,7 @@ def assemble(
         protected={p: got[p] for p in protected if p in got},
         fetched_at=now, fetched_by=role,
         fetches=(stored.fetches if stored is not None else 0) + 1,
-        ref_state=ref_state,
+        ref_state=ref_state, framework=framework,
     )
     if ref_state.get("in_sync") is False:
         # DEV-701: loud at the point the context is built, because this is
