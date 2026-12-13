@@ -110,7 +110,11 @@ class LanguagePack:
         statement, a preprocessor line)."""
         return None
 
-    def normalize(self, path: str, content: str) -> tuple[str, Optional[str]]:
+    def normalize(self, path: str, content: str,
+                  base: Optional[str] = None) -> tuple[str, Optional[str]]:
         """A deterministic boilerplate fix: ``(content, note)``, where a None
-        note means the file was left unchanged."""
+        note means the file was left unchanged. *base* is the repository's
+        version of the file, or None when it is new or was never fetched; a
+        fix that would otherwise rewrite what the repository already had
+        reads it."""
         return content, None

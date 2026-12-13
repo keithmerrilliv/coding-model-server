@@ -33,6 +33,7 @@ from coding_model_autonomous.workspace import (
     ArtifactLedger,
     read_bytes_nofollow, symlink_in_path,
 )
+from coding_model_autonomous import context as _context
 from coding_model_autonomous import outcome as _outcome
 from coding_model_autonomous import diagnostics as _diagnostics
 from coding_model_autonomous.outcome import (
@@ -155,6 +156,20 @@ def _drop_protected_type_collisions(db: Database, spec: Spec, task, files,
     return [(p, c) for p, c in files if p not in dropped]
 
 
+def _repository_versions(db: Database, spec: Spec) -> "dict[str, str]":
+    """The repository's version of every file the context stage fetched for
+    this spec, from what it persisted beside the ledger: no runner call. Empty
+    when nothing was fetched, which leaves every fix as it was before it could
+    read a base."""
+    try:
+        ctx = _context.SpecContext.load(db.spec_dir(spec.id))
+    except Exception:
+        return {}
+    if ctx is None:
+        return {}
+    return {**dict(ctx.protected), **dict(ctx.editable)}
+
+
 def _normalize_generated_files(db: Database, spec: Spec, task, files, role: str,
                                protected_files=None):
     """Apply deterministic boilerplate fixes and record what changed.
@@ -170,7 +185,8 @@ def _normalize_generated_files(db: Database, spec: Spec, task, files, role: str,
     """
     files = _drop_protected_type_collisions(
         db, spec, task, files, role, protected_files)
-    normalized, notes = normalize_boilerplate(files)
+    normalized, notes = normalize_boilerplate(
+        files, _repository_versions(db, spec))
     if not notes:
         return files
     for note in notes:
