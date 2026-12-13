@@ -104,9 +104,21 @@ _JS_TEST_RE = re.compile(
     re.MULTILINE)
 
 
+# ESLint's RuleTester registers one test per case object in the `valid` and
+# `invalid` lists handed to `.run(...)`; the file itself calls `it` nowhere.
+# Every case object carries a `code` property, so that is what is counted. A
+# valid case written as a bare string is missed: an undercount, never a zero
+# for a file full of tests.
+_RULE_TESTER_RE = re.compile(r"\bRuleTester\b")
+_RULE_TESTER_CASE_RE = re.compile(r"""^[ \t]*(?:\{[ \t]*)?code[ \t]*:""", re.MULTILINE)
+
+
 def count_js_tests(source: str) -> int:
     """Test cases declared in a JavaScript/TypeScript test file."""
-    return len(_JS_TEST_RE.findall(source))
+    count = len(_JS_TEST_RE.findall(source))
+    if _RULE_TESTER_RE.search(source):
+        count += len(_RULE_TESTER_CASE_RE.findall(source))
+    return count
 
 
 # A file-scope declaration in JavaScript or TypeScript. `export default`

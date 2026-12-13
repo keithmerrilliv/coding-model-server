@@ -197,6 +197,34 @@ _SUITE_TITLE_RE = re.compile(
 _SUITE_SEPARATOR = " > "
 
 
+# ESLint's RuleTester: the tests are case objects handed to `<tester>.run(…)`,
+# each optionally titled by a `name` property; the file calls `it` nowhere.
+_RULE_TESTER_RE = re.compile(r"\bRuleTester\b")
+_RULE_TESTER_RUN_RE = re.compile(r"\b([A-Za-z_$][\w$]*)\.run\s*\(")
+_CASE_NAME_RE = re.compile(
+    r"\bname\s*:\s*([\"'`])((?:\\.|(?!\1)[^\n\\])*)\1")
+
+
+def _rule_tester_runs(content: str) -> set[str]:
+    """The receivers of a RuleTester file's `.run(` calls (`tester`), or
+    nothing for a file that does not use RuleTester."""
+    if not _RULE_TESTER_RE.search(content):
+        return set()
+    return set(_RULE_TESTER_RUN_RE.findall(content))
+
+
+def _cites_a_case_table(cited: str, content: str) -> bool:
+    """Whether *cited* points at a RuleTester `.run(…)` call the file makes.
+
+    A reviewer cites these as `tester.run invalid cases O1,O2,O3`: the call
+    and a shorthand for some of its cases, which is no test's whole name. It
+    is a pointer at a table of cases, like a Swift `@Suite(…)` citation, and
+    is left alone on the same rule (DEV-630: unknown is not wrong).
+    """
+    return any(re.search(rf"(?<![\w$.]){re.escape(run)}\.run\b", cited)
+               for run in _rule_tester_runs(content))
+
+
 def _declared_suites(content: str) -> set[str]:
     return {re.sub(r"\\(.)", r"\1", title).strip()
             for _quote, title in _SUITE_TITLE_RE.findall(content)} - {""}
@@ -208,6 +236,9 @@ def _declared_tests(content: str) -> set[str]:
         declared.update(decl.findall(content))
     for _quote, title in _TEST_TITLE_RE.findall(content):
         declared.add(re.sub(r"\\(.)", r"\1", title).strip())
+    if _rule_tester_runs(content):
+        for _quote, title in _CASE_NAME_RE.findall(content):
+            declared.add(re.sub(r"\\(.)", r"\1", title).strip())
     declared.discard("")
     return declared
 
@@ -270,6 +301,8 @@ def _unresolvable_citations(
                 bad.append(f"{path}::{shown if len(shown) <= 80 else shown[:77] + '...'}")
                 continue
         else:
+            if _cites_a_case_table(cited, content):
+                continue
             # Titles are cited bare, quoted, or the way the file declares
             # them: `x.test.js::test('turns at the edge')`.
             bare = _CITED_CALL_RE.sub("", cited.strip())

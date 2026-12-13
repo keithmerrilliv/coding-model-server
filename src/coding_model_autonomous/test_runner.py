@@ -704,6 +704,22 @@ def _local_repo_source(repo: str) -> Optional[str]:
     return str(path) if path.is_dir() else None
 
 
+def tested_repository(repo: Optional[str], framework: Optional[str]) -> Optional[str]:
+    """The git directory a *framework* run of *repo* is tested against on this
+    host, or None when its tests run somewhere else.
+
+    A jest/vitest run that names a repository runs in a tree archived from the
+    repository's local delivery remote (_materialize_node_repo_tree). The files
+    a role is shown must come from that same place: shown from the Mac runner's
+    clone instead, an anchored edit lands on whatever commit that clone was
+    last pulled to, and the written file silently drops everything merged
+    since while the suite stays green (DEV-1066).
+    """
+    if not repo or framework not in NODE_MODULES_FRAMEWORKS:
+        return None
+    return _local_repo_source(repo)
+
+
 def _materialize_node_repo_tree(spec_dir: Path, repo: Optional[str],
                                 base_ref: Optional[str],
                                 protected_paths=None) -> tuple[Optional[Path], str]:
@@ -1870,8 +1886,13 @@ def fetch_repo_files(
     base_ref: str = "HEAD",
     timeout: int = 30,
     ref_state: Optional[dict] = None,
+    framework: Optional[str] = None,
 ) -> tuple[list[tuple[str, str]], list[str]]:
     """Read *paths* from the Mac runner at *base_ref* (DEV-492).
+
+    *framework*, when it is one whose tests run on this host in a tree built
+    from the repository's local delivery remote, moves the read there too
+    (see :func:`tested_repository`); the runner is then not asked at all.
 
     Returns ``(files, problems)`` — files as (path, content) pairs, problems as
     human-readable strings naming what could not be read.
@@ -1922,6 +1943,19 @@ def fetch_repo_files(
                               "source": "local", "in_sync": True})
         logger.info("read_files: repo=%s source=local sha=%s ref=%s requested=%d got=%d problems=%d",
                     repo, head, base_ref, len(paths),
+                    len(local_files), len(local_problems))
+        return local_files, local_problems
+    tested = tested_repository(repo, framework)
+    if tested is not None:
+        local_files, local_problems = _read_local_repo_files(Path(tested), paths, base_ref)
+        sha = _git_in(Path(tested), "rev-parse", "--verify", "--quiet",
+                      f"{base_ref}^{{commit}}").stdout.strip()
+        if ref_state is not None:
+            ref_state.update({"ref": base_ref, "local_sha": sha or "?",
+                              "remote": tested, "remote_sha": sha or "?",
+                              "source": "delivery", "in_sync": True})
+        logger.info("read_files: repo=%s source=delivery sha=%s ref=%s requested=%d got=%d problems=%d",
+                    repo, sha[:12] or "?", base_ref, len(paths),
                     len(local_files), len(local_problems))
         return local_files, local_problems
     url = f"{MAC_RUNNER_URL.rstrip('/')}/v1/read_files"

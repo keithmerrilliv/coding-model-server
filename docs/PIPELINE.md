@@ -674,6 +674,13 @@ agrees with a stale local ref. `in_sync: null` means the comparison could not
 be made — which is not the same as in sync, and is what an older runner
 reports by omitting the key entirely.
 
+A jest or vitest spec whose repository has a delivery remote on this host is
+the exception: its tests run here, in a tree archived from that remote, so its
+files are read from that remote too and the Mac runner is not asked
+(`test_runner.tested_repository`, DEV-1066). `ref_state.source` is then
+`delivery`. Read from the runner's clone, an anchored edit landed on whatever
+commit the clone was last pulled to and reverted everything merged since.
+
 **Absent is not unknown.** A path that did not read is one of two things: the
 runner said it is not at `base_ref` (a creation — the prompt marks it "new,
 emit whole"), or the runner could not say (a read error, a transport problem
