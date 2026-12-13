@@ -55,6 +55,7 @@ from coding_model_autonomous.workspace import (
 from coding_model_autonomous import outcome as _outcome
 from coding_model_autonomous import diagnostics as _diagnostics
 from coding_model_autonomous import context as _context
+from coding_model_autonomous import declaration_diff
 from coding_model_autonomous import _http
 from coding_model_autonomous.outcome import (
     Failure, FailureClass, classify_exception, classify_model_output,
@@ -757,6 +758,43 @@ def _synthesis_cannot_emit(db: Database, spec: Spec,
                                   "allowed_tokens": allowed})
 
 
+def _rewritten_declarations(db: Database, spec: Spec, impl_task) -> list:
+    """Top-level declarations the synthesized files changed against the
+    repository version that the spec did not ask to change, recorded as an
+    anomaly when there are any.
+
+    Compared against the content the context stage already holds, so it costs
+    no runner call. A failure here must not cost the run its synthesis: the
+    check reports, it does not judge.
+    """
+    try:
+        spec_dir = db.spec_dir(spec.id)
+        spec_md_path = spec_dir / spec.source_md_path
+        spec_md = spec_md_path.read_text() if spec_md_path.exists() else ""
+        view = planning._spec_context(db, spec, spec_md, role="synthesizer").select(
+            "synthesizer", planned=core._planned_implement_outputs(spec))
+        ledger = ArtifactLedger.open(db, spec)
+        written = ledger.contents(ledger.landed_paths(
+            roles=("synthesizer", "synthesis_repair")))
+        found = declaration_diff.rewrites(dict(view.existing_files), written, spec_md)
+    except Exception as exc:
+        logger.warning("spec %s: could not compare the synthesized files' "
+                       "declarations with the repository version (%s)",
+                       spec.id, exc)
+        return []
+    if found:
+        common._anomaly(db, spec, impl_task, "synthesizer",
+                        anomaly="synthesis_rewrote_declarations",
+                        files=declaration_diff.event_payload(found),
+                        retry=impl_task.retry_count)
+        logger.warning(
+            "spec %s: synthesis rewrote %d declaration(s) the spec did not "
+            "ask to change, in %s", spec.id,
+            sum(len(f.outside) for f in found),
+            ", ".join(f.path for f in found))
+    return found
+
+
 def _synthesize_or_fail(db: Database, spec: Spec, impl_task, reviewer_task,
                         feedback: str) -> "Failure | None":
     """The exhaustion escape hatch (DEV-433). Runs synthesis and either
@@ -789,6 +827,9 @@ def _synthesize_or_fail(db: Database, spec: Spec, impl_task, reviewer_task,
     except core.SynthesisNoVerdict as e:
         core._dispose(db, spec, reviewer_task, e.failure)
         return None
+    # Recorded whether or not the tests passed: a rewrite that also failed to
+    # build never reaches a gate, and the event is then its only trace.
+    rewritten = _rewritten_declarations(db, spec, impl_task)
     if synth_passed:
         # DEV-636: 61 lines vs 6,130 must read as a red flag here, and a
         # write the ledger refused must be named — the suite may be green
@@ -822,7 +863,8 @@ def _synthesize_or_fail(db: Database, spec: Spec, impl_task, reviewer_task,
             f"**Synthesized after {settings.MAX_RETRIES} failed retries.** This "
             f"output merges the passing behaviors of every rotation "
             f"attempt; tests **PASSED** on it, but it has no reviewer "
-            f"verdict.{size_block}{refused_block}\n\n"
+            f"verdict.{size_block}"
+            f"{declaration_diff.render_block(rewritten)}{refused_block}\n\n"
             f"{gate_output.render_for_gate(synth_output, log_path=planning._test_log_path(db, spec))}\n\n"
             f"Approve to mark this spec as DONE, or reject to fail "
             f"the spec (implementer retries are exhausted).\n"

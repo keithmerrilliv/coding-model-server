@@ -42,6 +42,12 @@ class SwiftPack(LanguagePack):
         "Package.resolved", "Podfile.lock", "Cartfile.resolved",
     })
 
+    splits_declarations = True
+    declaration_lead_prefixes = ("//", "/*", "@")
+
+    def declaration_header(self, line: str) -> Optional[tuple[str, str]]:
+        return prechecks.declaration_header(line)
+
     def standing_rules(self, paths: list[str]) -> str:
         return rules.SWIFT_RULES
 
