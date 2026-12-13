@@ -213,12 +213,13 @@ def is_machine_generated(path: str) -> bool:
                for p in PACKS.values())
 
 
-def normalize_file(path: str, content: str) -> tuple[str, list[str]]:
+def normalize_file(path: str, content: str,
+                   base: Optional[str] = None) -> tuple[str, list[str]]:
     """Every pack's deterministic fix applied to one file: the new content
-    and a note per change."""
+    and a note per change. *base* is the repository's version of the file."""
     notes: list[str] = []
     for p in PACKS.values():
-        content, note = p.normalize(path, content)
+        content, note = p.normalize(path, content, base)
         if note:
             notes.append(note)
     return content, notes

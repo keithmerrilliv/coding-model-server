@@ -31,28 +31,67 @@ def pin_version(spec: str) -> str:
     return s
 
 
-def _pin_package_json(content: str) -> tuple[str, int]:
+_DEPENDENCY_GROUPS = ("dependencies", "devDependencies",
+                      "peerDependencies", "optionalDependencies")
+
+
+def _repository_ranges(base: Optional[str]) -> dict[str, dict[str, str]]:
+    """The dependency specs of the repository's own package.json, by group;
+    empty when there is none or it does not parse."""
+    try:
+        data = json.loads(base) if base else None
+    except ValueError:
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {key: {n: v for n, v in deps.items() if isinstance(v, str)}
+            for key in _DEPENDENCY_GROUPS
+            if isinstance(deps := data.get(key), dict)}
+
+
+def _pin_package_json(content: str,
+                      base: Optional[str] = None) -> tuple[str, int, int]:
+    """Exact-pin the dependency ranges an attempt introduced:
+    ``(content, pinned, kept)``.
+
+    Pinning exists so a new project's installs are reproducible. A range the
+    repository's package.json already carries is that repository's policy, and
+    an attempt that strips it ships a change nobody asked for. So with *base*
+    (the repository version), a dependency whose version is the repository's
+    keeps the repository's spelling, even when the model wrote it pinned,
+    because the implementer's rules tell it to pin and it cannot know which
+    entries were there first. An entry the attempt added, or moved to a
+    different version, is the attempt's own and is pinned. ``kept`` counts
+    the specs put back to the repository's spelling.
+    """
     try:
         data = json.loads(content)
     except ValueError:
-        return content, 0  # not valid JSON — leave it for the reviewer to flag
+        return content, 0, 0  # not valid JSON — leave it for the reviewer to flag
     if not isinstance(data, dict):
-        return content, 0
-    changed = 0
-    for key in ("dependencies", "devDependencies",
-                "peerDependencies", "optionalDependencies"):
+        return content, 0, 0
+    theirs = _repository_ranges(base)
+    pinned = kept = 0
+    for key in _DEPENDENCY_GROUPS:
         deps = data.get(key)
         if not isinstance(deps, dict):
             continue
         for name, ver in list(deps.items()):
-            if isinstance(ver, str):
-                pinned = pin_version(ver)
-                if pinned != ver:
-                    deps[name] = pinned
-                    changed += 1
-    if changed == 0:
-        return content, 0
-    return json.dumps(data, indent=2) + "\n", changed
+            if not isinstance(ver, str):
+                continue
+            existing = theirs.get(key, {}).get(name)
+            if existing is not None and pin_version(existing) == pin_version(ver):
+                if ver != existing:
+                    deps[name] = existing
+                    kept += 1
+                continue
+            exact = pin_version(ver)
+            if exact != ver:
+                deps[name] = exact
+                pinned += 1
+    if not pinned and not kept:
+        return content, 0, 0
+    return json.dumps(data, indent=2) + "\n", pinned, kept
 
 
 # A jest/vitest/node:test case: `it("…", …)` or `test("…", …)`, including the
@@ -131,11 +170,17 @@ class JavaScriptPack(LanguagePack):
     generated_suffixes = (".min.js", ".min.mjs", ".min.cjs", ".min.css",
                           ".js.map", ".mjs.map", ".cjs.map", ".css.map")
 
-    def normalize(self, path: str, content: str) -> tuple[str, Optional[str]]:
+    def normalize(self, path: str, content: str,
+                  base: Optional[str] = None) -> tuple[str, Optional[str]]:
         if os.path.basename(path) != "package.json":
             return content, None
-        new_content, changed = _pin_package_json(content)
-        if not changed:
+        new_content, pinned, kept = _pin_package_json(content, base)
+        if not pinned and not kept:
             return content, None
-        return new_content, (f"{path}: pinned {changed} dependency range(s) "
-                             f"to exact versions")
+        did = []
+        if pinned:
+            did.append(f"pinned {pinned} dependency range(s) to exact versions")
+        if kept:
+            did.append(f"kept {kept} dependency spec(s) as the repository "
+                       f"has them")
+        return new_content, f"{path}: {'; '.join(did)}"

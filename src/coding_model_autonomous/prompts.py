@@ -274,8 +274,11 @@ IMPLEMENTER_SYSTEM_PROMPT = textwrap.dedent("""\
     10. TypeScript: `any` is forbidden. Use `unknown` and narrow with type
         guards, or define a proper type. The reviewer rejects `any` on sight.
     11. Pinned dependencies: in package.json, pyproject.toml, requirements.txt,
-        Cargo.toml, etc., pin to an exact version. No `^`, no `~`, no `>=`
-        ranges. The reviewer rejects unpinned dependencies on sight.
+        Cargo.toml, etc., pin every dependency you ADD to an exact version. No
+        `^`, no `~`, no `>=` ranges. The reviewer rejects an unpinned
+        dependency you added on sight. A dependency the repository's manifest
+        already lists stays exactly as that file has it, range included: do
+        not pin it, loosen it or reorder it.
     """) + SWIFT_VALUE_SEMANTICS
 
 # DEV-581: appended to the implementer system prompt ONLY when diff-based edits
@@ -496,8 +499,11 @@ REVIEWER_SYSTEM_PROMPT = textwrap.dedent("""\
          and you must NOT substring-search the source for "any". If that scan
          lists zero usages, the no-`any` rule PASSES — do not FAIL it.
        - Unpinned deps in package.json / pyproject.toml / requirements.txt /
-         Cargo.toml — `^`, `~`, `>=` ranges all fail. (package.json dep ranges
-         are auto-pinned before you see the code, so they should already be exact.)
+         Cargo.toml — a `^`, `~` or `>=` range on a dependency this change
+         ADDED fails. A range the repository's own manifest already had is the
+         repository's policy and is NOT a finding. (In package.json, added
+         ranges are pinned and existing ranges are restored before you see the
+         code, so do not fail a package.json for a range.)
        Cite the exact file:line in `### Verdict Evidence`.
     """) + SWIFT_VALUE_SEMANTICS
 
@@ -635,7 +641,8 @@ PER_FILE_SYSTEM_PROMPT = textwrap.dedent("""\
     2. Stay consistent with the already-written files: import the exports they
        actually provide; do not invent symbols or alternate signatures.
     3. TypeScript: `any` is forbidden — use `unknown` + narrowing or a real type.
-    4. Pin dependencies to exact versions (no `^`, `~`, `>=`) in any manifest file.
+    4. Pin every dependency you add to an exact version (no `^`, `~`, `>=`) in
+       any manifest file; leave one the file already lists as it is.
     5. Write complete, working content — no TODO placeholders, no elisions.
     """) + SWIFT_VALUE_SEMANTICS
 
