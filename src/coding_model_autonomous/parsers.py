@@ -268,6 +268,94 @@ def _names_a_declared_test(cited: str, declared: set[str]) -> bool:
     return False
 
 
+# A criterion label leading a test title (`M1: …`, `C10 - …`) and leading an
+# evidence line (`- M1 → …`, `- C3 (…) → …`). Reviewers cite the title with
+# the label moved to the front of the line (DEV-1065, spec_672b2f16).
+_TITLE_LABEL_RE = re.compile(r"^([A-Z]{1,3}\d+[a-z]?)\s*[:\-–—]\s*")
+_LINE_LABEL_RE = re.compile(r"^\s*(?:[-*•]\s*)?\**([A-Z]{1,3}\d+[a-z]?)\b")
+# `describe('Suite')` as a citation's head: a pointer at a whole suite.
+_CITED_SUITE_CALL_RE = re.compile(
+    r"^describe(?:\.\w+)*\s*\(\s*([\"'`])((?:\\.|(?!\1)[^\n\\])*)\1\s*\)?")
+
+
+def _unquote(text: str) -> str:
+    """*text* less the quotes around a title at its start.
+
+    The title ends at the quote that opened it where a word does not go on
+    past it, so `"title" (covers the empty case)` is the title and
+    `'it doesn't'` keeps its apostrophe. Unbalanced, only the opening quote
+    goes.
+    """
+    text = text.strip()
+    if text[:1] not in ("\"", "'", "`"):
+        return text
+    quote = text[0]
+    m = re.match(rf"{quote}((?:\\.|[^\\\n])*?){quote}(?!\w)", text)
+    return (m.group(1) if m else text[1:]).strip()
+
+
+def _names_a_labelled_test(
+        cited: str, declared: set[str], line_label: "str | None") -> bool:
+    """Whether *cited* is a declared test's title less its criterion label.
+
+    When the evidence line names a criterion, the test must carry that label,
+    so `M2 → title` cannot resolve to `M1: title`.
+    """
+    unlabelled = set()
+    for name in declared:
+        m = _TITLE_LABEL_RE.match(name)
+        if m and (line_label is None or m.group(1) == line_label):
+            unlabelled.add(name[m.end():])
+    return _names_a_declared_test(cited, unlabelled - {""})
+
+
+def _unresolved_title(
+        cited: str, content: str, line_label: "str | None") -> "str | None":
+    """The title a free-text citation names, when *content* declares no such
+    test; None when it does, or when the citation is a pointer this cannot
+    judge (left alone on DEV-630's rule)."""
+    if _cites_a_case_table(cited, content):
+        return None
+    cited = cited.strip()
+    # `describe('Suite')`: with a count or prose after it, it points at the
+    # whole suite, as `File.swift::@Suite(…)` does, and the suite need only
+    # exist. With `::it('title')` or ` > title` after it, that test must be
+    # in the file (DEV-1065, spec_1e14b149).
+    suite_call = _CITED_SUITE_CALL_RE.match(cited)
+    if suite_call:
+        if (re.sub(r"\\(.)", r"\1", suite_call.group(2)).strip()
+                not in _declared_suites(content)):
+            return cited
+        rest = cited[suite_call.end():].strip()
+        if not rest.startswith(("::", ">")):
+            return None
+        cited = rest.lstrip(":>").strip()
+    # Titles are cited bare, quoted, or the way the file declares them:
+    # `x.test.js::test('turns at the edge')`.
+    bare = _CITED_CALL_RE.sub("", cited)
+    if bare != cited:
+        bare = bare.rstrip().rstrip(")").rstrip("\"'`")
+    # `Suite > test`: every part before the last must be a suite the file
+    # declares, and the last must name one of its tests. Each part may
+    # carry its own quotes (`"Suite" > "the title"`, DEV-1063), so the
+    # parts are unquoted one by one, never the whole.
+    cited = bare.strip()
+    if _SUITE_SEPARATOR in cited:
+        *suites, test = cited.split(_SUITE_SEPARATOR)
+        if (set(_unquote(s) for s in suites)
+                <= _declared_suites(content)):
+            cited = _unquote(test)
+        else:
+            cited = _unquote(cited)
+    else:
+        cited = _unquote(cited)
+    declared = _declared_tests(content)
+    if (_names_a_declared_test(cited, declared)
+            or _names_a_labelled_test(cited, declared, line_label)):
+        return None
+    return cited
+
+
 def _unresolvable_citations(
         evidence_body: str,
         test_files: "list[tuple[str, str]]") -> list[str]:
@@ -281,8 +369,10 @@ def _unresolvable_citations(
     written = {path: content for path, content in test_files}
     if not written:
         return []
+    body = evidence_body or ""
     bad: list[str] = []
-    for path, cited in _CITATION_RE.findall(evidence_body or ""):
+    for match in _CITATION_RE.finditer(body):
+        path, cited = match.groups()
         content = written.get(path)
         if content is None:
             continue                      # not ours to judge
@@ -301,23 +391,14 @@ def _unresolvable_citations(
                 bad.append(f"{path}::{shown if len(shown) <= 80 else shown[:77] + '...'}")
                 continue
         else:
-            if _cites_a_case_table(cited, content):
-                continue
-            # Titles are cited bare, quoted, or the way the file declares
-            # them: `x.test.js::test('turns at the edge')`.
-            bare = _CITED_CALL_RE.sub("", cited.strip())
-            if bare != cited.strip():
-                bare = bare.rstrip().rstrip(")").rstrip("\"'")
-            cited = bare.lstrip("\"'").strip()
-            # `Suite > test`: every part before the last must be a suite the
-            # file declares, and the last must name one of its tests. Each
-            # part may carry its own quotes (`Suite > "the title"`), which the
-            # stripping above cannot reach past the suite name (DEV-1063).
-            if _SUITE_SEPARATOR in cited:
-                *suites, test = cited.split(_SUITE_SEPARATOR)
-                if (set(s.strip().strip("\"'") for s in suites)
-                        <= _declared_suites(content)):
-                    cited = test.strip().lstrip("\"'").strip()
+            line_start = body.rfind("\n", 0, match.start()) + 1
+            label = _LINE_LABEL_RE.match(body[line_start:match.start()])
+            title = _unresolved_title(
+                cited, content, label.group(1) if label else None)
+            if title is not None:
+                shown = title if len(title) <= 80 else title[:77] + "..."
+                bad.append(f"{path}::{shown}")
+            continue
         if not _names_a_declared_test(cited, _declared_tests(content)):
             shown = cited if len(cited) <= 80 else cited[:77] + "..."
             bad.append(f"{path}::{shown}")
