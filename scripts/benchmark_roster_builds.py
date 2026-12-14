@@ -40,7 +40,6 @@ from _llama_bench import PORT, PROMPT, TOOLS, gpu_free, gpu_used, wait_gpu_free 
 from coding_model_server.config import Config  # noqa: E402
 from coding_model_server.llama_server import LlamaServerManager  # noqa: E402
 
-LOOKUP_CACHE = "/tmp/llama-bench-lookup-cache.bin"
 REPO = Path(__file__).resolve().parent.parent
 # The long prompt: real source from this repo, so it tokenises like the code
 # the pipeline sends. ~92K characters is ~26K tokens.
@@ -58,10 +57,7 @@ class _Argv:
 
 
 def production_argv(binary: str, model_config: dict) -> list[str]:
-    cmd = LlamaServerManager._build_server_args(_Argv(), binary, model_config)  # type: ignore[arg-type]
-    i = cmd.index("--lookup-cache-dynamic")
-    cmd[i + 1] = LOOKUP_CACHE
-    return cmd
+    return LlamaServerManager._build_server_args(_Argv(), binary, model_config)  # type: ignore[arg-type]
 
 
 def distinct_models(agents: list[str] | None) -> dict[str, tuple[list[str], dict]]:

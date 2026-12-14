@@ -687,6 +687,62 @@ _DENSE_27B_38 = _create_model_config(
 _DENSE_27B_38_160K = {**_DENSE_27B_38, 'n_ctx': 163840, 'n_cpu_ffn': 60}
 _DENSE_27B_38_192K = {**_DENSE_27B_38, 'n_ctx': 196608, 'n_cpu_ffn': 65}
 
+# ── Non-Qwen eval arms (DEV-1070) ──
+# Every production role runs a Qwen-family model, the reviewer included, so a
+# review is a second opinion from the family that wrote the code. These two
+# are the candidates from other makers that fit this machine. Eval-only.
+#
+# Both run with --reasoning-format auto, unlike every config above: neither
+# writes think tags (gpt-oss speaks harmony channels, Gemma its own channel
+# markers), so the tag stripping the Qwen configs rely on would leave their
+# reasoning in the answer. With auto, llama-server returns the reasoning as
+# reasoning_content and the answer alone as content.
+#
+# gpt-oss-120b UD-Q4_K_XL (OpenAI, Apache 2.0): 117B MoE, 5.1B active, 63 GB
+# in two shards. All blocks on the GPU and every expert on the CPU, at a 128K
+# window. Measured 2026-12-14 on v1.1.1 (~/Dev/workspaces/dev1070/probe.py):
+#   cpu_moe (all 36 layers)   6,217 MiB used, 9,683 free; 24.1 tok/s short,
+#                             19.6 tok/s after a 10K-token prompt (prefill 666 tok/s)
+#   n_cpu_moe 34              6,509 free, 24.0 tok/s
+#   n_cpu_moe 32              3,273 free, 25.1 tok/s
+#   n_cpu_moe 30 and below    does not load (a layer's experts are ~1.6 GB)
+# Moving experts to the GPU buys nothing, so they all stay on the CPU and one
+# config serves every arm. Not tried: --moe-cache-mib, a 64K window.
+_MOE_GPTOSS = _create_model_config(
+    'MODEL_PATH_GPTOSS',
+    f'{_MODELS_ROOT}/unsloth/gpt-oss-120b-GGUF/UD-Q4_K_XL/gpt-oss-120b-UD-Q4_K_XL-00001-of-00002.gguf',
+    99, 131072, 2048,
+    server_extra_args=['--jinja', '--reasoning-format', 'auto'],
+    cpu_moe=True, n_ubatch=2048,
+)
+
+# Gemma 4 31B UD-Q4_K_XL (Google, Apache 2.0): 31B dense, 18.8 GB, with a
+# separate multi-token-prediction draft file. Dense, so it takes the 27B
+# architects' shape: every block on the GPU and --n-cpu-ffn carrying the
+# offload, 64K window, Q4_0 KV. Measured 2026-12-14 on v1.1.1:
+#   n_cpu_ffn 30, no draft    does not load
+#   n_cpu_ffn 40, no draft    1,441 MiB free,  7.0 tok/s
+#   n_cpu_ffn 42, MTP           249 free,     19.0 tok/s
+#   n_cpu_ffn 46, MTP         1,073 free,     17.6 tok/s
+#   n_cpu_ffn 50, MTP         1,871 free,     16.6 tok/s  <- this config
+#                             (14.8 tok/s after a 13K-token prompt, prefill 1,127 tok/s)
+# The draft more than doubles decode and costs ~1.2 GB, so the rung is the
+# first with the draft that clears the ~1.4 GB reload floor. A 128K window was
+# not measured; a review prompt over 64K does not fit this arm.
+_DENSE_GEMMA4 = _create_model_config(
+    'MODEL_PATH_GEMMA4',
+    f'{_MODELS_ROOT}/unsloth/gemma-4-31B-it-GGUF/gemma-4-31B-it-UD-Q4_K_XL.gguf',
+    99, 65536, 2048,
+    n_cpu_ffn=50,
+    server_extra_args=['--jinja', '--reasoning-format', 'auto',
+                       '--spec-type', 'draft-mtp', '--spec-draft-n-max', '2',
+                       '--spec-draft-model',
+                       os.getenv('MODEL_PATH_GEMMA4_MTP',
+                                 f'{_MODELS_ROOT}/unsloth/gemma-4-31B-it-GGUF/mtp-gemma-4-31B-it.gguf')],
+    type_k=2, type_v=2,
+    n_ubatch=2048,
+)
+
 # Implementer window tiers (DEV-1036), for the golden-set replay only: the
 # same model, prompt, sampling and reasoning budget as the 64K agent, with a
 # larger window paid for by keeping more expert layers on the CPU. They exist
@@ -806,6 +862,47 @@ AGENTS = {
         'Implementer — Ornith-1.5-35B-A3B at 192K (n_cpu_moe=26), eval-only window tier for ornith (DEV-1036)',
         _IMPLEMENTER_SYSTEM_PROMPT,
         _MOE_ORNITH_192K,
+        executor=True
+    ),
+    # Non-Qwen eval arms (DEV-1070): each candidate under the three production
+    # prompts, so it can be scored beside the Qwen model that holds each role.
+    # In no rotation, tier, allowed list or fallback, so the pipeline never
+    # picks them. The three arms of a model share one config, and so one
+    # llama-server child.
+    'gptoss_reviewer': _create_agent_config(
+        'Reviewer — gpt-oss-120b UD-Q4_K_XL (5.1B/117B MoE, 128K ctx Q8_0, cpu_moe), eval-only (DEV-1070)',
+        _REVIEWER_SYSTEM_PROMPT,
+        _MOE_GPTOSS,
+        executor=True
+    ),
+    'gptoss_implementer': _create_agent_config(
+        'Implementer — gpt-oss-120b UD-Q4_K_XL (5.1B/117B MoE, 128K ctx Q8_0, cpu_moe), eval-only (DEV-1070)',
+        _IMPLEMENTER_SYSTEM_PROMPT,
+        _MOE_GPTOSS,
+        executor=True
+    ),
+    'gptoss_architect': _create_agent_config(
+        'Architect — gpt-oss-120b UD-Q4_K_XL (5.1B/117B MoE, 128K ctx Q8_0, cpu_moe), eval-only (DEV-1070)',
+        _ARCHITECT_SYSTEM_PROMPT,
+        _MOE_GPTOSS,
+        executor=True
+    ),
+    'gemma4_reviewer': _create_agent_config(
+        'Reviewer — Gemma 4 31B UD-Q4_K_XL (31B dense + MTP draft, 64K Q4_0 ctx, n_cpu_ffn=50), eval-only (DEV-1070)',
+        _REVIEWER_SYSTEM_PROMPT,
+        _DENSE_GEMMA4,
+        executor=True
+    ),
+    'gemma4_implementer': _create_agent_config(
+        'Implementer — Gemma 4 31B UD-Q4_K_XL (31B dense + MTP draft, 64K Q4_0 ctx, n_cpu_ffn=50), eval-only (DEV-1070)',
+        _IMPLEMENTER_SYSTEM_PROMPT,
+        _DENSE_GEMMA4,
+        executor=True
+    ),
+    'gemma4_architect': _create_agent_config(
+        'Architect — Gemma 4 31B UD-Q4_K_XL (31B dense + MTP draft, 64K Q4_0 ctx, n_cpu_ffn=50), eval-only (DEV-1070)',
+        _ARCHITECT_SYSTEM_PROMPT,
+        _DENSE_GEMMA4,
         executor=True
     ),
     # ── Qwen3.6 agents (replaced retired Qwen3.5 architect tier) ──
