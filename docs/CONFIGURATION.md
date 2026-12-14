@@ -46,7 +46,7 @@ whatever `.env.example` happens to ship.
 | `LLAMA_ORPHAN_SLOT_REAP_S` | `120` | How long an in-flight reservation with no proxy executing behind it may persist before the swap guard reaps it as a leak (a request abandoned by a cancelled spec, DEV-582). Real work is never reaped. `coding-model-autonomous swap-reset` does it on demand (DEV-583). |
 | `MODEL_N_THREADS` | `24` | CPU threads for token generation (physical cores) |
 | `MODEL_N_THREADS_BATCH` | `32` | CPU threads for prompt prefill (all threads incl. HT) |
-| `MODEL_PATH_*` | *(per-config)* | Override a model's GGUF path. One var per model config: `MODEL_PATH_35B`, `MODEL_PATH_27B`, `MODEL_PATH_27B_38`, `MODEL_PATH_30B_FAST`, `MODEL_PATH_80B_Q8`, `MODEL_PATH_FLASHNEXT`, `MODEL_PATH_ORNITH`, `MODEL_PATH_QWEN4` (the `implementer`; the first of its two shards), `MODEL_PATH_480B_ULTRA`. `MODEL_PATH_35B` is the eval-only `qwen36` since DEV-1033. |
+| `MODEL_PATH_*` | *(per-config)* | Override a model's GGUF path. One var per model config: `MODEL_PATH_35B`, `MODEL_PATH_27B`, `MODEL_PATH_27B_38`, `MODEL_PATH_30B_FAST`, `MODEL_PATH_80B_Q8`, `MODEL_PATH_FLASHNEXT`, `MODEL_PATH_ORNITH`, `MODEL_PATH_QWEN4` (the `implementer`; the first of its two shards), `MODEL_PATH_480B_ULTRA`, and for the eval-only arms `MODEL_PATH_GPTOSS` and `MODEL_PATH_GEMMA4` (with `MODEL_PATH_GEMMA4_MTP` for its draft file). `MODEL_PATH_35B` is the eval-only `qwen36` since DEV-1033. |
 
 `n_ctx`, `n_batch`, `n_ubatch`, `ngl` and the KV types are **not** env-tunable —
 they are literals in each model config (see [Per-Model Configuration](#per-model-configuration)),

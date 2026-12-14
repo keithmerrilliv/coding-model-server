@@ -113,6 +113,23 @@ MODELS = [
         "local_dir": os.path.join(BASE_DIR, "Qwen3.8-Flash-Next-GGUF"),
         "size": "~104 GB",
     },
+    # Eval-only arms from other makers (DEV-1070).
+    {
+        "id": 12,
+        "name": "gpt-oss-120b UD-Q4_K_XL (5.1B/117B MoE, Apache 2.0; gptoss_* eval arms)",
+        "repo": "unsloth/gpt-oss-120b-GGUF",
+        "pattern": ["UD-Q4_K_XL/*"],
+        "local_dir": os.path.join(BASE_DIR, "gpt-oss-120b-GGUF"),
+        "size": "~63 GB",
+    },
+    {
+        "id": 13,
+        "name": "Gemma 4 31B UD-Q4_K_XL + MTP draft (31B dense, Apache 2.0; gemma4_* eval arms)",
+        "repo": "unsloth/gemma-4-31B-it-GGUF",
+        "pattern": ["gemma-4-31B-it-UD-Q4_K_XL.gguf", "mtp-gemma-4-31B-it.gguf"],
+        "local_dir": os.path.join(BASE_DIR, "gemma-4-31B-it-GGUF"),
+        "size": "~19 GB",
+    },
 ]
 
 
