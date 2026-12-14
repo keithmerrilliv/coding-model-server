@@ -60,7 +60,7 @@ def _create_model_config(path_env, path_default, n_gpu_layers, n_ctx=32768, n_ba
                          server_extra_args=None, logit_bias=None, type_k=8, type_v=8,
                          repeat_penalty=1.15, repeat_last_n=256, cpu_moe=False,
                          n_cpu_moe=None, n_cpu_ffn=None, n_ubatch=512, draft=None,
-                         escape_in_prompt=None, sampling=None):
+                         escape_in_prompt=None, sampling=None, cache_reuse=None):
     """Helper function to create standardized model configurations.
 
     Args:
@@ -96,6 +96,10 @@ def _create_model_config(path_env, path_default, n_gpu_layers, n_ctx=32768, n_ba
             pipeline sends temperature 0.2 to every agent and the eval 0.0.
             A model with a temperature here is sampled even by the eval, so a
             single eval run of it is one draw, not its result (DEV-989).
+        cache_reuse: Minimum chunk size for llama-server's --cache-reuse, or
+            None to leave the flag off. Set it only on a model whose load does
+            not log "cache_reuse is not supported by this context": the hybrid
+            models disable it, and the flag then does nothing (DEV-1068).
     """
     config = {
         'path': os.getenv(path_env, path_default),
@@ -120,6 +124,8 @@ def _create_model_config(path_env, path_default, n_gpu_layers, n_ctx=32768, n_ba
         config['escape_in_prompt'] = dict(escape_in_prompt)
     if draft is not None:
         config['draft'] = draft
+    if cache_reuse is not None:
+        config['cache_reuse'] = cache_reuse
     if sampling:
         # A misspelt key would reach llama-server as an unknown field and be
         # ignored, so the model would quietly run at the caller's sampling.
@@ -196,9 +202,10 @@ _MOE_30B_FAST = _create_model_config(
     'MODEL_PATH_30B_FAST',
     f'{_MODELS_ROOT}/unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF/Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf',
     49, 65536, 3584,
-    server_extra_args=['--chat-template', 'chatml', '--swa-full'],
+    server_extra_args=['--chat-template', 'chatml'],
     logit_bias=[[151657, -100.0], [151658, -100.0]],
     cpu_moe=True, n_cpu_moe=26, n_ubatch=3584,
+    cache_reuse=256,
 )
 
 # NEXT: Qwen3-Coder-Next-Q8_0 (80B MoE with 3B active params)
@@ -206,7 +213,6 @@ _MOE_30B_FAST = _create_model_config(
 # ngl=48 (--cpu-moe): 8,304 MiB free. All 48 attention layers on GPU.
 # v0.7.0 frees 340 MiB against v0.5.0 for this config (5,512 vs 5,172 free,
 # 2026-10-21); v0.5.0 had needed 256 MiB more than v0.4.1.
-# --swa-full enables prompt cache reuse (avoids full re-prefill each turn).
 # n_batch/n_ubatch=4096 for faster prefill (8 GB headroom supports large batches).
 # Expert cache (DEV-979, v1.1.1): 3,456 MiB of the hottest experts on the GPU,
 # with 95% of cache misses computed on the CPU from the host experts instead of
@@ -221,10 +227,11 @@ _MOE_80B_Q8 = _create_model_config(
     'MODEL_PATH_80B_Q8',
     f'{_MODELS_ROOT}/unsloth/Qwen3-Coder-Next-GGUF/Q8_0/Qwen3-Coder-Next-Q8_0-00001-of-00003.gguf',
     48, 262144, 4096,
-    server_extra_args=['--chat-template', 'chatml', '--swa-full',
+    server_extra_args=['--chat-template', 'chatml',
                        '--moe-cache-mib', '3456', '--moe-cache-cpu-share', '0.95'],
     logit_bias=[[151657, -100.0], [151658, -100.0]],
     cpu_moe=True, n_ubatch=4096,
+    cache_reuse=256,
 )
 
 # Retired 2026-07-14: _MOE_480B_LITE (the 480B at IQ1_M, ~1.7 bpw) backed a
@@ -323,7 +330,7 @@ _MOE_FLASHNEXT = _create_model_config(
     'MODEL_PATH_FLASHNEXT',
     f'{_MODELS_ROOT}/unsloth/Qwen3.8-Flash-Next-GGUF/UD-Q4_K_XL/Qwen3.8-Flash-Next-UD-Q4_K_XL-00001-of-00004.gguf',
     49, 131072, 2048,
-    server_extra_args=['--jinja', '--reasoning-format', 'none', '--swa-full',
+    server_extra_args=['--jinja', '--reasoning-format', 'none',
                        '--moe-cache-mib', '3456', '--moe-cache-cpu-share', '0.95'],
     cpu_moe=True, n_ubatch=2048,
     escape_in_prompt={'<think>': '< think >', '</think>': '< /think >'},
@@ -431,7 +438,7 @@ _MOE_35B = _create_model_config(
     'MODEL_PATH_35B',
     f'{_MODELS_ROOT}/unsloth/Qwen3.6-35B-A3B-GGUF/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf',
     41, 65536, 4608,
-    server_extra_args=['--jinja', '--reasoning-format', 'none', '--swa-full'],
+    server_extra_args=['--jinja', '--reasoning-format', 'none'],
     type_k=8, type_v=8,
     cpu_moe=True, n_cpu_moe=22, n_ubatch=4608,
     repeat_penalty=1.05,
@@ -454,7 +461,7 @@ _MOE_ORNITH = _create_model_config(
     # 8,000-token cap four times running at temp 0 with an identical tail, so
     # the request was a 502 (DEV-617). The forced </think> at 4096 is DEV-616's
     # treatment of the 3.8; the daemon's allocator reserves the figure.
-    server_extra_args=['--jinja', '--reasoning-format', 'none', '--swa-full',
+    server_extra_args=['--jinja', '--reasoning-format', 'none',
                        '--reasoning-budget', '4096'],
     type_k=8, type_v=8,
     cpu_moe=True, n_cpu_moe=20, n_ubatch=4608,
@@ -509,7 +516,7 @@ _MOE_QWEN4 = _create_model_config(
     'MODEL_PATH_QWEN4',
     f'{_MODELS_ROOT}/unsloth/Qwen4-35B-A3B-GGUF/UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf',
     41, 65536, 4608,
-    server_extra_args=['--jinja', '--reasoning-format', 'none', '--swa-full'],
+    server_extra_args=['--jinja', '--reasoning-format', 'none'],
     type_k=8, type_v=8,
     cpu_moe=True, n_cpu_moe=26, n_ubatch=4608,
     repeat_penalty=1.0,
@@ -583,9 +590,6 @@ _MOE_QWEN4 = _create_model_config(
 # than this config has; the difference is that its 2 GB of reclaimed KV is not
 # available to the prefill buffer. If an architect revision pass SIGABRTs,
 # back off to ngl=44 (~1.4 GB free) before blaming anything else.
-# Note `--swa-full` is a no-op here: llama-server logs "swa_full is not
-# supported by this model, it will be disabled" on every load. Left in place
-# so this change is only the two numbers.
 # Quality lossless (verified tokens == base model). Used by dense_architect.
 # See [[project_mtp_test_scope]] / [[project_llama_server_upgrade]].
 # DEV-744, 2026-09-19 — ngl 46 -> 66 with n_cpu_ffn=33, on llama-server
@@ -622,7 +626,7 @@ _DENSE_27B = _create_model_config(
     f'{_MODELS_ROOT}/unsloth/Qwen3.6-27B-MTP-GGUF/Qwen3.6-27B-Q4_K_M.gguf',
     66, 65536, 2048,
     n_cpu_ffn=33,
-    server_extra_args=['--jinja', '--reasoning-format', 'none', '--swa-full',
+    server_extra_args=['--jinja', '--reasoning-format', 'none',
                        '--spec-type', 'draft-mtp', '--spec-draft-n-max', '2'],
     type_k=2, type_v=2,
     n_ubatch=2048,
@@ -661,7 +665,7 @@ _DENSE_27B_38 = _create_model_config(
     f'{_MODELS_ROOT}/unsloth/Qwen3.8-27B-GGUF/Qwen3.8-27B-UD-Q4_K_M.gguf',
     66, 65536, 2048,
     n_cpu_ffn=38,
-    server_extra_args=['--jinja', '--reasoning-format', 'none', '--swa-full',
+    server_extra_args=['--jinja', '--reasoning-format', 'none',
                        '--spec-type', 'draft-mtp', '--spec-draft-n-max', '2',
                        '--reasoning-budget', '4096'],
     type_k=2, type_v=2,
