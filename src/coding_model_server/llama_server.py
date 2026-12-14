@@ -319,14 +319,20 @@ class LlamaServerManager:
             '--host', '127.0.0.1',
             '--port', str(self.LLAMA_SERVER_PORT),
             '-np', '1',
-            '--lookup-cache-dynamic', '/tmp/llama-lookup-cache.bin',
-            # On retries (autonomous flow rebuilds the prompt from scratch),
-            # llama-server scans the new prompt against the cached KV state
-            # and reuses the longest matching prefix. 256 is the minimum
-            # match length; larger values miss shorter common prefixes.
-            '--cache-reuse', '256',
             '--cache-ram', str(self.CACHE_RAM_MIB),
         ]
+
+        # A retry's prompt reuses the longest prefix it shares with the slot's
+        # cached KV, and --cache-ram keeps earlier prompts in host memory: that
+        # is llama-server's own prompt cache, and every model has it.
+        # --cache-reuse is something else, shifting cached chunks to line up
+        # with a prompt that diverged in the middle. llama-server turns it off
+        # for a model whose memory cannot be shifted (the hybrid ones) and logs
+        # "cache_reuse is not supported by this context", so it is passed only
+        # to a model whose config sets `cache_reuse`.
+        cache_reuse = model_config.get('cache_reuse')
+        if cache_reuse is not None:
+            cmd.extend(['--cache-reuse', str(cache_reuse)])
 
         if self.SLOT_SAVE_ENABLED:
             save_dir = self._slot_save_dir
@@ -975,6 +981,7 @@ class LlamaServerManager:
             json.dumps(mc.get('logit_bias'), sort_keys=True)
             if mc.get('logit_bias') is not None else None,
             tuple(mc.get('server_extra_args') or ()),
+            mc.get('cache_reuse'),
             json.dumps(mc.get('draft'), sort_keys=True)
             if mc.get('draft') is not None else None,
         )

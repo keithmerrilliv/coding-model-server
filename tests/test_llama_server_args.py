@@ -53,7 +53,9 @@ def test_base_flags_present(mgr):
     assert p["-m"] == "/models/m.gguf"
     assert p["-c"] == "32768"          # default n_ctx
     assert p["-fa"] == "auto"
-    assert p["--cache-reuse"] == "256"
+    # DEV-1068: neither is passed to a model that does not ask for it.
+    assert "--cache-reuse" not in p
+    assert "--lookup-cache-dynamic" not in p
     # DEV-741: `-lm mmap`, not `--mmap` — 0.4.x rejects the latter outright.
     assert p["-lm"] == "mmap"
 
