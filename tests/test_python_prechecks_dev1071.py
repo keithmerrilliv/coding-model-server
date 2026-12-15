@@ -101,5 +101,50 @@ def test_this_repository_has_no_stand_in_imports():
     files = [(str(p.relative_to(root)), p.read_text(encoding="utf-8"))
              for d in ("src", "scripts", "tests", "mac_runner")
              for p in sorted((root / d).rglob("*.py"))]
-    result = pp.run_python_prechecks(files, [])
-    assert [v.error_line() for v in result.violations] == []
+    hits = pp.standin_imports(files, pp.repository_packages([p for p, _ in files]))
+    assert [v.error_line() for v in hits] == []
+
+
+# ── DEV-1073: linter findings that are errors in any Python ─────────────────
+
+def _lint(source: str, path: str = "src/pkg/a.py"):
+    return pp.lint_errors([(path, source)])
+
+
+def test_a_file_that_does_not_parse_is_reported_once():
+    hits = _lint("import os\ndef f(:\n    pass\n\ndef g(:\n    pass\n")
+    assert [(v.kind, v.line) for v in hits] == [(pp.KIND_LINT_ERROR, 2)]
+    assert hits[0].message.startswith("the file does not parse")
+
+
+def test_an_undefined_name_and_a_short_format_call_are_reported():
+    hits = _lint('def f():\n    return missing + "{} {}".format(1)\n')
+    assert sorted(v.message.rsplit("(", 1)[1] for v in hits) == ["F524)", "F821)"]
+    assert {v.line for v in hits} == {2}
+
+
+def test_style_findings_are_not_errors():
+    # An unused import and a long line are the target repository's business.
+    assert _lint("import os\nx = 1  # " + "y" * 200 + "\n") == []
+
+
+def test_a_pytest_fixture_parameter_is_not_an_undefined_name():
+    assert _lint("def test_a(tmp_path):\n    assert tmp_path\n", "tests/test_a.py") == []
+
+
+def test_other_languages_are_not_linted():
+    assert _lint("func f( {", "Sources/A.swift") == []
+
+
+def test_a_missing_or_broken_linter_reports_nothing(monkeypatch):
+    def boom(*a, **k):
+        raise OSError("no ruff")
+    monkeypatch.setattr(pp.subprocess, "run", boom)
+    assert _lint("def f(:\n") == []
+
+
+def test_the_pack_reports_lint_errors_before_the_test_run():
+    result = languages.pack_for_framework("pytest").run_prechecks(
+        [("src/pkg/a.py", "def f():\n    return missing\n")], [], {})
+    assert result.failed()
+    assert "src/pkg/a.py:2:1: error: Undefined name `missing` (F821)" in result.report()
