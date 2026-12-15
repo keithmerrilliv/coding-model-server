@@ -184,10 +184,48 @@ def test_a_rerun_skips_answered_pairs_and_retries_errors(rr, tmp_path):
 
 
 def test_the_checked_in_case_set_matches_its_own_rules(rr):
-    data = json.loads((SCRIPTS.parent / "eval" / "reviewer_set_v1.json").read_text())
+    data = json.loads((SCRIPTS.parent / "eval" / "reviewer_set_v2.json").read_text())
     cases = data["cases"]
     assert len({c["case"] for c in cases}) == len(cases)
     assert {c["class"] for c in cases} <= set(rr.CLASSES)
     for c in cases:
         assert (c["truth"] == "good") == (c["class"] == "good")
         assert c["files"] and c["snapshot"].startswith(c["spec_id"])
+
+
+def test_an_earlier_attempt_is_never_read_from_the_workspace(rr, tmp_path):
+    # The workspace holds a later attempt: a file the snapshot lacks can be
+    # the defect the earlier attempt was rejected for.
+    spec = tmp_path / "spec_x"
+    (spec / "retry_history" / "retry_0").mkdir(parents=True)
+    (spec / "retry_history" / "retry_0" / "a.py").write_text("a\n")
+    (spec / "a.py").write_text("a\n")
+    (spec / "b.css").write_text("b\n")
+    assert rr.snapshot_dir(spec, 0, ["a.py", "b.css"], last=False) is None
+    assert rr.snapshot_dir(spec, 0, ["a.py", "b.css"], last=True) is None
+    assert rr.snapshot_dir(spec, 0, ["a.py"], last=True) == spec / "retry_history" / "retry_0"
+    assert rr.snapshot_dir(spec, 1, ["a.py", "b.css"], last=True) == spec
+    assert rr.snapshot_dir(spec, 1, ["a.py", "b.css"], last=False) is None
+
+
+def test_the_source_score_counts_only_cases_labelled_source(rr):
+    rows = [
+        {"agent": "q", "case": "s1:r0", "class": "bad_tests", "truth": "bad",
+         "status": "scored", "correct": True, "wall_s": 1.0},
+        {"agent": "q", "case": "s2:r0", "class": "bad_tests", "truth": "bad",
+         "status": "scored", "correct": False, "wall_s": 1.0},
+        {"agent": "q", "case": "s3:r0", "class": "bad_green", "truth": "bad",
+         "status": "scored", "correct": False, "wall_s": 1.0},
+    ]
+    kinds = {"s1:r0": "source", "s2:r0": "tests", "s3:r0": "source"}
+    assert rr.summarize(rows, kinds)["q"]["source"] == {"right": 1, "scored": 2}
+    assert rr.summarize(rows)["q"]["source"] == {"right": 0, "scored": 0}
+    assert rr.overlap(rows, "q", "q", {"s1:r0"})["cases"] == 1
+
+
+def test_every_bad_case_in_the_set_has_a_kind(rr):
+    cases = json.loads(rr.CASE_SET.read_text())["cases"]
+    kinds = rr.load_kinds()
+    bad = {c["case"] for c in cases if c["truth"] == "bad"}
+    assert bad == set(kinds)
+    assert set(kinds.values()) <= set(rr.KINDS)
