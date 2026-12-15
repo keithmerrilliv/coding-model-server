@@ -157,17 +157,7 @@ def _drop_protected_type_collisions(db: Database, spec: Spec, task, files,
 
 
 def _repository_versions(db: Database, spec: Spec) -> "dict[str, str]":
-    """The repository's version of every file the context stage fetched for
-    this spec, from what it persisted beside the ledger: no runner call. Empty
-    when nothing was fetched, which leaves every fix as it was before it could
-    read a base."""
-    try:
-        ctx = _context.SpecContext.load(db.spec_dir(spec.id))
-    except Exception:
-        return {}
-    if ctx is None:
-        return {}
-    return {**dict(ctx.protected), **dict(ctx.editable)}
+    return _context.repository_versions(db.spec_dir(spec.id))
 
 
 def _normalize_generated_files(db: Database, spec: Spec, task, files, role: str,

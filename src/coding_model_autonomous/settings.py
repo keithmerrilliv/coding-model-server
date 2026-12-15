@@ -94,6 +94,11 @@ def architect_max_tokens(is_retry: bool) -> int:
     return ARCHITECT_RETRY_MAX_TOKENS if is_retry else ARCHITECT_MAX_TOKENS
 
 
+# The reviewer is shown each edited file whole, and beside it a diff against
+# the repository's version so it can tell the attempt's lines from the ones
+# that were already there. Diffs are added in file order until this many
+# characters are used; a file past it gets its line counts only.
+REVIEWER_DIFF_MAX_CHARS = int(os.getenv("AUTONOMOUS_REVIEWER_DIFF_MAX_CHARS", "24000"))
 IMPLEMENTER_MAX_TOKENS = int(os.getenv("AUTONOMOUS_IMPLEMENTER_MAX_TOKENS", "16000"))
 REVIEWER_MAX_TOKENS = int(os.getenv("AUTONOMOUS_REVIEWER_MAX_TOKENS", "16000"))
 

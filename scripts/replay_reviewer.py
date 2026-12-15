@@ -54,6 +54,7 @@ import re
 import signal
 import sqlite3
 import statistics
+import subprocess
 import sys
 import time
 from datetime import datetime, timezone
@@ -195,21 +196,66 @@ def select(db_path: Path = ARCHIVE_DB, specs_dir: Path = ARCHIVE_SPECS) -> list[
 
 # ── one replay ──────────────────────────────────────────────────────────────
 
+# The name plans use for this repository, whatever a checkout's directory is called.
+SELF_REPO = "coding-model-server"
+
+
+def _self_target(snap: Path) -> bool:
+    plan = snap / "plan.yaml"
+    if not plan.is_file():
+        return False
+    m = re.search(r"^\s*repo:\s*[\"']?([^\s\"']+)", plan.read_text(), re.M)
+    return bool(m) and m.group(1) == SELF_REPO
+
+
+def base_versions(case: dict, snap: Path, specs_dir: Path) -> dict[str, str]:
+    """The repository's version of the case's files as the attempt found them.
+
+    From the context the pipeline persisted, when the spec is recent enough
+    to have one. An older attempt against this repository is read from git at
+    the last commit before its gate opened. The snapshot's ``.repo_overlay``
+    is not a base: it is the repository with the attempt already applied.
+    """
+    from coding_model_autonomous import context as _context
+
+    base = (_context.repository_versions(snap)
+            or _context.repository_versions(specs_dir / case["spec_id"]))
+    if base or not _self_target(snap):
+        return base
+    rev = subprocess.run(
+        ["git", "-C", str(REPO), "rev-list", "-1", f"--before={case['gate_at']}", "main"],
+        capture_output=True, text=True).stdout.strip()
+    if not rev:
+        return {}
+    for f in case["files"]:
+        shown = subprocess.run(["git", "-C", str(REPO), "show", f"{rev}:{f}"],
+                               capture_output=True, text=True)
+        if shown.returncode == 0:
+            base[f] = shown.stdout
+    return base
+
+
 def reviewer_messages(case: dict, agent: str, specs_dir: Path | None = None):
     """The reviewer prompt for *case*, cut to *agent*'s window the way
     reviewer_stage does it. Returns (messages, dropped paths)."""
     from coding_model_autonomous import context as _context, settings
-    from coding_model_autonomous.messages import build_reviewer_message
+    from coding_model_autonomous.messages import (
+        build_reviewer_message, reviewer_change_summary)
     from coding_model_server.daemon import budgeting
 
-    snap = (specs_dir or ARCHIVE_SPECS) / case["snapshot"]
+    specs_dir = specs_dir or ARCHIVE_SPECS
+    snap = specs_dir / case["snapshot"]
     spec_md = (snap / "spec.md").read_text()
     design_md = (snap / "design.md").read_text()
     files = [(f, (snap / f).read_text()) for f in case["files"]]
 
+    summary = reviewer_change_summary(
+        files, base_versions(case, snap, specs_dir), case["framework"])
+
     def prompt(shown, omitted=None):
         return build_reviewer_message(spec_md, design_md, shown,
-                                      test_framework=case["framework"], omitted_code=omitted)
+                                      test_framework=case["framework"], omitted_code=omitted,
+                                      change_summary=summary)
 
     alloc = budgeting._prompt_budget(
         case["spec_id"], "reviewer",

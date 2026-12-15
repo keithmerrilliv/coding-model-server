@@ -3,6 +3,7 @@ depend on the design (implementer output budget, manifest mode) and the
 retrieval queries sent with a call."""
 from __future__ import annotations
 
+import difflib
 import logging
 import re
 from typing import Optional
@@ -1215,6 +1216,80 @@ def build_per_file_message(
     ]
 
 
+def reviewer_change_summary(code_files: list[tuple[str, str]],
+                            base_files: Optional[dict[str, str]],
+                            test_framework: str) -> str:
+    """What the attempt changed, measured against the repository: a section
+    for the reviewer's prompt, or "" when there is nothing to say.
+
+    The reviewer reads each file whole. For a new file that is the change;
+    for an edited one it is not, and a 20-line edit to a 5,000-line file, a
+    file that came back as a fragment, and a rewrite of code the spec never
+    mentioned all read as "a file" unless something says which lines are the
+    attempt's. *code_files* is every file of the attempt, including any the
+    budget will not show, so a file that is not shown still has its diff.
+    *base_files* maps a path to the repository's version; a path it lacks is
+    a new file, and with no base at all only the test count is reported.
+    """
+    if not code_files:
+        return ""
+    base_files = base_files or {}
+    rows: list[str] = []
+    diffs: list[str] = []
+    budget = settings.REVIEWER_DIFF_MAX_CHARS
+    for path, content in code_files:
+        if not base_files:
+            break
+        base = base_files.get(path)
+        new_n = len(content.splitlines())
+        if base is None:
+            rows.append(f"- `{path}`: new file, {new_n} line(s)")
+            continue
+        if base == content:
+            rows.append(f"- `{path}`: identical to the repository's version")
+            continue
+        base_n = len(base.splitlines())
+        diff = list(difflib.unified_diff(
+            base.splitlines(), content.splitlines(),
+            f"repository/{path}", f"attempt/{path}", lineterm="", n=3))
+        added = sum(1 for d in diff if d.startswith("+") and not d.startswith("+++"))
+        removed = sum(1 for d in diff if d.startswith("-") and not d.startswith("---"))
+        row = (f"- `{path}`: edited, {added} line(s) added and {removed} removed "
+               f"({base_n} line(s) in the repository, {new_n} now)")
+        if base_n >= 40 and new_n < base_n * 0.25:
+            row += ("  ⚠ **most of the repository file is gone: check that this "
+                    "is a whole file and not a fragment of one**")
+        text = "\n".join(diff)
+        if len(text) <= budget:
+            budget -= len(text)
+            diffs.append(f"### Diff of `{path}`\n```diff\n{text}\n```\n")
+        else:
+            row += " (diff too long to show; read the file)"
+        rows.append(row)
+
+    pack = languages.pack_for_framework(test_framework)
+    tests_line = ""
+    if pack is not None and pack.counts_tests:
+        counts = [(p, pack.count_tests(c)) for p, c in code_files]
+        total = sum(n for _, n in counts)
+        holders = sum(1 for _, n in counts if n)
+        tests_line = (f"\nThe attempt's files declare {total} test function(s) "
+                      f"in {holders} file(s).\n")
+    if not rows and not tests_line:
+        return ""
+    head = (
+        "\n## What this attempt changes\n\n"
+        "Computed by the pipeline, not written by the implementer.\n")
+    if rows:
+        head += (
+            "Each line compares a file with the repository's version of it, and "
+            "the diffs show which lines the attempt wrote. Hold every change to "
+            "the specification: existing code removed or rewritten that the "
+            "specification did not ask to change is a defect in that source "
+            "file, whatever the tests say.\n\n" + "\n".join(rows) + "\n")
+    return head + tests_line + ("\n" + "\n".join(diffs) if diffs else "")
+
+
 def build_reviewer_message(
     spec_md: str,
     design_md: str,
@@ -1222,6 +1297,7 @@ def build_reviewer_message(
     test_framework: str = "pytest",
     rejection_notes: Optional[str] = None,
     omitted_code: Optional[list[str]] = None,
+    change_summary: str = "",
 ) -> list[dict[str, str]]:
     file_sections = []
     for path, content in code_files:
@@ -1294,6 +1370,7 @@ def build_reviewer_message(
             f"{design_md}\n\n"
             "## Implementation Files\n\n"
             + "\n".join(file_sections)
+            + change_summary
             + any_section
             + render_import_root([p for p, _ in code_files])
             + tautology_section
