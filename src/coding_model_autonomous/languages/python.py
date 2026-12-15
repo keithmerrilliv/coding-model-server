@@ -1,9 +1,11 @@
-"""The Python pack: pytest test counting, and the seam-import design rule."""
+"""The Python pack: pytest test counting, the seam-import design rule, and
+the stand-in import pre-check."""
 from __future__ import annotations
 
 import re
 from typing import Optional
 
+from . import python_prechecks
 from .base import RULE_SEAM_IMPORTS, LanguagePack
 
 
@@ -86,3 +88,6 @@ class PythonPack(LanguagePack):
 
     def count_tests(self, source: str) -> int:
         return _count_pytest_tests(source)
+
+    def run_prechecks(self, files, context_files, test_strategy):
+        return python_prechecks.run_python_prechecks(files, context_files)

@@ -102,7 +102,7 @@ def test_only_a_pack_with_prechecks_returns_a_result():
             "final class X {\n    mutating func f() {}\n}\n")]
     swift = languages.pack_for_framework("swift_test")
     assert swift.run_prechecks(bad, [], {}).failed()
-    assert languages.pack_for_framework("pytest").run_prechecks(bad, [], {}) is None
+    assert languages.pack_for_framework("vitest").run_prechecks(bad, [], {}) is None
 
 
 def test_declared_types_are_read_per_language():
@@ -208,7 +208,7 @@ def test_the_daemon_prechecks_a_registered_pack_unchanged(fake_pack, db):
     assert ev.payload["local_precheck"] is True
     assert ev.payload["precheck_violations"][0]["kind"] == "fake"
 
-    # A framework whose pack has no prechecks dispatches as before.
+    # A file set its pack finds nothing in dispatches as before.
     assert build_check._local_precheck(db, spec, task, [("a.py", "")], [], "pytest") == (None, "")
 
 
