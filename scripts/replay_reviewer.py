@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """DEV-1070: replay archived attempts with a known outcome through named reviewers.
 
-    venv/bin/python scripts/replay_reviewer.py select [--out eval/reviewer_set_v1.json]
+    venv/bin/python scripts/replay_reviewer.py select [--out eval/reviewer_set_v2.json]
     venv/bin/python scripts/replay_reviewer.py run -a deep_reviewer -a gptoss_reviewer
         [--set FILE] [--out FILE] [--only CLASS ...] [--limit N]
     venv/bin/python scripts/replay_reviewer.py report FILE [FILE ...]
@@ -32,6 +32,10 @@ What this does not measure:
 * The reviewer reads code and cannot run it. ``bad_tests`` cases were found
   by running the suite, and the failure can lie in the attempt's own tests.
   ``bad_green`` cases were found by reading, which is the reviewer's own job.
+* A gate rejects the whole attempt, tests included, and often for something
+  the reviewer is not placed to see. ``eval/reviewer_set_kinds.json`` labels
+  each bad case by where its defect lies; ``report`` scores the ``source``
+  cases apart, and those are the ones a PASS gets wrong.
 * Only the verdict is scored. Whether a FAIL named the real defect is for a
   person to read: every review is kept under ``<out>.reviews/<agent>/``, and a
   rejected case carries the gate's notes.
@@ -67,8 +71,13 @@ rs.load_env()
 
 ARCHIVE_DB = rs.ARCHIVE_DB
 ARCHIVE_SPECS = rs.ARCHIVE_SPECS
-CASE_SET = REPO / "eval" / "reviewer_set_v1.json"
+CASE_SET = REPO / "eval" / "reviewer_set_v2.json"
+CASE_KINDS = REPO / "eval" / "reviewer_set_kinds.json"
 CLASSES = ("good", "bad_green", "bad_tests")
+# Where a bad case's defect lies, labelled by hand in CASE_KINDS. Only "source"
+# is a miss when the reviewer passes it: it replaces the attempt's tests with
+# its own, takes the spec as given, and is shown neither a diff nor a test run.
+KINDS = ("source", "tests", "spec", "unseen")
 # A spec contributes at most this many cases of each truth, so one long-running
 # spec with ten rejected retries cannot become a tenth of the set.
 PER_SPEC = {"good": 1, "bad": 2}
@@ -98,13 +107,15 @@ def build_class(build_line: str) -> str | None:
     return None                               # inconclusive, or crashed before a test reported
 
 
-def snapshot_dir(spec_dir: Path, retry: int, files: list[str]) -> Path | None:
+def snapshot_dir(spec_dir: Path, retry: int, files: list[str], *, last: bool) -> Path | None:
     """Where the attempt's files are: its retry snapshot when the attempt was
-    retried, the workspace itself when it was the last one."""
-    for cand in (spec_dir / "retry_history" / f"retry_{retry}", spec_dir):
-        if files and all((cand / f).is_file() for f in files):
-            return cand
-    return None
+    retried, the workspace itself when it was the last one. Only the last
+    attempt may be read from the workspace: for an earlier one the workspace
+    holds a later attempt's files, and a file missing from the snapshot can be
+    the very defect the attempt was rejected for."""
+    snap = spec_dir / "retry_history" / f"retry_{retry}"
+    cand = snap if snap.is_dir() or not last else spec_dir
+    return cand if files and all((cand / f).is_file() for f in files) else None
 
 
 def _readable(path: Path) -> bool:
@@ -150,7 +161,8 @@ def select(db_path: Path = ARCHIVE_DB, specs_dir: Path = ARCHIVE_SPECS) -> list[
         if built is None or (spec_id, retry) in seen:
             continue
         files = _FILE_RE.findall(prompt.split("<details>")[0])
-        snap = snapshot_dir(specs_dir / spec_id, retry, files)
+        snap = snapshot_dir(specs_dir / spec_id, retry, files,
+                            last=last_gate[spec_id] == gate_id)
         if snap is None or not all(_readable(snap / f) for f in files):
             continue
         if not (snap / "spec.md").is_file() or not (snap / "design.md").is_file():
@@ -312,7 +324,12 @@ def load_rows(paths: list[Path]) -> list[dict]:
     return list(latest.values())
 
 
-def summarize(rows: list[dict]) -> dict:
+def load_kinds(path: Path | None = None) -> dict[str, str]:
+    path = path or CASE_KINDS
+    return json.loads(path.read_text())["kinds"] if path.is_file() else {}
+
+
+def summarize(rows: list[dict], kinds: dict[str, str] | None = None) -> dict:
     """Per agent: right/scored per class, unparsed and errored counts, median wall."""
     out: dict = {}
     for agent in sorted({r["agent"] for r in rows}):
@@ -324,8 +341,11 @@ def summarize(rows: list[dict]) -> dict:
                 per_class[cls] = {"right": sum(r["correct"] for r in scored),
                                   "scored": len(scored)}
         walls = [r["wall_s"] for r in mine if r["status"] != "error"]
+        source = [r for r in mine if r["status"] == "scored"
+                  and (kinds or {}).get(r["case"]) == "source"]
         out[agent] = {
             "classes": per_class,
+            "source": {"right": sum(r["correct"] for r in source), "scored": len(source)},
             "unparsed": sum(r["status"] == "unparsed" for r in mine),
             "errors": sum(r["status"] == "error" for r in mine),
             "median_wall_s": round(statistics.median(walls), 1) if walls else None,
@@ -333,12 +353,13 @@ def summarize(rows: list[dict]) -> dict:
     return out
 
 
-def overlap(rows: list[dict], a: str, b: str) -> dict:
+def overlap(rows: list[dict], a: str, b: str, only: set[str] | None = None) -> dict:
     """On the bad cases both reviewers scored: who caught what. The diversity
     question is the ``only_*`` counts: defects one family sees and the other
     does not."""
     by = {(r["agent"], r["case"]): r for r in rows
-          if r["status"] == "scored" and r["truth"] == "bad"}
+          if r["status"] == "scored" and r["truth"] == "bad"
+          and (only is None or r["case"] in only)}
     cases = sorted({c for (ag, c) in by if ag == a} & {c for (ag, c) in by if ag == b})
     both = [c for c in cases if by[(a, c)]["correct"] and by[(b, c)]["correct"]]
     only_a = [c for c in cases if by[(a, c)]["correct"] and not by[(b, c)]["correct"]]
@@ -348,23 +369,29 @@ def overlap(rows: list[dict], a: str, b: str) -> dict:
             f"only_{b}": only_b, "neither": neither}
 
 
-def print_report(rows: list[dict]) -> None:
-    summary = summarize(rows)
+def print_report(rows: list[dict], kinds: dict[str, str] | None = None) -> None:
+    kinds = load_kinds() if kinds is None else kinds
+    source = {c for c, k in kinds.items() if k == "source"}
+    summary = summarize(rows, kinds)
     print(f"{'agent':22} " + " ".join(f"{c:>10}" for c in CLASSES)
-          + "  unparsed errors  median s")
+          + "     source  unparsed errors  median s")
     for agent, s in summary.items():
         cells = []
         for cls in CLASSES:
             c = s["classes"].get(cls)
             cells.append(f"{c['right']}/{c['scored']}" if c else "-")
+        src = f"{s['source']['right']}/{s['source']['scored']}"
         print(f"{agent:22} " + " ".join(f"{c:>10}" for c in cells)
-              + f"  {s['unparsed']:>8} {s['errors']:>6}  {s['median_wall_s']}")
+              + f" {src:>10}  {s['unparsed']:>8} {s['errors']:>6}  {s['median_wall_s']}")
     print("\nright = PASS on good, FAIL on bad; unparsed and errored calls are not scored")
+    print("source = bad cases whose defect is in a source file the reviewer was shown "
+          "(a subset of the two bad columns)")
     agents = list(summary)
     for i, a in enumerate(agents):
         for b in agents[i + 1:]:
-            o = overlap(rows, a, b)
-            print(f"\nbad cases scored by both {a} and {b}: {o['cases']}")
+            o = overlap(rows, a, b, source or None)
+            print(f"\n{'source' if source else 'bad'} cases scored by both {a} and {b}: "
+                  f"{o['cases']}")
             print(f"  caught by both {o['both']}, by neither {len(o['neither'])}")
             print(f"  only {a}: {len(o[f'only_{a}'])}  {' '.join(o[f'only_{a}'])}")
             print(f"  only {b}: {len(o[f'only_{b}'])}  {' '.join(o[f'only_{b}'])}")
@@ -394,7 +421,7 @@ def main(argv: list[str] | None = None) -> int:
     if a.cmd == "select":
         cases = select(ARCHIVE_DB, ARCHIVE_SPECS)
         a.out.write_text(json.dumps({
-            "version": 1,
+            "version": 2,
             "selected_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "per_spec_cap": PER_SPEC, "cases": cases}, indent=1) + "\n")
         counts = collections.Counter(c["class"] for c in cases)

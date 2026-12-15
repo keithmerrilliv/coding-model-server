@@ -1,6 +1,6 @@
 {
- "version": 1,
- "selected_at": "2026-12-14T08:22:02+00:00",
+ "version": 2,
+ "selected_at": "2026-12-15T06:01:31+00:00",
  "per_spec_cap": {
   "good": 1,
   "bad": 2
@@ -697,58 +697,6 @@
    "build_line": "**compiled and the suite passed \u2014 8 new + 0 existing test(s) (repository tests importing the edited modules).**",
    "answered_by": "unknown",
    "gate_notes": "One defect, in tests/test_pytest_async_count.py only. Re-emit that file whole with exactly two changes, and nothing else:\n1. Delete the line 'import pytest'. It is never used, and this repository's merge gate runs ruff with F401 (unused import), so the file fails the gate as written.\n2. Delete the comment block under '# \u2500\u2500 Criterion Seams (shared setup)' that repeats the two import lines as comments. The real imports are already at the top of the file.\nKeep every test function, source string, expected value and docstring exactly as they are: all eight tests are correct. Do not re-emit src/coding_model_autonomous/languages/python.py: its change is correct and is carried forward."
-  },
-  {
-   "case": "spec_0c2093f3:r1",
-   "spec_id": "spec_0c2093f3",
-   "retry": 1,
-   "gate_id": "gate_bcfc2f60",
-   "gate_at": "2026-09-28T09:02:34.583813+00:00",
-   "truth": "bad",
-   "class": "bad_tests",
-   "framework": "vitest",
-   "files": [
-    "lib/treeGeometry.ts",
-    "lib/treeGeometry.test.ts",
-    "components/LSystemHero.tsx",
-    "data/projects.ts",
-    "components/ProjectCard.tsx",
-    "app/icon.svg",
-    "package.json",
-    "README.md",
-    "app/globals.css"
-   ],
-   "snapshot": "spec_0c2093f3",
-   "files_sha256": "9da9e4277d5f8a20c23f5109398160eb9b2637d1ae0999077db09f93a8d5161a",
-   "build_line": "**compiled**, but the suite has failing tests \u2014 the failures are behaviour, not a build error.",
-   "answered_by": "unknown",
-   "gate_notes": "Rejected: three files need work. Everything else in this attempt is correct; do not change it.\n\n1. app/globals.css is MISSING again: its generation ran to the token limit twice. This is a six-line file; keep the answer minimal. Replace the ENTIRE current file with exactly these six lines, and emit nothing else for this file:\n\n@import \"tailwindcss\";\n\n@theme inline {\n  --font-sans: var(--font-geist-sans);\n  --font-mono: var(--font-geist-mono);\n}\n\nNo reasoning about Tailwind or the old rules is needed: every line of the old file goes except the @import and the two --font lines.\n\n2. lib/treeGeometry.test.ts fails C8: one counter is shared across two geometries. Use a SEPARATE counter per geometry, exactly like this:\n\n  it(\"disposes the old geometry when the segments change\", () => {\n    const { result, rerender, unmount } = renderHook(\n      ({ segments }) => useTreeGeometry(segments),\n      { initialProps: { segments: twoSegments } },\n    );\n    const first = result.current;\n    let firstCount = 0;\n    first.geometry.addEventListener(\"dispose\", () => { firstCount += 1; });\n    rerender({ segments: [seg([0, 0, 0], [1, 0, 0], 0)] });\n    expect(result.current.geometry).not.toBe(first.geometry);\n    expect(result.current.totalVertices).toBe(2);\n    expect(firstCount).toBe(1);\n    let secondCount = 0;\n    result.current.geometry.addEventListener(\"dispose\", () => { secondCount += 1; });\n    unmount();\n    expect(secondCount).toBe(1);\n    expect(firstCount).toBe(1);\n  });\n\nwhere seg(start, end, depth) returns { start: new Vector3(...start), end: new Vector3(...end), depth } and twoSegments is the spec's fixture. The other seven tests must still match criteria 1-7.\n\n3. data/projects.ts must begin with the line `export type Project = {`. The file currently starts with a blank line; delete that blank line."
-  },
-  {
-   "case": "spec_0c2093f3:r0",
-   "spec_id": "spec_0c2093f3",
-   "retry": 0,
-   "gate_id": "gate_30ed4700",
-   "gate_at": "2026-09-28T08:41:55.653393+00:00",
-   "truth": "bad",
-   "class": "bad_green",
-   "framework": "vitest",
-   "files": [
-    "lib/treeGeometry.ts",
-    "lib/treeGeometry.test.ts",
-    "components/LSystemHero.tsx",
-    "data/projects.ts",
-    "components/ProjectCard.tsx",
-    "app/icon.svg",
-    "package.json",
-    "README.md",
-    "app/globals.css"
-   ],
-   "snapshot": "spec_0c2093f3",
-   "files_sha256": "9da9e4277d5f8a20c23f5109398160eb9b2637d1ae0999077db09f93a8d5161a",
-   "build_line": "**compiled and the suite passed.**",
-   "answered_by": "unknown",
-   "gate_notes": "Rejected: one declared file is missing and two files depart from the spec's exact contents. The rest is correct; reproduce it the same way.\n\n1. app/globals.css is MISSING. Its generation was cut off at the token limit and the file was never written. Write it with exactly this content (six lines, nothing else, no body rule):\n\n@import \"tailwindcss\";\n\n@theme inline {\n  --font-sans: var(--font-geist-sans);\n  --font-mono: var(--font-geist-mono);\n}\n\n2. package.json must be byte-identical to the spec's whole-file block. KEEP THE CARET RANGES exactly as written there: \"^10.7.7\", \"^9.6.0\", \"^0.183.2\", \"^4\", \"^10.4.2\", \"^16.3.3\", \"^20\", \"^19\", \"^0.183.1\", \"^9\", \"^27.4.0\", \"^5\", \"^3.2.7\". Do not pin exact versions. \"next\", \"react\", \"react-dom\" and \"eslint-config-next\" stay exact, as they are at main.\n\n3. data/projects.ts must begin with the line `export type Project = {`. Remove the blank first line; the removal deletes the ProjectLink type AND the blank line after it.\n\nEverything else in this attempt matched the spec exactly and passed 8 of 8 tests: lib/treeGeometry.ts, lib/treeGeometry.test.ts, components/LSystemHero.tsx, components/ProjectCard.tsx, app/icon.svg, README.md. Produce them the same way."
   },
   {
    "case": "spec_9c9df9dc:r0",
