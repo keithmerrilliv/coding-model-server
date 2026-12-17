@@ -214,6 +214,14 @@ _VALUE_TYPE_DECL_RE = re.compile(
     r"^(?:public |internal |fileprivate |private |final )*"
     r"(struct|enum)\s+(\w+)", re.MULTILINE)
 
+# A top-level reference type: a class or actor at column 0, after any attributes
+# and modifiers. Its presence means a file's lone struct is not the only place the
+# design's new state can go (DEV-1083).
+_REFERENCE_TYPE_DECL_RE = re.compile(
+    r"^(?:@\w+(?:\([^)\n]*\))?\s+)*"
+    r"(?:public |internal |fileprivate |private |open |final |nonisolated )*"
+    r"(?:class|actor)\s+\w+", re.MULTILINE)
+
 # Saying what a type IS. Matched near the TYPE NAME, never document-wide: run
 # 2's design says "Lightweight value type" about an unrelated helper, and a
 # document-wide match let that suppress the check entirely.
@@ -290,16 +298,19 @@ def _states_contract_for(design_md: str, type_name: str) -> bool:
     return False
 
 
-def _types_gaining_state(names: list, line: str, declared: set) -> list:
+def _types_gaining_state(names: list, line: str, declared: set,
+                         has_reference_type: bool = False) -> list:
     """Which of a file's value types the design adds state to (DEV-828).
 
     A type the File Structure line names (a file named after its type names it
-    through the filename), or one Data Models declares. A file with a single
-    value type needs neither: there is nowhere else for the state to go. A file
-    with several that the design names none of cannot be attributed, and a
-    finding would be a guess about the wrong type, so it yields nothing
-    (DEV-630: cannot tell, stay silent)."""
-    if len(names) == 1:
+    through the filename), or one Data Models declares. A file whose only type is
+    a single value type needs neither: there is nowhere else for the state to go.
+    A file that also declares a class or actor has somewhere else, so its lone
+    struct must be named like any other (DEV-1083). A file with several that the
+    design names none of cannot be attributed, and a finding would be a guess
+    about the wrong type, so it yields nothing (DEV-630: cannot tell, stay
+    silent)."""
+    if len(names) == 1 and not has_reference_type:
         return list(names)
     return [n for n in names
             if n in declared or re.search(r"\b" + re.escape(n) + r"\b", line)]
@@ -346,7 +357,10 @@ def check_declared_mutability(design_md: str, served: dict) -> list:
             base = path.rsplit("/", 1)[-1]
             if path not in line and base not in line:
                 continue
-            touched = _types_gaining_state(names, line, declared)
+            touched = _types_gaining_state(
+                names, line, declared,
+                has_reference_type=bool(
+                    _REFERENCE_TYPE_DECL_RE.search(served.get(path) or "")))
             undeclared = [n for n in touched
                           if not _states_contract_for(design_md, n)]
             if not undeclared or path in seen:

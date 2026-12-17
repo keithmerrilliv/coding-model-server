@@ -57,15 +57,30 @@ def test_run61_design_raises_no_mutability_finding():
 
 
 def test_a_top_level_value_type_still_counts():
-    """Negative control: the same file with the enum at top level is exactly
-    the DEV-722 case, and must still fire on the same design."""
+    """Negative control: with the enum at top level it is one of the file's value
+    types, and a design that adds state to it must still fire. The file also
+    declares the class, so the enum is charged only when the design names it
+    (DEV-1083); run 61's own design names neither type's contract."""
     top_level = ENGINE_SRC.replace(
         "    enum ModelState: Sendable, Equatable {\n"
         "        case idle\n        case ready\n    }\n", "")
     top_level = "enum ModelState: Sendable, Equatable {\n    case idle\n}\n\n" + top_level
     assert dt.served_value_types({ENGINE_PATH: top_level}) == {ENGINE_PATH: ["ModelState"]}
-    findings = dt.check_declared_mutability(_design(), {ENGINE_PATH: top_level})
+    design = _design().replace(
+        "add generatedTokenCount/showsMetrics/recordProgress",
+        "add generatedTokenCount/showsMetrics/recordProgress, add a stored payload to ModelState")
+    findings = dt.check_declared_mutability(design, {ENGINE_PATH: top_level})
     assert [f.kind for f in findings] == [dt.KIND_UNDECLARED_MUTABILITY]
+
+
+def test_a_top_level_value_type_beside_the_class_is_not_charged_unnamed():
+    """DEV-1083: run 61's design adds state to the class; the top-level enum
+    beside it is not where that state goes."""
+    top_level = ENGINE_SRC.replace(
+        "    enum ModelState: Sendable, Equatable {\n"
+        "        case idle\n        case ready\n    }\n", "")
+    top_level = "enum ModelState: Sendable, Equatable {\n    case idle\n}\n\n" + top_level
+    assert dt.check_declared_mutability(_design(), {ENGINE_PATH: top_level}) == []
 
 
 def test_modified_top_level_struct_with_nested_enum_reports_only_the_struct():
