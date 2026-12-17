@@ -172,10 +172,13 @@ def spec_declared_test_strategy(spec_md: str) -> dict:
 # plausible and survives every structural check.
 # `device_destination` (DEV-850) opts a spec into running its tests on real
 # hardware, unsandboxed, after code review: a decision only the operator makes.
+# `compile_destination` (DEV-846) names platforms the code must also compile for
+# at the build check; a planner that dropped it would silently disarm it.
 OPERATOR_STRATEGY_KEYS = ("repo", "protected_paths", "base_ref", "filter",
                            "execution_target", "framework", "skip_filter",
                            "default_actor_isolation",   # DEV-784
-                           "device_destination")        # DEV-850
+                           "device_destination",        # DEV-850
+                           "compile_destination")       # DEV-846
 
 
 def overlay_operator_test_strategy(yaml_text: str, spec_md: str,
