@@ -1,0 +1,1 @@
+[vm] another VM dispatch has held the single VM slot for more than 30s — refusing to start a second one. This is an infrastructure limit on the runner host, not a fault in the code under test (DEV-705).
