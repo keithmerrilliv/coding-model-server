@@ -64,9 +64,19 @@ def test_c_family_pattern_ignores_markdown_and_metal():
 
 
 def test_same_shape_in_a_swift_file_still_fires():
-    """Negative control: the check is narrowed, not disarmed."""
+    """Negative control: the check is narrowed, not disarmed. In Swift, a file
+    whose only type is the enum gets the state charged to it."""
     design = DESIGN.replace("LSystem.h", "LSystem.swift")
-    source = "enum NodeType { case leaf, branch }\n\nfinal class LSystem {}\n"
+    source = "enum NodeType { case leaf, branch }\n"
     findings = dt.check_declared_mutability(
         design, {"LLab Shared/Generator/LSystem.swift": source})
     assert [f.kind for f in findings] == [dt.KIND_UNDECLARED_MUTABILITY]
+
+
+def test_swift_enum_beside_the_class_the_design_extends_is_not_charged():
+    """DEV-1083: run 66's design added a member to `class LSystem`; in Swift as
+    in C++, the enum beside it is not where that member goes."""
+    design = DESIGN.replace("LSystem.h", "LSystem.swift")
+    source = "enum NodeType { case leaf, branch }\n\nfinal class LSystem {}\n"
+    assert dt.check_declared_mutability(
+        design, {"LLab Shared/Generator/LSystem.swift": source}) == []
