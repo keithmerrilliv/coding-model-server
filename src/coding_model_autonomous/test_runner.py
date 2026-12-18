@@ -944,6 +944,13 @@ OVERLAY_REF_FILE = "OVERLAY_REF.json"
 _OVERLAY_REF_RE = re.compile(
     re.escape(OVERLAY_REF_MARKER)
     + r" source=(?P<source>\w+) head=(?P<head>\S+) dirty=(?P<dirty>\d+)")
+# DEV-1084: which commit the Mac runner built, carried the same way.
+RUNNER_REF_MARKER = "[runner ref]"
+_RUNNER_REF_RE = re.compile(
+    re.escape(RUNNER_REF_MARKER)
+    + r" ref=(?P<ref>\S+) sha=(?P<sha>\S+) in_sync=(?P<in_sync>\w+)"
+    r" pinned=(?P<pinned>[01])")
+_SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
 _EXISTING_TESTS_HEADER_RE = re.compile(
     re.escape(EXISTING_TESTS_MARKER) + r" mode=(?P<mode>\w+) selected=(?P<n>\d+)")
 _TEST_FILE_RE = re.compile(r"(?:^|/)(?:test_[^/]*|[^/]*_test)\.py$")
@@ -1297,6 +1304,59 @@ def parse_overlay_ref(output: str) -> Optional[OverlayRef]:
     if m is None:
         return None
     return OverlayRef(m.group("source"), m.group("head"), int(m.group("dirty")))
+
+
+@dataclass
+class RunnerRef:
+    """Which commit a Mac runner dispatch built (DEV-1084)."""
+    ref: str             # the base_ref the spec named
+    sha: str             # the commit built, or "unknown" from an older runner
+    in_sync: Optional[bool]
+    pinned: bool         # dispatched by the sha the spec's context was read at
+
+    def header(self) -> str:
+        sync = {True: "true", False: "false", None: "unknown"}[self.in_sync]
+        return (f"{RUNNER_REF_MARKER} ref={self.ref} sha={self.sha} "
+                f"in_sync={sync} pinned={int(self.pinned)}")
+
+    def payload(self) -> dict:
+        return {"runner_ref": self.ref, "runner_sha": self.sha,
+                "runner_in_sync": self.in_sync, "runner_pinned": self.pinned}
+
+
+def parse_runner_ref(output: str) -> Optional[RunnerRef]:
+    """The runner-ref header line of a test output, or None when there is none."""
+    m = _RUNNER_REF_RE.search(output or "")
+    if m is None:
+        return None
+    in_sync = {"true": True, "false": False}.get(m.group("in_sync"))
+    return RunnerRef(m.group("ref"), m.group("sha"), in_sync, m.group("pinned") == "1")
+
+
+def pinned_base_ref(spec_dir: Path, repo: str, base_ref: str) -> Optional[str]:
+    """The commit this spec's context was read at, when a test run should use it.
+
+    DEV-701's hazard, kept closed now that the runner fetches (DEV-1084): if
+    `main` moves while a spec is in flight, a dispatch by name would test the
+    attempt on a tree its agents never saw. The context records the commit the
+    runner served; a dispatch for the same repo and ref is pinned to it. Read
+    from context.json directly: context imports this module.
+    """
+    try:
+        data = json.loads((spec_dir / "context.json").read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict) or data.get("repo") != repo \
+            or data.get("base_ref") != base_ref:
+        return None
+    state = data.get("ref_state") or {}
+    sha = state.get("local_sha")
+    # Only a runner-served read names a commit the runner's clone holds, and a
+    # context read from a diverged or ahead clone is not one to lock in.
+    if state.get("source") != "runner" or state.get("in_sync") is False \
+            or not isinstance(sha, str) or not _SHA40_RE.match(sha):
+        return None
+    return sha
 
 
 def parse_test_split(output: str) -> Optional[TestSplit]:
@@ -1714,10 +1774,14 @@ def _run_mac_runner_tests(
                        len(dropped_protected), base_ref,
                        ", ".join(dropped_protected))
 
+    pinned = pinned_base_ref(spec_dir, repo, base_ref)
+    if pinned:
+        logger.info("spec %s: dispatching %s@%s pinned to %s, the commit its "
+                    "context was read at", spec_dir.name, repo, base_ref, pinned[:12])
     payload: dict = {
         "spec_id": spec_dir.name,
         "repo": repo,
-        "base_ref": base_ref,
+        "base_ref": pinned or base_ref,
         "patch_files": patch_files,
         "framework": framework,
         "timeout": timeout,
@@ -1785,6 +1849,14 @@ def _run_mac_runner_tests(
                       f"{ow.get('new_lines')} lines\n" for ow in reconstructed)
             + "\n" + output
         )
+    # DEV-1084: the commit built, as a header the TEST_RAN writers parse.
+    state = data.get("ref_state") if isinstance(data.get("ref_state"), dict) else {}
+    built = RunnerRef(ref=base_ref, sha=str(state.get("local_sha") or "unknown"),
+                      in_sync=state.get("in_sync") if state else None,
+                      pinned=bool(pinned))
+    if state.get("note"):
+        logger.info("spec %s: runner: %s", spec_dir.name, state["note"])
+    output = built.header() + "\n" + output
     if dropped_protected:
         # Say so in the output the reviewer and the retry both read: silently
         # discarding the implementer's version of a file would be its own

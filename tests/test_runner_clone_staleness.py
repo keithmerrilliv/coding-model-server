@@ -142,6 +142,7 @@ def client(upstream, runner_client):
     _, _, clone = upstream
     made = runner_client(clone, SANDBOX=False, VM=False)
     server._REMOTE_CACHE.clear()
+    server.refresh.clear_cache()
     return made
 
 
@@ -156,20 +157,26 @@ def test_read_files_reports_the_commit_it_served(client):
     assert state["in_sync"] is True
 
 
-def test_read_files_flags_a_stale_clone(client, upstream):
-    origin, seed, _ = upstream
-    _commit(seed, "b.txt", "two\n")
+def test_read_files_fetches_a_stale_clone_and_serves_the_remote(client, upstream):
+    # DEV-1084: the runner no longer only flags a clone behind its remote; it
+    # fetches and serves the remote's commit, and keeps the drift visible.
+    origin, seed, clone = upstream
+    old_sha = _git(clone, "rev-parse", "HEAD").stdout.strip()
+    (seed / "a.txt").write_text("one, revised\n")
+    new_sha = _commit(seed, "a.txt", "one, revised\n")
     _git(seed, "push", "-q", str(origin), "main")
     server._REMOTE_CACHE.clear()
+    server.refresh.clear_cache()
 
     r = client.post("/v1/read_files",
                     json={"repo": "proj", "base_ref": "main", "paths": ["a.txt"]},
                     headers={"X-Runner-Key": "test-key"})
     body = r.json()
-    assert body["ref_state"]["in_sync"] is False
-    # and the content is still served — a stale answer beats no answer, as
-    # long as it is labelled
-    assert body["files"][0]["content"] == "one\n"
+    assert body["files"][0]["content"] == "one, revised\n"
+    assert body["ref_state"]["local_sha"] == new_sha
+    assert body["ref_state"]["clone_sha"] == old_sha
+    assert body["ref_state"]["in_sync"] is True
+    assert "behind" in body["ref_state"]["note"]
 
 
 # ── the orchestrator receives it ─────────────────────────────────────────────

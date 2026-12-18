@@ -538,9 +538,12 @@ def _run_reviewer_tests(db: Database, spec: Spec, task, spec_dir,
     )
     ledger = ArtifactLedger.open(db, spec, spec_dir)
     ledger.note("test_output.txt", test_output)
+    payload = {"passed": tests_passed, "output_chars": len(test_output)}
+    # DEV-1084: which commit the Mac runner built.
+    if (runner_ref := test_runner.parse_runner_ref(test_output)) is not None:
+        payload.update(runner_ref.payload())
     db.record_event(EventKind.TEST_RAN, spec_id=spec.id, task_id=task.id,
-                    payload={"passed": tests_passed,
-                             "output_chars": len(test_output)})
+                    payload=payload)
     device_destination = test_strategy.get("device_destination")
     if tests_passed and device_destination:
         tests_passed, test_output = _run_device_leg(

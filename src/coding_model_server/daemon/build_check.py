@@ -562,6 +562,10 @@ def _pre_gate_build_check(db: Database, spec: Spec, task, spec_dir: Path,
             overlay_ref = test_runner.parse_overlay_ref(build_output)
             if overlay_ref is not None:
                 build_payload.update(overlay_ref.payload())
+            # DEV-1084: which commit the Mac runner built.
+            runner_ref = test_runner.parse_runner_ref(build_output)
+            if runner_ref is not None:
+                build_payload.update(runner_ref.payload())
             # DEV-602 split B: a passing check records exactly what it
             # verified, into the same payload this event carries. A failing
             # check records nothing and leaves any prior manifest untouched.
