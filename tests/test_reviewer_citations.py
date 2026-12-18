@@ -159,11 +159,18 @@ def test_a_title_the_file_does_not_declare_still_fails():
         JS_FILES) == ["data/projects.test.ts::C2: the first project is this one"]
 
 
-def test_the_title_alone_is_not_enough_of_a_prefix():
-    """`C1` leads the declared title; it is not the declared title."""
+def test_a_label_alone_points_at_the_test_it_heads():
+    """`C1` heads exactly one declared title, so it names that test (DEV-1087:
+    six correct reviews cited `file::S1`, `file::J1` and were failed). A
+    label no title carries still fails, and `C1` is not `C10`."""
     assert _unresolvable_citations(
-        "- C1 → data/projects.test.ts::C1", JS_FILES) == [
-            "data/projects.test.ts::C1"]
+        "- C1 → data/projects.test.ts::C1", JS_FILES) == []
+    assert _unresolvable_citations(
+        "- C9 → data/projects.test.ts::C9", JS_FILES) == [
+            "data/projects.test.ts::C9"]
+    assert _unresolvable_citations(
+        "- C10 → data/projects.test.ts::C10", JS_FILES) == [
+            "data/projects.test.ts::C10"]
 
 
 def test_the_ways_a_reviewer_writes_a_title_down():
