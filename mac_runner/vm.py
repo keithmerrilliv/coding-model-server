@@ -10,15 +10,22 @@ establishing connection).
 Containment properties (spike DEV-421, Mac Studio 2026-08-03): separate
 kernel, separate TCC domain, no host keychain/files reachable, and the guest
 signs ad-hoc (CODE_SIGN_IDENTITY=-) — no signing identity, keychain, or
-password ever enters the VM. Measured overhead: clone ~0 s (APFS
-copy-on-write), boot-to-ssh ~19 s, 1.2 GB worktree rsync ~10 s; a warm test
-run in the guest beat the host baseline.
+password ever enters the VM. A warm test run in the guest beat the host
+baseline.
+
+Every step inside the guest goes through `tart exec`, which reaches the Tart
+Guest Agent the Cirrus images ship over the VM's own channel, not its network
+address. ssh to the guest's bridge address needs macOS Local Network
+permission for the runner's interpreter, which is granted per build of
+Homebrew's Python and lost at every upgrade of it, with no prompt from a
+launchd job: twice that stopped every VM run on the MacBook Pro (DEV-996,
+DEV-1097). The agent also runs commands as the guest's logged-in user, inside
+its Aqua session. Measured on 2026-12-18: the agent answers about 4 s after
+boot, and a 411 MB worktree streams in as a tar archive in about 2 s.
 
 The base image must be pulled once by the operator (`tart pull <image>`,
 tens of GB) — this module never pulls, so a run can't stall on an 80 GB
-download. Guest ssh uses the image's stock credentials via sshpass; the
-guest is NAT-local and destroyed after every run, so the credentials guard
-nothing durable.
+download.
 """
 from __future__ import annotations
 
@@ -46,28 +53,6 @@ GUEST_DERIVED_DATA = f"{GUEST_HOME}/dd"
 # to DerivedData handling cannot silently drop the cache.
 GUEST_PKG_CACHE = f"{GUEST_HOME}/pkgcache"
 
-_SSH_OPTS = [
-    # Every guest is minted fresh, so its host key is always unknown; pinning
-    # would just wedge the run. LogLevel=ERROR drops the per-connection
-    # known-hosts warning that would otherwise land in every test output.
-    "-o", "StrictHostKeyChecking=no",
-    "-o", "UserKnownHostsFile=/dev/null",
-    "-o", "LogLevel=ERROR",
-    "-o", "ConnectTimeout=5",
-    # Password auth ONLY, and none of the host's ssh identity: with an agent
-    # loaded, ssh offers every key first and the guest cuts the connection at
-    # MaxAuthTries — "Too many authentication failures" — before the password
-    # is ever tried. Killed a real deploy run the moment the runner had an
-    # agent in reach. -F /dev/null also keeps ~/.ssh/config's per-host rules
-    # out of a connection to a throwaway NAT-local guest.
-    "-F", "/dev/null",
-    "-o", "IdentitiesOnly=yes",
-    "-o", "IdentityAgent=none",
-    "-o", "PubkeyAuthentication=no",
-    "-o", "PreferredAuthentications=password",
-    "-o", "NumberOfPasswordPrompts=1",
-]
-
 # Bounds for the non-test stages. The test step itself runs under the
 # request's own timeout budget.
 CLONE_TIMEOUT = 300
@@ -81,43 +66,22 @@ class VMError(RuntimeError):
     pass
 
 
-# DEV-817: twice a guest refused an ssh login moments after _wait_for_ssh's
-# probe had logged in ("Permission denied (publickey,password,
-# keyboard-interactive)" on the worktree sync, runs 59 and 60), while every
-# other dispatch on the same host and image passed. The likeliest cause is the
-# guest's auth still settling after first boot, but the runner log never said
-# how far apart the probe and the refusal were. So: retry an auth refusal only,
-# after short waits, and put each refusal's offset from the probe in the
-# artifact. Any other rsync failure fails at once, as before.
-AUTH_RETRY_DELAYS = (2, 4, 8)
-_AUTH_REFUSAL = "permission denied"
+def _push_to_guest(name: str, source: Path,
+                   dest: str) -> "subprocess.CompletedProcess":
+    """Copy *source*'s contents to *dest* in the guest, as one tar stream.
 
-
-def _rsync_to_guest(args: "list[str]", ready_at: float,
-                    what: str) -> "tuple[subprocess.CompletedProcess, str]":
-    """Run one rsync to the guest; returns (result, note for the artifact)."""
-    result = subprocess.run(args, capture_output=True, text=True,
-                            timeout=SYNC_TIMEOUT)
-    refused_at: "list[float]" = []
-    for delay in AUTH_RETRY_DELAYS:
-        if (result.returncode == 0
-                or _AUTH_REFUSAL not in (result.stderr or "").lower()):
-            break
-        refused_at.append(time.monotonic() - ready_at)
-        logger.warning("%s: guest refused ssh auth %.1fs after the boot probe "
-                       "logged in — retrying in %ds (DEV-817)", what,
-                       refused_at[-1], delay)
-        time.sleep(delay)
-        result = subprocess.run(args, capture_output=True, text=True,
-                                timeout=SYNC_TIMEOUT)
-    if not refused_at:
-        return result, ""
-    offsets = ", ".join(f"+{s:.1f}s" for s in refused_at)
-    outcome = ("then accepted it" if result.returncode == 0
-               else "and was still refusing when the retries ran out")
-    return result, (f"[vm] {what}: the guest refused ssh auth "
-                    f"{len(refused_at)} time(s) after the boot probe logged "
-                    f"in (at {offsets}), {outcome} (DEV-817)\n")
+    The guest is fresh, so there is nothing to delete or to diff against: a
+    plain archive does what rsync did, faster. macOS metadata and extended
+    attributes stay out, as they did with rsync without -X. pipefail makes a
+    failure on either side of the pipe fail the copy.
+    """
+    unpack = f"mkdir -p {shlex.quote(dest)} && tar -C {shlex.quote(dest)} -xf -"
+    script = (
+        "set -o pipefail; "
+        f"tar --no-xattrs --no-mac-metadata -C {shlex.quote(str(source))} -cf - . "
+        f"| tart exec -i {shlex.quote(name)} /bin/sh -c {shlex.quote(unpack)}")
+    return subprocess.run(["/bin/bash", "-c", script], capture_output=True,
+                          text=True, timeout=SYNC_TIMEOUT)
 
 
 def vm_available() -> "str | None":
@@ -125,8 +89,6 @@ def vm_available() -> "str | None":
     if shutil.which("tart") is None:
         return ("tart is not installed — brew trust cirruslabs/cli && "
                 "brew install cirruslabs/cli/tart")
-    if shutil.which("sshpass") is None:
-        return "sshpass is not installed — brew install sshpass"
     listed = subprocess.run(["tart", "list"], capture_output=True, text=True)
     if listed.returncode != 0:
         return f"tart list failed: {listed.stderr.strip()}"
@@ -137,9 +99,27 @@ def vm_available() -> "str | None":
     return None
 
 
-def _ssh_base(ip: str) -> list[str]:
-    return ["sshpass", "-p", Config.VM_SSH_PASSWORD, "ssh", *_SSH_OPTS,
-            f"{Config.VM_SSH_USER}@{ip}"]
+def _guest_exec(name: str, script: str) -> list[str]:
+    """Run *script* in the guest through its agent, under zsh as ssh did.
+
+    The agent runs it as the logged-in user with HOME set; tart passes the
+    command's exit status through.
+    """
+    return ["tart", "exec", name, "/bin/zsh", "-c", script]
+
+
+# How tart says that it, not the command in the guest, failed: the VM is gone
+# or its agent stopped answering. Anything else non-zero is the command's own
+# exit status, and a test verdict.
+_TART_TRANSPORT_MARKERS = ("the specified vm", "guest agent", "rpc error",
+                           "grpc", "failed to connect to the vm")
+
+
+def _transport_failed(result: "subprocess.CompletedProcess") -> bool:
+    if result.returncode == 0:
+        return False
+    tail = _last_line(result.stderr or "").lower()
+    return any(marker in tail for marker in _TART_TRANSPORT_MARKERS)
 
 
 def _package_cache_dir() -> "Path | None":
@@ -172,8 +152,8 @@ RESOLVE_TIMEOUT_GUIDANCE = (
     "resolve budget means one of:\n"
     "  - the host is starved (a foreground app competing for CPU/IO has taken "
     "a cache push from ~5s to minutes before now);\n"
-    "  - the guest is unreachable or SSH into it is failing, which surfaces "
-    "here because every in-guest step runs over SSH;\n"
+    "  - the guest is unreachable: its agent is not answering `tart exec`, "
+    "which surfaces here because every in-guest step runs through it;\n"
     "  - the warm package cache is missing or stale, so the graph is being "
     "fetched over guest egress.\n"
     "The phase timings above say which. Raising the timeout is not the fix "
@@ -223,29 +203,16 @@ def _boot_log(path: Path) -> str:
     return "\n[tart run output]\n" + "\n".join(text.splitlines()[-20:])
 
 
-# What ssh says when the host has no route to an address on a network it is
-# directly attached to. On macOS that is Local Network privacy refusing the
-# process, not a slow guest (DEV-996).
-_NO_ROUTE = "No route to host"
-
-_LOCAL_NETWORK_HINT = (
-    "\n[vm] The guest has an address and this process has no route to it. On "
-    "macOS that is Local Network privacy refusing the runner's Python, not a "
-    "slow boot: allow it under System Settings > Privacy & Security > Local "
-    "Network, then restart the runner. The permission belongs to one build of "
-    "Python, so an upgrade of the interpreter needs it again "
-    "(docs/MAC_RUNNER.md, \"Local Network permission\").")
-
-
 def _last_line(text: str) -> str:
     lines = [line.strip() for line in text.splitlines() if line.strip()]
     return lines[-1] if lines else ""
 
 
-def _wait_for_ssh(name: str, boot_proc: "subprocess.Popen",
-                  boot_log: Path) -> str:
+def _wait_for_guest(name: str, boot_proc: "subprocess.Popen",
+                    boot_log: Path) -> None:
+    """Return once the guest's agent runs a command; raise VMError if it never
+    does within the boot budget."""
     deadline = time.monotonic() + Config.VM_BOOT_TIMEOUT
-    ip = ""
     # Why the most recent probe failed. Without it every cause reads as a slow
     # boot: a runner that could not reach its own guest reported the same
     # timeout for a month (DEV-996).
@@ -255,32 +222,25 @@ def _wait_for_ssh(name: str, boot_proc: "subprocess.Popen",
             raise VMError(
                 f"tart run exited {boot_proc.returncode} before the guest "
                 f"came up{_boot_log(boot_log)}")
-        if not ip:
-            probe = subprocess.run(["tart", "ip", name],
-                                   capture_output=True, text=True)
-            ip = probe.stdout.strip() if probe.returncode == 0 else ""
-        if ip:
-            # Early in boot the guest's TCP stack answers before sshd does,
-            # so the probe can HANG rather than fail — seen on the first
-            # real dispatch: connect succeeded, no banner, TimeoutExpired
-            # escaped as a 500. A hung probe just means "not ready yet".
-            try:
-                ok = subprocess.run([*_ssh_base(ip), "true"],
-                                    capture_output=True, text=True, timeout=15)
-            except subprocess.TimeoutExpired:
-                last_error = "the probe connected and hung for 15s"
-                continue
-            if ok.returncode == 0:
-                return ip
-            last_error = (_last_line(ok.stderr or "")
-                          or f"ssh exited {ok.returncode} with no message")
+        # Before the agent starts, a probe can hang as well as fail. A hung
+        # probe just means "not ready yet", never an escaped TimeoutExpired.
+        try:
+            ok = subprocess.run(["tart", "exec", name, "true"],
+                                capture_output=True, text=True, timeout=15)
+        except subprocess.TimeoutExpired:
+            last_error = "the probe hung for 15s"
+            continue
+        if ok.returncode == 0:
+            return
+        last_error = (_last_line(ok.stderr or "")
+                      or f"tart exec exited {ok.returncode} with no message")
         time.sleep(2)
-    detail = f"; last ssh error: {last_error}" if last_error else ""
-    hint = _LOCAL_NETWORK_HINT if _NO_ROUTE in last_error else ""
+    detail = f"; last tart exec error: {last_error}" if last_error else ""
     raise VMError(
-        f"guest not reachable over ssh within {Config.VM_BOOT_TIMEOUT}s "
-        f"(CODING_MODEL_RUNNER_VM_BOOT_TIMEOUT); last ip={ip or '<none>'}"
-        f"{detail}{hint}{_boot_log(boot_log)}")
+        f"guest not reachable through tart exec within "
+        f"{Config.VM_BOOT_TIMEOUT}s (CODING_MODEL_RUNNER_VM_BOOT_TIMEOUT)"
+        f"{detail}. The image must run the Tart Guest Agent, as the Cirrus "
+        f"images do{_boot_log(boot_log)}")
 
 
 # The runner is the only writer of this prefix, so a VM still carrying it
@@ -452,22 +412,16 @@ def run_tests_in_vm(worktree: Path, resolve_cmd: "list[str] | None",
                 ["tart", "run", name, "--no-graphics"],
                 stdout=boot_out, stderr=subprocess.STDOUT)
         try:
-            ip = _wait_for_ssh(name, boot_proc, boot_log)
+            _wait_for_guest(name, boot_proc, boot_log)
         except VMError as e:
             return None, f"[vm] {e}"
-        logger.info("vm %s up at %s", name, ip)
-        ready_at = time.monotonic()
+        logger.info("vm %s up", name)
         _mark("boot", t_boot)
 
         t_sync = time.monotonic()
-        sync, note = _rsync_to_guest(
-            ["sshpass", "-p", Config.VM_SSH_PASSWORD, "rsync", "-a", "--delete",
-             "-e", "ssh " + " ".join(_SSH_OPTS),
-             f"{worktree}/", f"{Config.VM_SSH_USER}@{ip}:{GUEST_WORKTREE}/"],
-            ready_at, "worktree sync")
-        notes += note
+        sync = _push_to_guest(name, worktree, GUEST_WORKTREE)
         if sync.returncode != 0:
-            return None, note + f"[vm] worktree sync failed: {sync.stderr.strip()}"
+            return None, f"[vm] worktree sync failed: {sync.stderr.strip()}"
         _mark("sync", t_sync)
 
         # A warm clone cache, when one is configured, so resolution reads from
@@ -483,13 +437,7 @@ def run_tests_in_vm(worktree: Path, resolve_cmd: "list[str] | None",
         else:
             covers = _cache_summary(cache)
             t_cache = time.monotonic()
-            pushed, note = _rsync_to_guest(
-                ["sshpass", "-p", Config.VM_SSH_PASSWORD, "rsync", "-a",
-                 "-e", "ssh " + " ".join(_SSH_OPTS),
-                 f"{cache}/",
-                 f"{Config.VM_SSH_USER}@{ip}:{GUEST_PKG_CACHE}/"],
-                ready_at, "package cache push")
-            notes += note
+            pushed = _push_to_guest(name, cache, GUEST_PKG_CACHE)
             if pushed.returncode != 0:
                 logger.warning("package cache push failed (resolving from the "
                                "network instead): %s", pushed.stderr.strip())
@@ -507,7 +455,7 @@ def run_tests_in_vm(worktree: Path, resolve_cmd: "list[str] | None",
             t_resolve = time.monotonic()
             try:
                 rr = subprocess.run(
-                    [*_ssh_base(ip), _guest_sh(resolve_cmd, GUEST_WORKTREE)],
+                    _guest_exec(name, _guest_sh(resolve_cmd, GUEST_WORKTREE)),
                     capture_output=True, text=True, timeout=resolve_timeout)
                 if rr.returncode != 0:
                     logger.warning("in-vm package resolution exited %d",
@@ -544,7 +492,7 @@ def run_tests_in_vm(worktree: Path, resolve_cmd: "list[str] | None",
         t_test = time.monotonic()
         try:
             tr = subprocess.run(
-                [*_ssh_base(ip), _guest_sh(cmd, GUEST_WORKTREE)],
+                _guest_exec(name, _guest_sh(cmd, GUEST_WORKTREE)),
                 capture_output=True, text=True, timeout=remaining)
         except subprocess.TimeoutExpired as e:
             def _text(x: "bytes | str | None") -> str:
@@ -552,11 +500,12 @@ def run_tests_in_vm(worktree: Path, resolve_cmd: "list[str] | None",
             return None, (_report() + resolve_output +
                           f"Tests timed out after {timeout}s\n"
                           f"{_text(e.stdout)}\n{_text(e.stderr)}")
-        # ssh propagates the remote command's exit status; 255 is ssh's OWN
-        # transport failure, which would otherwise masquerade as a test fail.
-        if tr.returncode == 255:
-            return None, (_report() + resolve_output + "[vm] ssh transport failed "
-                          f"mid-run\n{tr.stdout}\n{tr.stderr}")
+        # tart passes the command's exit status through, so tart's OWN failure
+        # (the VM or its agent gone mid-run) would otherwise masquerade as a
+        # test fail. It is told apart by what tart says.
+        if _transport_failed(tr):
+            return None, (_report() + resolve_output + "[vm] tart exec transport "
+                          f"failed mid-run\n{tr.stdout}\n{tr.stderr}")
         keep_boot_log = False
         _mark("test", t_test)
         return tr.returncode, (_report() + resolve_output + (tr.stdout or "") + "\n" +

@@ -42,9 +42,13 @@ the caller's: raising a timeout on one host alone changes nothing.
 
 The VM path needs `CODING_MODEL_RUNNER_SANDBOX` and `CODING_MODEL_RUNNER_VM`
 both on (the defaults) and the base image pulled once by hand; the runner never
-pulls it. Measured on the Mac Studio: clone ~0 s (APFS copy-on-write),
-boot-to-ssh ~19 s, worktree sync ~10 s. A green `swift_test` run therefore says
-nothing about VM health; only an `xcodebuild_test` run exercises it.
+pulls it. Every step inside the guest goes through `tart exec`, the Tart Guest
+Agent the Cirrus images ship, not ssh: the worktree and the warm package cache
+go in as tar streams, and the resolve and test commands run as the guest's
+logged-in user. Measured on the MacBook Pro (2026-12-18): clone ~0 s (APFS
+copy-on-write), agent answering ~4 s after boot, a 411 MB worktree in ~2 s. A
+green `swift_test` run therefore says nothing about VM health; only an
+`xcodebuild_test` run exercises it.
 
 Every dispatch reads the repo at the `base_ref` the spec names, from the clone
 registered in `repos.yml`. The runner fetches that ref from the remote its
@@ -84,9 +88,8 @@ $EDITOR ~/.config/coding-model-runner/repos.yml
 # 4. The full install; a --no-deps client install lacks the runner's deps.
 venv/bin/pip install -e .
 
-# 5. For xcodebuild_test: the VM base image (tens of GB, once) and sshpass.
+# 5. For xcodebuild_test: tart and the VM base image (tens of GB, once).
 brew trust cirruslabs/cli && brew install cirruslabs/cli/tart
-brew install sshpass
 tart pull ghcr.io/cirruslabs/macos-tahoe-xcode:26.5   # or CODING_MODEL_RUNNER_VM_IMAGE
 
 # 6. The runner and tunnel LaunchAgents (edit their absolute paths first; see below).
@@ -112,46 +115,33 @@ MAC_RUNNER_URL=http://127.0.0.1:5050
 MAC_RUNNER_API_KEY=<the value of CODING_MODEL_RUNNER_API_KEY on the Mac>
 ```
 
-### Local Network permission
+### Local Network permission (not needed since DEV-1097)
 
-On macOS the runner's Python needs **Local Network** permission, or it cannot
-reach its own VM. The guest sits on a bridge network (`192.168.64.x`), and a
+The runner no longer needs macOS **Local Network** permission. Until DEV-1097
+it reached the guest over ssh at its bridge address (`192.168.64.x`), and a
 launchd agent without the permission gets `No route to host` for every address
-on it. Nothing else fails: `/health`, the tunnel and `swift_test` all work,
-and the VM boots and answers a terminal, because a process started from a
-terminal uses the terminal's permission. Only an `xcodebuild_test` dispatch
-shows it, as `guest not reachable over ssh … last ssh error: … No route to
-host` (DEV-996; before that fix, as a bare 300 s boot timeout).
+on that network, while `/health`, the tunnel and `swift_test` all keep working.
+The permission is recorded per build of the interpreter, Homebrew's Pythons
+are ad-hoc signed with a new identifier at every upgrade, and macOS showed no
+prompt for a launchd job, so it was lost twice: DEV-996 (11-02 to 12-06) and
+DEV-1097 (12-18, `python@3.14` 3.14.10 to 3.14.11). `tart exec` reaches the
+guest through tart's own channel, which needs no permission; measured from a
+launchd job running the venv's interpreter with no Local Network entry, ssh to
+the guest failed with `OSError(65)` and `tart exec` succeeded.
 
-The permission is recorded per build of the interpreter, not once for
-"Python". Homebrew's Pythons are ad-hoc signed, each with its own identifier,
-so:
+If a guest never answers, the failure names the last `tart exec` error. A
+custom base image must run the Tart Guest Agent.
 
-- the single "Python" switch under System Settings > Privacy & Security >
-  Local Network may be on and still not cover the venv's interpreter;
-- a `brew upgrade` of the Python the venv was made from needs the permission
-  granted again. macOS should ask on the next VM dispatch, and someone has to
-  be at the screen to allow it.
-
-To check a host, boot a VM by hand and probe it from a launchd job, which is
-what the runner is:
+To check a host by hand, the way the runner runs:
 
 ```sh
-tart clone ghcr.io/cirruslabs/macos-tahoe-xcode:26.5 probe-vm
-tart run probe-vm --no-graphics &        # then: tart ip probe-vm
-launchctl submit -l probe.lnp -o /tmp/probe.out -e /tmp/probe.out -- \
-  "$PWD/venv/bin/python" -u -c 'import socket,time; s=socket.socket(); s.settimeout(5)
-try: s.connect(("192.168.64.3", 22)); print("connect OK", flush=True)
-except Exception as e: print("connect FAILED:", repr(e), flush=True)
-time.sleep(60)'
-cat /tmp/probe.out                         # connect OK, or OSError(65, 'No route to host')
-launchctl remove probe.lnp; tart stop probe-vm; tart delete probe-vm
+tart clone ghcr.io/cirruslabs/macos-tahoe-xcode:27.2 probe-vm
+tart run probe-vm --no-graphics &
+launchctl submit -l probe.ex -o /tmp/probe.out -e /tmp/probe.out -- \
+  /opt/homebrew/bin/tart exec probe-vm /bin/sh -c 'whoami; xcodebuild -version'
+cat /tmp/probe.out                         # admin, then the guest's Xcode
+launchctl remove probe.ex; tart stop probe-vm; tart delete probe-vm
 ```
-
-If macOS never asks for the venv's interpreter, rebuild the venv on a Python
-it does ask for (stop the runner, move `venv` aside, `python3.X -m venv venv`,
-reinstall, start the runner). The MacBook Pro's runner moved from Homebrew
-Python 3.12 to 3.14 this way.
 
 ### The tunnel
 

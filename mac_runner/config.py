@@ -70,8 +70,9 @@ class Config:
         "0", "false", "no")
 
     # VM containment for frameworks sandbox-exec cannot hold (DEV-417/DEV-422).
-    # On by default when SANDBOX is on; requires tart + sshpass installed and
-    # VM_IMAGE already pulled (`tart pull <image>`, tens of GB, once). Set
+    # On by default when SANDBOX is on; requires tart installed, an image that
+    # runs the Tart Guest Agent (the Cirrus images do), and VM_IMAGE already
+    # pulled (`tart pull <image>`, tens of GB, once). Set
     # CODING_MODEL_RUNNER_VM=0 to restore the previous behavior — those
     # frameworks then run UNSANDBOXED on the host and the server warns loudly
     # on every such run (DEV-403).
@@ -79,13 +80,8 @@ class Config:
         "0", "false", "no")
     VM_IMAGE = os.getenv("CODING_MODEL_RUNNER_VM_IMAGE",
                          "ghcr.io/cirruslabs/macos-tahoe-xcode:26.5")
-    # The cirruslabs images ship an auto-logged-in "admin" account. The guest
-    # is NAT-local and destroyed after every run, so these credentials guard
-    # nothing durable; override only for a custom base image.
-    VM_SSH_USER = os.getenv("CODING_MODEL_RUNNER_VM_SSH_USER", "admin")
-    VM_SSH_PASSWORD = os.getenv("CODING_MODEL_RUNNER_VM_SSH_PASSWORD", "admin")
-    # Spike-measured boot-to-ssh is ~19 s; the generous default absorbs a
-    # cold host and first-boot Spotlight churn.
+    # The guest agent answers about 4 s after boot; the generous default absorbs
+    # a cold host and first-boot Spotlight churn.
     VM_BOOT_TIMEOUT = int(os.getenv("CODING_MODEL_RUNNER_VM_BOOT_TIMEOUT", "300"))
     # Warm SwiftPM clone cache pushed into the guest before resolution
     # (DEV-721). The guest is minted per run, so its package cache is cold
