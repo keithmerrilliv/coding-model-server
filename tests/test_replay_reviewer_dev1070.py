@@ -229,3 +229,86 @@ def test_every_bad_case_in_the_set_has_a_kind(rr):
     bad = {c["case"] for c in cases if c["truth"] == "bad"}
     assert bad == set(kinds)
     assert set(kinds.values()) <= set(rr.KINDS)
+
+
+# ── DEV-1074: which base the change summary is measured against ──────────────
+
+def _git(path, *args):
+    import subprocess
+    return subprocess.run(["git", "-C", str(path), *args], capture_output=True,
+                          text=True, check=False).stdout.strip()
+
+
+def _commit(path, body):
+    (path / "a.txt").write_text(body)
+    _git(path, "add", "-A")
+    _git(path, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-qm", body.strip())
+    return _git(path, "rev-parse", "HEAD")
+
+
+@pytest.fixture
+def history(tmp_path):
+    repo = tmp_path / "proj"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    old = _commit(repo, "old\n")
+    new = _commit(repo, "new\n")
+    return repo, old, new
+
+
+def _case_with_context(rr, tmp_path, monkeypatch, repo, ref_state, served="old\n"):
+    from coding_model_autonomous import context as ctx_mod
+    specs = tmp_path / "specs"
+    snap = specs / "spec_x"
+    snap.mkdir(parents=True)
+    (snap / "plan.yaml").write_text("test_strategy:\n  repo: proj\n")
+    if ref_state is not None:
+        ctx_mod.SpecContext(spec_id="spec_x", repo="proj", base_ref="main", candidates=[],
+                            declared=[], protected_paths=[], editable={"a.txt": served},
+                            ref_state=ref_state).save(snap)
+    monkeypatch.setitem(rr.GIT_DIRS, "proj", repo)
+    case = {"spec_id": "spec_x", "files": ["a.txt"], "gate_at": "2099-01-01T00:00:00+00:00"}
+    return rr.resolve_base(case, snap, specs)
+
+
+def test_a_context_in_sync_is_the_base(rr, tmp_path, monkeypatch, history):
+    repo, old, new = history
+    base, source, note = _case_with_context(rr, tmp_path, monkeypatch, repo,
+                                            {"in_sync": True, "local_sha": new})
+    assert source == "context" and note == ""
+
+
+def test_a_context_from_a_clone_behind_is_replaced_by_the_remote_tree(rr, tmp_path,
+                                                                     monkeypatch, history):
+    # spec_ff00826e: what production serves since DEV-1084 is the remote's tree.
+    repo, old, new = history
+    base, source, note = _case_with_context(
+        rr, tmp_path, monkeypatch, repo,
+        {"in_sync": False, "local_sha": old, "remote_sha": new, "note": "BEHIND"})
+    assert base == {"a.txt": "new\n"}
+    assert source == f"remote:{new[:12]}" and note == ""
+
+
+def test_a_context_from_a_clone_ahead_stays_the_base(rr, tmp_path, monkeypatch, history):
+    # DEV-1024: the clone holds commits back from origin on purpose; the
+    # remote's tree would be the stale one.
+    repo, old, new = history
+    base, source, _ = _case_with_context(
+        rr, tmp_path, monkeypatch, repo,
+        {"in_sync": False, "local_sha": new, "remote_sha": old}, served="new\n")
+    assert source == "context_ahead" and base == {"a.txt": "new\n"}
+
+
+def test_a_stale_context_nobody_can_correct_keeps_the_note(rr, tmp_path, monkeypatch, history):
+    repo, old, _ = history
+    base, source, note = _case_with_context(
+        rr, tmp_path, monkeypatch, repo,
+        {"in_sync": False, "local_sha": old, "remote_sha": "f" * 40, "note": "NOT origin/main"})
+    assert source == "context_stale" and note == "NOT origin/main"
+    assert base == {"a.txt": "old\n"}
+
+
+def test_with_no_context_the_base_is_main_at_the_gate(rr, tmp_path, monkeypatch, history):
+    repo, old, new = history
+    base, source, _ = _case_with_context(rr, tmp_path, monkeypatch, repo, None)
+    assert base == {"a.txt": "new\n"} and source == f"main_at_gate:{new[:12]}"

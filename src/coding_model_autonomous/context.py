@@ -736,6 +736,20 @@ class SpecContext:
             return None
 
 
+def repository_versions(spec_dir: Path) -> dict[str, str]:
+    """The repository's version of every file the context stage fetched for
+    the spec in *spec_dir*, from what it persisted beside the ledger: no
+    runner call. Empty when nothing was fetched or the record is unreadable,
+    so a caller with no base behaves as it did before it could read one."""
+    try:
+        ctx = SpecContext.load(spec_dir)
+    except Exception:
+        return {}
+    if ctx is None:
+        return {}
+    return {**dict(ctx.protected), **dict(ctx.editable)}
+
+
 def _stamp(epoch: float) -> str:
     return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(epoch)) if epoch else "never"
 

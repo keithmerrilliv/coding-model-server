@@ -26,6 +26,7 @@ from coding_model_autonomous.parsers import (
 )
 from coding_model_autonomous.messages import (
     build_reviewer_message,
+    reviewer_change_summary,
 )
 from coding_model_autonomous._http import (
     agent_event_fields,
@@ -656,10 +657,20 @@ def _run_reviewer(db: Database, spec: Spec, task, spec_dir) -> None:
     framework = test_strategy.get("framework", "pytest")
     tests_required = test_strategy.get("required", True)
 
+    # Computed once from every file of the attempt, so it is part of the
+    # prompt's fixed cost and still covers a file the budget does not show.
+    ctx = _context.SpecContext.load(spec_dir)
+    ref_state = (ctx.ref_state if ctx else None) or {}
+    change_summary = reviewer_change_summary(
+        code_files, _context.repository_versions(spec_dir), framework,
+        stale_note=(ref_state.get("note") or "the clone was not its remote")
+        if ref_state.get("in_sync") is False else "")
+
     def _reviewer_prompt(files, omitted=None):
         return build_reviewer_message(spec_md, design_md, files,
                                       test_framework=framework,
-                                      omitted_code=omitted)
+                                      omitted_code=omitted,
+                                      change_summary=change_summary)
 
     # DEV-633: the reviewer's implementation section had no budget of any kind,
     # and it is the section that GROWS — artifacts accumulate across retries.
