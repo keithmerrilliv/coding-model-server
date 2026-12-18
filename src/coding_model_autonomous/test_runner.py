@@ -1344,7 +1344,7 @@ def pinned_base_ref(spec_dir: Path, repo: str, base_ref: str) -> Optional[str]:
     """
     try:
         data = json.loads((spec_dir / "context.json").read_text())
-    except (OSError, ValueError):
+    except (OSError, ValueError, TypeError):
         return None
     if not isinstance(data, dict) or data.get("repo") != repo \
             or data.get("base_ref") != base_ref:
@@ -1836,6 +1836,16 @@ def _run_mac_runner_tests(
         # Returned before the notes below are prepended: callers read the
         # marker at the head of the output, and nothing ran for them to annotate.
         return False, output
+    # DEV-1084: the commit built, as a header the TEST_RAN writers parse. Under
+    # the warning blocks below, which must stay first. A runner that predates
+    # it sends no ref_state, and its output is left as it was.
+    state = data.get("ref_state")
+    if isinstance(state, dict):
+        built = RunnerRef(ref=base_ref, sha=str(state.get("local_sha") or "unknown"),
+                          in_sync=state.get("in_sync"), pinned=bool(pinned))
+        if state.get("note"):
+            logger.info("spec %s: runner: %s", spec_dir.name, state["note"])
+        output = built.header() + "\n" + output
     reconstructed = [ow for ow in (data.get("overwrites") or [])
                      if isinstance(ow, dict) and ow.get("suspected_reconstruction")]
     if reconstructed:
@@ -1849,14 +1859,6 @@ def _run_mac_runner_tests(
                       f"{ow.get('new_lines')} lines\n" for ow in reconstructed)
             + "\n" + output
         )
-    # DEV-1084: the commit built, as a header the TEST_RAN writers parse.
-    state = data.get("ref_state") if isinstance(data.get("ref_state"), dict) else {}
-    built = RunnerRef(ref=base_ref, sha=str(state.get("local_sha") or "unknown"),
-                      in_sync=state.get("in_sync") if state else None,
-                      pinned=bool(pinned))
-    if state.get("note"):
-        logger.info("spec %s: runner: %s", spec_dir.name, state["note"])
-    output = built.header() + "\n" + output
     if dropped_protected:
         # Say so in the output the reviewer and the retry both read: silently
         # discarding the implementer's version of a file would be its own

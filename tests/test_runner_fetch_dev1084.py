@@ -357,7 +357,9 @@ def test_dispatch_sends_the_pinned_sha_and_heads_the_output_with_the_commit_buil
     assert got == test_runner.RunnerRef("main", SHA, True, True)
 
 
-def test_an_older_runner_s_commit_reads_as_unknown(tmp_path, monkeypatch):
+def test_an_older_runner_s_output_is_left_as_it_was(tmp_path, monkeypatch):
+    # No ref_state, no header: the event then has no runner_sha, which reads
+    # as "not recorded", never as a commit.
     monkeypatch.setattr(test_runner, "MAC_RUNNER_API_KEY", "k")
     monkeypatch.setattr(test_runner, "_dispatch_with_retry",
                         lambda *a: _Resp({"passed": False, "output": "x"}))
@@ -365,5 +367,5 @@ def test_an_older_runner_s_commit_reads_as_unknown(tmp_path, monkeypatch):
     monkeypatch.setattr(test_runner, "_collect_patch_files", lambda d: ([], None))
     _, output = test_runner._run_mac_runner_tests(
         tmp_path / "spec_y", "swift_test", 60, repo="proj", base_ref="main")
-    got = test_runner.parse_runner_ref(output)
-    assert got.sha == "unknown" and got.in_sync is None and got.pinned is False
+    assert output == "x"
+    assert test_runner.parse_runner_ref(output) is None
