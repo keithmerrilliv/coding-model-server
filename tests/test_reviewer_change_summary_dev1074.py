@@ -64,3 +64,20 @@ def test_the_summary_sits_after_the_files_and_its_absence_changes_nothing():
     summary = reviewer_change_summary(files, {"src/pkg/a.py": BASE}, "pytest")
     user = build_reviewer_message("spec", "design", files, change_summary=summary)[1]["content"]
     assert user.index("### src/pkg/a.py") < user.index("## What this attempt changes")
+
+
+def test_a_base_from_a_stale_clone_is_said_first():
+    # spec_ff00826e: the base lacked a glob the remote had, so the attempt's
+    # diff against it looked like a correct one-line edit.
+    out = reviewer_change_summary(
+        [("src/pkg/a.py", EDITED)], {"src/pkg/a.py": BASE}, "pytest",
+        stale_note="this clone's main is BEHIND the delivery repository")
+    assert "may be out of date" in out
+    assert "BEHIND the delivery repository" in out
+    assert out.index("may be out of date") < out.index("`src/pkg/a.py`: edited")
+
+
+def test_no_stale_note_without_one():
+    out = reviewer_change_summary(
+        [("src/pkg/a.py", EDITED)], {"src/pkg/a.py": BASE}, "pytest")
+    assert "may be out of date" not in out

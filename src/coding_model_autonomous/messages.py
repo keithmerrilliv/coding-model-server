@@ -1218,7 +1218,8 @@ def build_per_file_message(
 
 def reviewer_change_summary(code_files: list[tuple[str, str]],
                             base_files: Optional[dict[str, str]],
-                            test_framework: str) -> str:
+                            test_framework: str,
+                            stale_note: str = "") -> str:
     """What the attempt changed, measured against the repository: a section
     for the reviewer's prompt, or "" when there is nothing to say.
 
@@ -1230,6 +1231,10 @@ def reviewer_change_summary(code_files: list[tuple[str, str]],
     budget will not show, so a file that is not shown still has its diff.
     *base_files* maps a path to the repository's version; a path it lacks is
     a new file, and with no base at all only the test count is reported.
+    *stale_note*, when the base was read from a clone that did not match its
+    remote, is said first: a line the remote has and the clone lacked is
+    missing from the base and the attempt alike, so no diff here can show it
+    (spec_ff00826e lost a test glob that way and its diff looked correct).
     """
     if not code_files:
         return ""
@@ -1280,6 +1285,12 @@ def reviewer_change_summary(code_files: list[tuple[str, str]],
     head = (
         "\n## What this attempt changes\n\n"
         "Computed by the pipeline, not written by the implementer.\n")
+    if rows and stale_note:
+        head += (
+            "⚠ **The repository version below may be out of date**: it was read "
+            f"from a clone that did not match its remote ({stale_note[:300]}). "
+            "Code the remote has may be missing from both sides of every diff, "
+            "so a diff that looks small is not proof that nothing was lost.\n")
     if rows:
         head += (
             "Each line compares a file with the repository's version of it, and "

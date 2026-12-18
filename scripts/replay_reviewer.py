@@ -199,40 +199,105 @@ def select(db_path: Path = ARCHIVE_DB, specs_dir: Path = ARCHIVE_SPECS) -> list[
 # The name plans use for this repository, whatever a checkout's directory is called.
 SELF_REPO = "coding-model-server"
 
+# Local git directories that hold each target repository's history, for bases
+# the archive did not persist. A plan's `repo` is matched on its last path
+# component, lower-cased, so `~/Dev/Metal/Centipede` is `centipede`.
+_HOME = Path.home()
+GIT_DIRS = {
+    SELF_REPO: REPO,
+    "michi-kumamoto": Path("/srv/git/michi-kumamoto.git"),
+    "electric-sheep": _HOME / "Dev/ElectricSheep",
+    "centipede": _HOME / "Dev/Centipede",
+    "jira-flexible-calendar": _HOME / "Dev/jira-flexible-calendar",
+    "keithmerrill-com": _HOME / "Dev/keithmerrill.com",
+}
 
-def _self_target(snap: Path) -> bool:
+
+def _plan_repo(snap: Path) -> str | None:
     plan = snap / "plan.yaml"
     if not plan.is_file():
-        return False
+        return None
     m = re.search(r"^\s*repo:\s*[\"']?([^\s\"']+)", plan.read_text(), re.M)
-    return bool(m) and m.group(1) == SELF_REPO
+    return m.group(1).rstrip("/").split("/")[-1].lower() if m else None
 
 
-def base_versions(case: dict, snap: Path, specs_dir: Path) -> dict[str, str]:
-    """The repository's version of the case's files as the attempt found them.
+def _git_files(git_dir: Path, rev: str, paths) -> dict[str, str]:
+    out = {}
+    for f in paths:
+        shown = subprocess.run(["git", "-C", str(git_dir), "show", f"{rev}:{f}"],
+                               capture_output=True, text=True)
+        if shown.returncode == 0:
+            out[f] = shown.stdout
+    return out
 
-    From the context the pipeline persisted, when the spec is recent enough
-    to have one. An older attempt against this repository is read from git at
-    the last commit before its gate opened. The snapshot's ``.repo_overlay``
-    is not a base: it is the repository with the attempt already applied.
+
+def _has_commit(git_dir: Path, sha: str) -> bool:
+    return subprocess.run(["git", "-C", str(git_dir), "cat-file", "-e", f"{sha}^{{commit}}"],
+                          capture_output=True).returncode == 0
+
+
+def _is_ancestor(git_dir: Path, a: str, b: str) -> bool:
+    return subprocess.run(["git", "-C", str(git_dir), "merge-base", "--is-ancestor", a, b],
+                          capture_output=True).returncode == 0
+
+
+def resolve_base(case: dict, snap: Path, specs_dir: Path) -> tuple[dict[str, str], str, str]:
+    """The repository's version of the case's files, where it came from, and a
+    note for the reviewer when the base is known to be stale.
+
+    The base is what production would diff against now that the runner
+    fetches before it serves (DEV-1084), i.e. the remote's tree:
+
+    * the context the pipeline persisted, when its read was in sync;
+    * a context read from a clone behind its remote recorded the remote's
+      commit: the files are read there, from a local copy of the history;
+    * no persisted context (older specs): the repository's `main` at the
+      last commit before the gate opened;
+    * otherwise the stale context as it was, with the note production gives.
+
+    The snapshot's ``.repo_overlay`` is not a base: it is the repository with
+    the attempt already applied.
     """
     from coding_model_autonomous import context as _context
 
-    base = (_context.repository_versions(snap)
-            or _context.repository_versions(specs_dir / case["spec_id"]))
-    if base or not _self_target(snap):
-        return base
+    ctx_dir = next((d for d in (snap, specs_dir / case["spec_id"])
+                    if (d / _context.CONTEXT_FILE).is_file()), None)
+    ctx = _context.SpecContext.load(ctx_dir) if ctx_dir else None
+    git_dir = GIT_DIRS.get(_plan_repo(snap) or "")
+    if git_dir is not None and not git_dir.exists():
+        git_dir = None
+
+    if ctx is not None:
+        base = _context.repository_versions(ctx_dir)
+        state = ctx.ref_state or {}
+        if state.get("in_sync") is not False:
+            return base, "context", ""
+        remote_sha, local_sha = state.get("remote_sha"), state.get("local_sha")
+        # Only a clone BEHIND its remote served a stale tree. One ahead of it
+        # (a repository that holds commits back from its origin, DEV-1024)
+        # served the newest tree, and the remote's would be the stale one.
+        if (git_dir and local_sha and remote_sha and _has_commit(git_dir, local_sha)
+                and _has_commit(git_dir, remote_sha) and _is_ancestor(git_dir, remote_sha, local_sha)):
+            return base, "context_ahead", ""
+        if (git_dir and remote_sha and _has_commit(git_dir, remote_sha)
+                and (not local_sha or not _has_commit(git_dir, local_sha)
+                     or _is_ancestor(git_dir, local_sha, remote_sha))):
+            fresh = _git_files(git_dir, remote_sha, sorted(set(base) | set(case["files"])))
+            return fresh, f"remote:{remote_sha[:12]}", ""
+        return base, "context_stale", state.get("note") or "the clone was not its remote"
+
+    if git_dir is None:
+        return {}, "none", ""
     rev = subprocess.run(
-        ["git", "-C", str(REPO), "rev-list", "-1", f"--before={case['gate_at']}", "main"],
+        ["git", "-C", str(git_dir), "rev-list", "-1", f"--before={case['gate_at']}", "main"],
         capture_output=True, text=True).stdout.strip()
     if not rev:
-        return {}
-    for f in case["files"]:
-        shown = subprocess.run(["git", "-C", str(REPO), "show", f"{rev}:{f}"],
-                               capture_output=True, text=True)
-        if shown.returncode == 0:
-            base[f] = shown.stdout
-    return base
+        return {}, "none", ""
+    return _git_files(git_dir, rev, case["files"]), f"main_at_gate:{rev[:12]}", ""
+
+
+def base_versions(case: dict, snap: Path, specs_dir: Path) -> dict[str, str]:
+    return resolve_base(case, snap, specs_dir)[0]
 
 
 def reviewer_messages(case: dict, agent: str, specs_dir: Path | None = None):
@@ -249,8 +314,10 @@ def reviewer_messages(case: dict, agent: str, specs_dir: Path | None = None):
     design_md = (snap / "design.md").read_text()
     files = [(f, (snap / f).read_text()) for f in case["files"]]
 
-    summary = reviewer_change_summary(
-        files, base_versions(case, snap, specs_dir), case["framework"])
+    base, source, stale_note = resolve_base(case, snap, specs_dir)
+    case["_base_source"] = source
+    summary = reviewer_change_summary(files, base, case["framework"],
+                                      stale_note=stale_note)
 
     def prompt(shown, omitted=None):
         return build_reviewer_message(spec_md, design_md, shown,
@@ -277,6 +344,7 @@ def replay(case: dict, agent: str, reviews_dir: Path | None = None) -> dict:
     try:
         messages, dropped = reviewer_messages(case, agent)
         row["prompt_chars"] = sum(len(m["content"]) for m in messages)
+        row["base"] = case.get("_base_source")
         row["files_not_shown"] = dropped
         meta: dict = {}
         raw = _http.call_agent("reviewer", messages, agent=agent, meta=meta)
