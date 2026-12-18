@@ -47,10 +47,21 @@ boot-to-ssh ~19 s, worktree sync ~10 s. A green `swift_test` run therefore says
 nothing about VM health; only an `xcodebuild_test` run exercises it.
 
 Every dispatch reads the repo at the `base_ref` the spec names, from the clone
-registered in `repos.yml`. The orchestrator logs a warning when a read comes
-from a clone that looks stale, but it does not refuse to dispatch. Keep the
-registered clones current: `git -C <clone> pull --ff-only` when `main` is
-checked out, `git -C <clone> fetch origin main:main` when it is not.
+registered in `repos.yml`. The runner fetches that ref from the remote its
+branch tracks before each read or test run (at most once a minute per ref) and
+serves the commit by sha, so nobody needs to pull a registered clone by hand
+(DEV-1084). A clone behind its remote serves the remote's commit; a branch no
+worktree has checked out is fast-forwarded, and a checked-out one is left
+alone. A clone ahead of its remote serves itself. Diverged history, or a commit
+neither the clone nor the remote has, refuses the run with `[runner repo]` at
+the head of the output, which the orchestrator reads as no verdict; reconcile
+the clone by hand. Every test response names the commit built in `ref_state`.
+
+The fetch runs as the runner's own launchd job, whose PATH has `git-lfs`. Do
+not update a registered clone over a non-interactive `ssh`: that shell has no
+`/opt/homebrew/bin`, and a pull that touches an LFS file (Electric Sheep's
+bundled model) stops half-way. A worktree whose LFS files are still pointers is
+refused, naming them (DEV-1085); `GET /v1/version` reports `git_lfs`.
 
 ## Install
 

@@ -34,7 +34,8 @@ def test_version_needs_the_key(client):
 
 def test_version_reports_the_commit_and_the_timeout_table(client):
     body = client.get("/v1/version", headers={"X-Runner-Key": "test-key"}).json()
-    assert set(body) == {"commit", "dirty", "timeouts"}
+    assert set(body) == {"commit", "dirty", "timeouts", "git_lfs"}
+    assert set(body["git_lfs"]) == {"path", "version"}
     assert body["timeouts"]["xcodebuild_test"] == 1200
     # The commit can only be checked against a git checkout. The pipeline's
     # sandbox runs this test on a `git archive` extract, where there is no

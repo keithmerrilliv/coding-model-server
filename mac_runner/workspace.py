@@ -10,6 +10,8 @@ import uuid
 from pathlib import Path
 from typing import Iterator
 
+from . import lfs
+
 # spec_id feeds the worktree path; anything outside this set could traverse
 # out of WORKTREE_ROOT — and the cleanup rm -rf would follow it (DEV-145).
 _SPEC_ID_RE = re.compile(r"^[A-Za-z0-9_-]+$")
@@ -19,6 +21,13 @@ logger = logging.getLogger("mac_runner.workspace")
 
 class WorkspaceError(RuntimeError):
     pass
+
+
+class RepoStateError(WorkspaceError):
+    """The registered clone, not the patch, cannot give a usable tree.
+
+    Reported under its own marker so the orchestrator does not charge an
+    implementer attempt for the runner's repository (DEV-1084, DEV-1085)."""
 
 
 def _git(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
@@ -114,9 +123,20 @@ def worktree(
         # command injection) (DEV-171).
         _git(repo, "worktree", "add", "--detach", "--", str(path), base_ref)
     except subprocess.CalledProcessError as e:
-        raise WorkspaceError(f"git worktree add failed: {e.stderr.strip()}") from e
+        err = e.stderr.strip()
+        # An LFS object the clone cannot download fails the checkout itself:
+        # the repository's state, not the patch (DEV-1085).
+        if "smudge filter lfs failed" in err or "git-lfs" in err:
+            raise RepoStateError(f"git worktree add failed on Git LFS content: {err}") from e
+        raise WorkspaceError(f"git worktree add failed: {err}") from e
 
     try:
+        # Before the patch, so only the repository's own files are judged.
+        if pointers := lfs.pointer_files(path):
+            raise RepoStateError(
+                f"{len(pointers)} Git LFS file(s) were checked out as pointers, "
+                f"not content (is git-lfs on the runner's PATH, and are the "
+                f"objects fetched?): " + ", ".join(pointers[:10]))
         _write_patch_files(path, patch_files, overwrites=overwrites)
         yield path
     finally:

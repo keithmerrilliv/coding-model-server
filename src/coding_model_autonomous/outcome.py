@@ -427,6 +427,19 @@ def _vm_infrastructure_refusal(output: str) -> Optional[str]:
     return None
 
 
+# Written by the Mac runner when its registered clone, not the patch, could not
+# give a tree to build: diverged history, a commit nobody has, LFS pointers in
+# place of content (DEV-1084, DEV-1085). Nothing was built.
+RUNNER_REPO_MARKER = "[runner repo]"
+
+
+def _runner_repo_refusal(output: str) -> Optional[str]:
+    for line in (output or "").splitlines():
+        if line.strip().startswith(RUNNER_REPO_MARKER):
+            return line.strip()
+    return None
+
+
 def classify_test_run(output: str, *, role: str, passed: bool,
                       build_reason: Optional[str], unreachable: bool,
                       packages: Iterable[str] = (), phase: str = "build_check",
@@ -444,6 +457,10 @@ def classify_test_run(output: str, *, role: str, passed: bool,
         return Failure(FailureClass.SANDBOX_PROVISIONING, role, "sandbox",
                        f"the test VM never ran the code: {vm_line}",
                        phase=phase, extra={"vm_infrastructure": True})
+    if not passed and (repo_line := _runner_repo_refusal(output or "")):
+        return Failure(FailureClass.SANDBOX_PROVISIONING, role, "sandbox",
+                       f"the runner could not prepare the repository: {repo_line}",
+                       phase=phase, extra={"runner_repo": True})
     if build_reason:
         m = _MISSING_MODULE_RE.search(build_reason) or _MISSING_MODULE_RE.search(output or "")
         if m:
