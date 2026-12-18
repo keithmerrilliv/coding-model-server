@@ -188,6 +188,11 @@ _TEST_TITLE_RE = re.compile(
     r"\b(?:test|it)(?:\.\w+)*\s*\(\s*([\"'`])((?:\\.|(?!\1)[^\n\\])*)\1")
 
 
+# `it.each([...])('refuses %s', …)` and `test.each`\`table\`('title', …): the
+# title follows the case table, which may run over several lines.
+_EACH_TITLE_RE = re.compile(
+    r"\b(?:test|it)(?:\.\w+)*\.each\s*(?:\([\s\S]*?\)|`[\s\S]*?`)\s*"
+    r"\(\s*([\"'`])((?:\\.|(?!\1)[^\n\\])*)\1")
 _CITED_CALL_RE = re.compile(r"^(?:test|it)(?:\.\w+)*\s*\(\s*")
 # vitest and jest print a test inside `describe` blocks as
 # `Suite > Nested suite > test title`, and reviewers cite it that way
@@ -234,7 +239,8 @@ def _declared_tests(content: str) -> set[str]:
     declared: set[str] = set()
     for decl in _TEST_DECL_RES:
         declared.update(decl.findall(content))
-    for _quote, title in _TEST_TITLE_RE.findall(content):
+    for _quote, title in (_TEST_TITLE_RE.findall(content)
+                          + _EACH_TITLE_RE.findall(content)):
         declared.add(re.sub(r"\\(.)", r"\1", title).strip())
     if _rule_tester_runs(content):
         for _quote, title in _CASE_NAME_RE.findall(content):
@@ -316,7 +322,8 @@ def _unresolved_title(
     judge (left alone on DEV-630's rule)."""
     if _cites_a_case_table(cited, content):
         return None
-    cited = cited.strip()
+    # vitest's reporter writes `Suite › test`; reviewers copy either arrow.
+    cited = whole = cited.strip().replace(" › ", _SUITE_SEPARATOR)
     # `describe('Suite')`: with a count or prose after it, it points at the
     # whole suite, as `File.swift::@Suite(…)` does, and the suite need only
     # exist. With `::it('title')` or ` > title` after it, that test must be
@@ -353,7 +360,48 @@ def _unresolved_title(
     if (_names_a_declared_test(cited, declared)
             or _names_a_labelled_test(cited, declared, line_label)):
         return None
+    if _mentions_a_declared_name(whole, declared):
+        return None
+    # A suite's bare name, or the name with a parenthetical count after it
+    # (`rejects (6 cases …)`), points at the whole suite as `describe('…')`
+    # does above. With ` > ` after it, a test is named and must exist.
+    head = _unquote(whole)
+    if _SUITE_SEPARATOR not in head and any(
+            head == suite or head.startswith(suite + " (")
+            for suite in _declared_suites(content)):
+        return None
     return cited
+
+
+# A case label heading a declared test or case name: `J1: describes …`,
+# `B1: a relative import`, `S9`. A suite's label is not one: a suite that
+# exists does not vouch for a test inside it that does not.
+_NAME_LABEL_RE = re.compile(r"^([A-Z]{1,3}\d+[a-z]?)(?![\w$])")
+_CITED_LABEL_RE = re.compile(r"(?<![\w$])([A-Z]{1,3}\d+[a-z]?)(?![\w$])")
+# A title shorter than this is too likely to turn up in prose by chance.
+_MIN_CONTAINED_TITLE_WORDS = 3
+
+
+def _mentions_a_declared_name(cited: str, declared: set[str]) -> bool:
+    """Whether *cited* contains a whole test title, or a case label, that the
+    file declares.
+
+    Reviewers write a citation as prose: several titles joined by `+` or
+    `;`, a range of case labels (`V1 through V6`), a label with its title
+    reworded (`J1 describes …` for `J1: describes …`). Parsing that down to
+    one name fails on every new phrasing (DEV-1087: 17 correct PASSes
+    downgraded across the reviewer eval), so this asks the inverse: does
+    the citation point at something the file has? A fabricated trail (run
+    41's placeholder, a title the file never declares) contains neither,
+    and still fails.
+    """
+    for title in declared:
+        if (len(title.split()) >= _MIN_CONTAINED_TITLE_WORDS
+                and re.search(rf"(?<!\w){re.escape(title)}(?!\w)", cited)):
+            return True
+    labels = {m.group(1) for name in declared
+              if (m := _NAME_LABEL_RE.match(name))}
+    return any(label in labels for label in _CITED_LABEL_RE.findall(cited))
 
 
 def _unresolvable_citations(
