@@ -164,7 +164,8 @@ def test_the_guidance_names_the_causes_actually_in_doubt():
     and two separate agents built two wrong mechanisms on it."""
     g = vm.RESOLVE_TIMEOUT_GUIDANCE
     assert "starved" in g, "host contention is the known cause and must be first"
-    assert "unreachable" in g and "SSH" in g
+    # Every in-guest step runs through the guest agent since DEV-1097.
+    assert "unreachable" in g and "tart exec" in g
     assert "cache" in g
     assert "Raising the timeout is not the fix" in g
 
