@@ -1,6 +1,10 @@
 """Local static pre-dispatch checks for generated Python.
 
-One check: a **stand-in import**. A generated file wraps an import of the
+Two checks. The second, at the end of the module, is the handful of linter
+findings that are errors in any Python: a file that does not parse, an
+undefined name, a format call short an argument (``lint_errors``).
+
+The first is a **stand-in import**. A generated file wraps an import of the
 repository's own code in ``try`` and, in the ``except``, defines the imported
 name itself::
 
@@ -26,10 +30,21 @@ number for a setting).
 from __future__ import annotations
 
 import ast
+import json
+import subprocess
+import sys
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
 KIND_STANDIN_IMPORT = "standin_import"
+KIND_LINT_ERROR = "lint_error"
+
+# Ruff rules that name a defect whatever the project's style: syntax errors
+# (E9), undefined names (F821 to F823), and string-format calls whose
+# arguments do not match their placeholders (F50x, F52x). Style rules, and
+# unused imports with them, are the target repository's business.
+LINT_RULES = "E9,F821,F822,F823,F50,F52"
+LINT_TIMEOUT_S = 20
 
 # Directory names that hold packages without being one, so `import src` or
 # `import tests` is not what makes an absolute import a repository import.
@@ -172,9 +187,52 @@ def standin_imports(files: list[tuple[str, str]],
     return violations
 
 
+def _ruff(path: str, content: str) -> list[dict]:
+    """Ruff's findings for one file under ``LINT_RULES``, ignoring any
+    project configuration. Empty when ruff is not installed, times out or
+    prints something unreadable: the test run still follows."""
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-m", "ruff", "check", "--isolated", "--no-cache",
+             "--select", LINT_RULES, "--output-format", "json",
+             "--stdin-filename", path, "-"],
+            input=content, capture_output=True, text=True, timeout=LINT_TIMEOUT_S)
+        found = json.loads(proc.stdout or "[]")
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return []
+    return found if isinstance(found, list) else []
+
+
+def lint_errors(files: list[tuple[str, str]]) -> list[Violation]:
+    """A test run finds these only when a test happens to import the file and
+    reach the line: an attempt with no test for a module that does not parse
+    collected nothing and went to a person (spec_59545b83 retry 2)."""
+    violations: list[Violation] = []
+    for path, content in files:
+        if not path.endswith(".py"):
+            continue
+        syntax_reported = False
+        for d in _ruff(path, content):
+            code = str(d.get("code") or "invalid-syntax")
+            if code == "invalid-syntax":
+                # One broken token cascades into many findings; the first is
+                # where the file stops being Python.
+                if syntax_reported:
+                    continue
+                syntax_reported = True
+                message = f"the file does not parse: {d.get('message', '')}"
+            else:
+                message = f"{d.get('message', '')} ({code})"
+            violations.append(Violation(
+                kind=KIND_LINT_ERROR, message=message, path=path,
+                line=int((d.get("location") or {}).get("row") or 1)))
+    return violations
+
+
 def run_python_prechecks(
         generated_files: list[tuple[str, str]],
         context_files: list[tuple[str, str]]) -> PythonPrecheckResult:
     packages = repository_packages(
         [p for p, _ in generated_files] + [p for p, _ in context_files])
-    return PythonPrecheckResult(standin_imports(generated_files, packages))
+    return PythonPrecheckResult(
+        lint_errors(generated_files) + standin_imports(generated_files, packages))

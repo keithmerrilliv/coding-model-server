@@ -22,7 +22,7 @@ from typing import Optional
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from . import vm
+from . import lfs, refresh, vm
 from .config import Config
 from .frameworks import (
     DEFAULT_TIMEOUTS,
@@ -39,7 +39,7 @@ from .environment import (
     signing_warning,
 )
 from .integration import IntegrationError, check_patch_integrated
-from .workspace import worktree, WorkspaceError
+from .workspace import RepoStateError, worktree, WorkspaceError
 
 logging.basicConfig(
     level=logging.INFO,
@@ -130,7 +130,14 @@ class RunTestsResponse(BaseModel):
     # know, so a runner that predates DEV-850 would silently run a device
     # request as an ordinary one; the caller tells the two apart by this.
     on_device: bool = False
+    # Which commit was built (DEV-1084), as a RepoRefState: `local_sha` is
+    # the worktree's commit. Absent from a runner that predates it.
+    ref_state: Optional[dict] = None
 
+
+# Heads the output when the registered clone, not the patch, could not give a
+# tree to build (DEV-1084, DEV-1085). The orchestrator reads it as no verdict.
+RUNNER_REPO = "[runner repo] "
 
 # Metal API validation for a device run (DEV-850); see where it is added.
 MTL_VALIDATION_VAR = "TEST_RUNNER_MTL_DEBUG_LAYER"
@@ -208,6 +215,17 @@ class RepoRefState(BaseModel):
     # None = could not be determined, which is NOT the same as in sync.
     in_sync: Optional[bool] = None
     note: Optional[str] = None
+    # Where the clone's own branch was before the runner fetched (DEV-1084).
+    # Since then `local_sha` is the commit actually served, which is the
+    # remote's when the clone was behind; this keeps the drift visible.
+    clone_sha: Optional[str] = None
+
+
+def _state_from(served: "refresh.Served") -> RepoRefState:
+    return RepoRefState(
+        ref=served.ref, local_sha=served.sha, remote=served.remote,
+        remote_sha=served.remote_sha, in_sync=served.in_sync,
+        note=served.refuse or served.note, clone_sha=served.local_sha)
 
 
 class ReadFilesResponse(BaseModel):
@@ -466,6 +484,9 @@ async def version() -> dict:
         "commit": commit,
         "dirty": dirty,
         "timeouts": dict(DEFAULT_TIMEOUTS),
+        # DEV-1085: a checkout without git-lfs leaves pointers where content
+        # belongs; this says whether this process can find it.
+        "git_lfs": lfs.status(),
     }
 
 
@@ -503,6 +524,10 @@ def read_files_endpoint(req: ReadFilesRequest) -> ReadFilesResponse:
     if ref_err := _reject_unsafe_ref(req.base_ref):
         raise HTTPException(400, ref_err)
 
+    # Fetch first (DEV-1084), then read every path at the one commit served,
+    # so a push landing mid-request cannot split the answer across two trees.
+    served = refresh.serve(repo_path, req.base_ref)
+    read_at = served.sha or req.base_ref
     results: list[ReadFileResult] = []
     budget = READ_FILES_TOTAL_MAX_BYTES
     for rel in req.paths[:READ_FILES_MAX_PATHS]:
@@ -510,7 +535,7 @@ def read_files_endpoint(req: ReadFilesRequest) -> ReadFilesResponse:
         if err:
             results.append(ReadFileResult(path=rel, error=err))
             continue
-        proc = _git_show(repo_path, req.base_ref, rel)
+        proc = _git_show(repo_path, read_at, rel)
         if proc.returncode != 0:
             # git's own message names the ref and path; it is the most useful
             # thing to hand back ("path does not exist in <ref>"). stdout/stderr
@@ -541,7 +566,7 @@ def read_files_endpoint(req: ReadFilesRequest) -> ReadFilesResponse:
         results.append(ReadFileResult(path=rel, content=text))
 
     found = sum(1 for r in results if r.content is not None)
-    state = _ref_state(repo_path, req.base_ref)
+    state = _state_from(served)
     logger.info("read_files: repo=%s ref=%s sha=%s requested=%d returned=%d",
                 req.repo, req.base_ref, (state.local_sha or "?")[:12],
                 len(req.paths), found)
@@ -640,12 +665,25 @@ def _run_tests(req: RunTestsRequest) -> RunTestsResponse:
             duration_sec=0.0,
             exit_code=None,
         )
+    # DEV-1084: fetch, then build the commit served, by sha, so the response
+    # names exactly what was tested. A run against history that has diverged
+    # from the remote is refused: there is no commit it could rightly mean.
+    served = refresh.serve(repo_path, req.base_ref)
+    ref_state = _state_from(served).model_dump()
+    if served.refuse or not served.sha:
+        logger.error("spec %s: refusing to build %s@%s — %s", req.spec_id,
+                     req.repo, req.base_ref, served.refuse)
+        return RunTestsResponse(
+            passed=False, output=RUNNER_REPO + str(served.refuse),
+            duration_sec=0.0, exit_code=None, ref_state=ref_state)
+    if served.note:
+        logger.info("spec %s: %s", req.spec_id, served.note)
     # DEV-492: the worktree still holds base_ref when the patch is written, so
     # this is the only place a "modify" can be compared against what it replaced.
     overwrites: list[dict] = []
     try:
         with worktree(
-            repo_path, req.base_ref, req.spec_id,
+            repo_path, served.sha, req.spec_id,
             Config.WORKTREE_ROOT, patch_dicts, overwrites=overwrites,
         ) as wt:
             # A patch written where the project does not look is compiled by
@@ -666,7 +704,7 @@ def _run_tests(req: RunTestsRequest) -> RunTestsResponse:
                     output=f"[integration check] {e}",
                     exit_code=None,
                     duration_sec=round(time.monotonic() - start, 2),
-                    overwrites=overwrites,
+                    overwrites=overwrites, ref_state=ref_state,
                 )
 
             # In VM mode the command runs in the guest, so it must name guest
@@ -709,12 +747,19 @@ def _run_tests(req: RunTestsRequest) -> RunTestsResponse:
                 passed, output, exit_code = _run_on_host(
                     req, wt, cmd, resolve_cmd, timeout,
                     on_device=req.on_device, device=device)
+    except RepoStateError as e:
+        logger.error("spec %s: %s", req.spec_id, e)
+        return RunTestsResponse(
+            passed=False, output=RUNNER_REPO + str(e),
+            duration_sec=time.monotonic() - start,
+            exit_code=None, ref_state=ref_state,
+        )
     except WorkspaceError as e:
         return RunTestsResponse(
             passed=False,
             output=f"workspace error: {e}",
             duration_sec=time.monotonic() - start,
-            exit_code=None,
+            exit_code=None, ref_state=ref_state,
         )
 
     duration = time.monotonic() - start
@@ -743,7 +788,7 @@ def _run_tests(req: RunTestsRequest) -> RunTestsResponse:
     return RunTestsResponse(
         passed=passed, output=output.strip(),
         duration_sec=duration, exit_code=exit_code,
-        overwrites=overwrites,
+        overwrites=overwrites, ref_state=ref_state,
     )
 
 

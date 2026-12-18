@@ -355,6 +355,53 @@ def _record_tested_manifest(spec_dir: Path, files: "list[tuple[str, str]]",
                      spec_dir, exc_info=True)
 
 
+# DEV-846: the destinations a spec's code must also COMPILE for. Electric
+# Sheep's specs test on macOS, which never compiles `#if os(visionOS)` code, the
+# app's primary platform; three times a visionOS-only defect went green there
+# (DEV-724, DEV-812, spec_fdde0836's retry 0). The test action is dispatched
+# again with this destination and only the compiler is believed: the app cannot
+# launch in the VM's visionOS simulator, so a clean compile still ends red.
+COMPILE_LEG_FAILED = "Compile leg ({destination}) failed: the code does not build there."
+# Evidence that the build finished: the test action only starts testing, or
+# tries to launch the app, after a successful build.
+_COMPILE_LEG_BUILT_RE = re.compile(
+    r"^\*\* (?:TEST )?BUILD SUCCEEDED \*\*|^Testing started|failed to launch"
+    r"|^Test Suite .* started", re.MULTILINE)
+
+
+def compile_destinations(strategy: "dict | None") -> "list[str]":
+    """The spec's `compile_destination`, a string or a list, as a list."""
+    value = (strategy or {}).get("compile_destination")
+    if not value:
+        return []
+    if isinstance(value, str):
+        return [value]
+    return [str(v) for v in value if v]
+
+
+def _compile_leg(spec: Spec, spec_dir: Path, framework: str, strategy: dict,
+                 destination: str) -> "tuple[str | None, str, bool]":
+    """Build the attempt for one more destination (DEV-846).
+
+    Returns (build_reason, output, built). A compiler diagnostic is a build
+    failure like the main dispatch's, and goes back to the implementer. With no
+    diagnostic, `built` says whether the output shows the build finished; when
+    it does not (runner unreachable, VM fault, timeout), the leg told us
+    nothing and the main dispatch's verdict stands, charging nobody.
+    """
+    leg = {k: v for k, v in strategy.items()
+           if k not in ("compile_destination", "device_destination")}
+    leg["destination"] = destination
+    passed, output = reviewer_stage._run_tests_with_guard(
+        spec.id, spec_dir, framework, leg,
+        output_label=f"Compile leg ({destination}) output:",
+        fail_log=("spec %s: compile-leg output failed structural validation "
+                  "(%s)"))
+    reason = _diagnostics.detect_build_failure(output, framework, passed)
+    built = passed or bool(_COMPILE_LEG_BUILT_RE.search(output or ""))
+    return reason, output, built
+
+
 @dataclasses.dataclass
 class BuildCheck:
     """What the pre-gate build check found (DEV-429). ``requeued`` means the
@@ -424,6 +471,41 @@ def _pre_gate_build_check(db: Database, spec: Spec, task, spec_dir: Path,
                 build_warnings = list(report.warnings)
                 if build_reason is None and BLOCK_ON_BUILD_WARNINGS:
                     blocking_warnings = [w for w in build_warnings if w.blocking]
+                # DEV-846: only a main dispatch that built and passed earns
+                # the extra compile; a red one already has its feedback.
+                if build_passed and build_reason is None:
+                    for destination in compile_destinations(ts_for_build):
+                        leg_reason, leg_output, built = _compile_leg(
+                            spec, spec_dir, fw, ts_for_build, destination)
+                        db.record_event(EventKind.TEST_RAN, spec_id=spec.id,
+                                        task_id=task.id, payload={
+                                            "phase": "compile_leg",
+                                            "destination": destination,
+                                            "build_failed": leg_reason is not None,
+                                            "built": built,
+                                            "retry": task.retry_count})
+                        if leg_reason is not None:
+                            logger.warning(
+                                "spec %s: the attempt passed on its test "
+                                "destination and does not compile for %s: %s",
+                                spec.id, destination, leg_reason)
+                            build_passed = False
+                            build_reason = f"[{destination}] {leg_reason}"
+                            build_output = (
+                                COMPILE_LEG_FAILED.format(destination=destination)
+                                + "\n\n" + leg_output)
+                            break
+                        if built:
+                            build_output += (f"\n\n[compile leg] {destination}: "
+                                             "compiled with no errors.")
+                        else:
+                            logger.warning(
+                                "spec %s: compile leg (%s) gave no verdict — the "
+                                "test destination's result stands", spec.id,
+                                destination)
+                            build_output += (f"\n\n[compile leg] {destination}: "
+                                             "did NOT run to a verdict; only the "
+                                             "test destination was compiled.")
             except Exception as e:  # never let the check itself stall the spec
                 logger.warning("spec %s: pre-gate build check errored (%s) — "
                                "falling through to the review gate", spec.id, e)
@@ -470,6 +552,10 @@ def _pre_gate_build_check(db: Database, spec: Spec, task, spec_dir: Path,
             overlay_ref = test_runner.parse_overlay_ref(build_output)
             if overlay_ref is not None:
                 build_payload.update(overlay_ref.payload())
+            # DEV-1084: which commit the Mac runner built.
+            runner_ref = test_runner.parse_runner_ref(build_output)
+            if runner_ref is not None:
+                build_payload.update(runner_ref.payload())
             # DEV-602 split B: a passing check records exactly what it
             # verified, into the same payload this event carries. A failing
             # check records nothing and leaves any prior manifest untouched.

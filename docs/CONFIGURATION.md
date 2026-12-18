@@ -303,6 +303,7 @@ The planner emits a `test_strategy` map that the daemon forwards to
 | `configuration` | optional | Xcode build configuration. Defaults to `Debug`. |
 | `workspace` / `project` | optional | `.xcworkspace` / `.xcodeproj` path relative to worktree. Auto-detected if omitted. |
 | `filter` | optional | `swift test --filter` regex or xcodebuild `-only-testing:` fragment |
+| `compile_destination` | xcodebuild only, optional | A destination, or a list, the code must also compile for, e.g. `platform=visionOS Simulator,name=Apple Vision Pro`. When the pre-gate build check passes on `destination`, the same files are dispatched again for each one and only the compiler is read: an error goes back to the implementer as a build failure, a clean compile that then fails to launch passes, and a run with no verdict (runner busy or unreachable) leaves the result standing and is said so in the build output. For code behind `#if os(...)` that `destination` never compiles. An operator key. See DEV-846 |
 | `device_destination` | xcodebuild only, optional | e.g. `platform=visionOS`. After the human approves the code and the reviewer's macOS run passes, the same tests run again on the attached device with Metal API validation on. The runner must also be opted in (`CODING_MODEL_RUNNER_DEVICE_TESTS=1`). An operator key: the spec's value survives the planner verbatim. See [MAC_RUNNER.md](MAC_RUNNER.md#device-leg) |
 
 The Xcode path expects a project that is **committed to the repo** — the runner

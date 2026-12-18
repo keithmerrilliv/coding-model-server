@@ -1,0 +1,17 @@
+
+SwiftCompile normal arm64 Compiling\ AudioLifecycle.swift,\ AudioManager.swift,\ Audioscape.swift,\ ContentView.swift,\ ElectricSheepApp.swift,\ ForcingStrategy.swift,\ FramePaceLog.swift /Users/admin/work/ElectricSheep/AudioLifecycle.swift /Users/admin/work/ElectricSheep/AudioManager.swift /Users/admin/work/ElectricSheep/Audioscape.swift /Users/admin/work/ElectricSheep/ContentView.swift /Users/admin/work/ElectricSheep/ElectricSheepApp.swift /Users/admin/work/ElectricSheep/ForcingStrategy.swift /Users/admin/work/ElectricSheep/FramePaceLog.swift (in target 'ElectricSheep' from project 'ElectricSheep')
+/Users/admin/work/ElectricSheep/ElectricSheepApp.swift:91:30: error: extra argument 'session' in call
+ 89 |                     simulator: self.simulator,
+ 90 |                     layerRenderer: layerRenderer,
+ 91 |                     session: session
+    builtin-SwiftPerFileCompile SharedMathHelpers.swift
+/Users/admin/work/ElectricSheep/ImmersiveRenderLoop.swift:86:5: error: variable 'self.session' used before being initialized
+ 84 |         self.snapshots = simulator.snapshots
+ 85 |         self.layerRenderer = layerRenderer
+ 86 |     }
+	Testing cancelled because the build failed.
+** TEST FAILED **
+The following build commands failed:
+	SwiftCompile normal arm64 /Users/admin/work/ElectricSheep/ElectricSheepApp.swift (in target 'ElectricSheep' from project 'ElectricSheep')
+	SwiftCompile normal arm64 Compiling\ AudioLifecycle.swift,\ AudioManager.swift,\ Audioscape.swift,\ ContentView.swift,\ ElectricSheepApp.swift,\ ForcingStrategy.swift,\ FramePaceLog.swift /Users/admin/work/ElectricSheep/AudioLifecycle.swift /Users/admin/work/ElectricSheep/AudioManager.swift /Users/admin/work/ElectricSheep/Audioscape.swift /Users/admin/work/ElectricSheep/ContentView.swift /Users/admin/work/ElectricSheep/ElectricSheepApp.swift /Users/admin/work/ElectricSheep/ForcingStrategy.swift /Users/admin/work/ElectricSheep/FramePaceLog.swift (in target 'ElectricSheep' from project 'ElectricSheep')
+	Testing project ElectricSheep with scheme ElectricSheep
