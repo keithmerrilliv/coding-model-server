@@ -106,9 +106,8 @@ def _requeue_implement_for_runner_outage(
     per re-probe where it used to write one in total; if that volume bites,
     throttle it in one place in dispose rather than here.
     """
-    core._dispose(db, spec, task, _outcome.Failure(
-        _outcome.FailureClass.RUNNER_OUTAGE, task.role, "runner", detail,
-        phase=phase))
+    core._dispose(db, spec, task, _outcome.runner_fetch_failure(
+        task.role, detail, phase=phase))
 
 
 def _drop_protected_type_collisions(db: Database, spec: Spec, task, files,

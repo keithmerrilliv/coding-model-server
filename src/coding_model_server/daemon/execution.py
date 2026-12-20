@@ -134,6 +134,10 @@ def _process_executing(db: Database, spec: Spec) -> None:
         # between tasks. A call already running is never interrupted.
         if spend_gate.blocked(db, spec):
             return
+        # DEV-1115: a task requeued by a runner outage at the existing-file
+        # fetch waits out its backoff instead of re-probing on every tick.
+        if _outcome.outage_wait_seconds(db, spec.id, current) > 0:
+            return
         _start_task(db, spec, current)
     elif current.status == TaskStatus.RUNNING:
         # Shouldn't happen in normal operation: the scheduler never starts a

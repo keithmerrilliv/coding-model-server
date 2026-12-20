@@ -76,6 +76,10 @@ def seam_env(monkeypatch):
     # tier exercises the real contract; the rotation cases below opt out
     # explicitly, because truncating the walk is the whole point of it.
     monkeypatch.setattr(outcome, "INVARIANT_AGENTS", 2)
+    # DEV-1115: drive() has no clock, so the existing-fetch outage backoff
+    # would read as a stall. Zero it here; tests/test_runner_config_fault.py
+    # covers the schedule itself.
+    monkeypatch.setattr(outcome, "OUTAGE_BACKOFF_START", 0.0)
     monkeypatch.setattr(build_check, "BLOCK_ON_BUILD_WARNINGS", False)
     monkeypatch.setattr(planning, "ALLOW_UNREAD_FILE_MODIFICATION", False)
     # Agents, so assertions can name models.
