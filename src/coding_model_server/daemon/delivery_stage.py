@@ -50,6 +50,9 @@ def _deliver_completed_spec(db: Database, spec: Spec) -> None:
         repo_name=strategy.get("repo"),
         protected_paths=strategy.get("protected_paths") or [],
         tested_hashes=_recorded_artifact_hashes(db, spec.id),
+        # DEV-1050: the pre-gate check runs whenever the plan names a
+        # framework, so for such a plan a missing record is a refusal.
+        build_check_required=str(strategy.get("framework") or "") or None,
     )
     _record_delivery_outcome(db, spec, result, code_paths)
 
