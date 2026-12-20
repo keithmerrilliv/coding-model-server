@@ -264,6 +264,22 @@ outage. A timed-out *write* may still have landed, so verify with a keyed read
 before re-sending or you will file duplicates. Raising `JIRA_SYNC_POLL_INTERVAL`
 gives an interactive session more room when you are working the board by hand.
 
+### Gate notifications (optional, DEV-1116)
+A gate that has waited on a human for the grace period is announced by running
+a command as `CMD TITLE PRIORITY TAGS MESSAGE`, then reminded while it stays
+open. A park opens an infrastructure gate and is announced at high priority.
+On zooshly the command is the host's ntfy helper (DEV-519), which holds the
+topic; no topic or URL is configured here. Never sent under pytest.
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `CODING_MODEL_NOTIFY_CMD` | *(unset)* | Command to run, split like a shell line. Unset or empty: nothing is sent. |
+| `CODING_MODEL_GATE_NOTIFY` | `1` | `0` turns notifications off even with a command set. |
+| `CODING_MODEL_NOTIFY_GRACE_S` | `60` | A gate younger than this is not announced yet. |
+| `CODING_MODEL_NOTIFY_REMIND_S` | `7200` | Seconds between reminders for a gate still open. |
+| `CODING_MODEL_NOTIFY_MAX_REMINDERS` | `3` | Reminders per gate after the first announcement. |
+| `CODING_MODEL_NOTIFY_POLL_S` | `30` | Seconds between reads of the open gates. |
+
 ### Dashboard (`scripts/serve_dashboard.py`)
 | Variable | Default | Description |
 |----------|---------|-------------|

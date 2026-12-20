@@ -67,6 +67,7 @@ from coding_model_autonomous.jira_client import (
     JiraClient,
 )
 from coding_model_autonomous.jira_sync import JiraSync
+from coding_model_autonomous.gate_notify import build_gate_notifier
 from coding_model_autonomous import (
     test_runner,
 )
@@ -413,6 +414,13 @@ def main() -> int:
     jira_sync = JiraSync(db, jira_client)
     jira_sync.start()
 
+    # DEV-1116: announce gates waiting on a human through the host's notify
+    # command (off unless CODING_MODEL_NOTIFY_CMD is set). Its own thread,
+    # like the Jira sync: a slow or broken channel never blocks the loop.
+    gate_notifier = build_gate_notifier(db)
+    if gate_notifier is not None:
+        gate_notifier.start()
+
     flag = common._shutdown_flag
     flag.install_handlers()
 
@@ -468,6 +476,8 @@ def main() -> int:
         drained = scheduler.drain()
         logger.info("stopping jira-sync worker...")
         jira_sync.stop()
+        if gate_notifier is not None:
+            gate_notifier.stop()
         logger.info("orchestrator daemon stopped%s",
                     "" if drained else
                     " — in-flight passes left to crash recovery")
