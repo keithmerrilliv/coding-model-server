@@ -693,6 +693,14 @@ SWIFT_TESTING_CASE_RE = re.compile(
 PYTEST_FAILED_RE = re.compile(r"^FAILED\s+(\S+)", re.MULTILINE)
 PYTEST_PASSED_SUMMARY_RE = re.compile(
     r"^=+\s*(?:.*?\b(\d+) failed)?.*?\b(\d+) passed\b.*$", re.MULTILINE)
+# DEV-1120: pytest's closing summary line is its framework verdict, as
+# xcodebuild's banner is. "=== 2 failed, 17 passed in 1.20s ===", and under -q
+# the bare "19 passed in 0.37s". Line-anchored and ending in the duration, so a
+# count quoted mid-log does not read as the run's last word.
+PYTEST_FINAL_LINE_RE = re.compile(
+    r"^=*[ \t]*((?:\d+ (?:passed|failed|errors?|skipped|xfailed|xpassed|"
+    r"deselected|warnings?|rerun)(?:, )?)+) in \d+(?:\.\d+)?s\b",
+    re.MULTILINE)
 # The framework-level verdicts.
 VERDICT_BANNERS = (
     (re.compile(r"\*\*\s*TEST SUCCEEDED\s*\*\*"), "TEST SUCCEEDED"),
@@ -842,6 +850,22 @@ def summarize_test_output(output: str) -> TestSummary:
         if (m := PYTEST_PASSED_SUMMARY_RE.search(text)):
             # pytest names its failures but only counts its passes.
             s.unnamed_passed = int(m.group(2))
+    if s.verdict is None:
+        finals = PYTEST_FINAL_LINE_RE.findall(text)
+        if finals:
+            # DEV-1120: the last summary line is the run's; any failure or
+            # error in it fails the run.
+            counts = finals[-1]
+            failed = re.search(r"\b\d+ (?:failed|errors?)\b", counts)
+            s.verdict = "TEST RUN FAILED" if failed else "TEST RUN PASSED"
+            if not s.executed:
+                # -q drops the "=" rule PYTEST_PASSED_SUMMARY_RE needs, and a
+                # run with no passes has nothing for it to read: take the
+                # counts from the same line, so the verdict has its numbers.
+                n_pass = re.search(r"\b(\d+) passed\b", counts)
+                n_fail = re.search(r"\b(\d+) failed\b", counts)
+                s.unnamed_passed = int(n_pass.group(1)) if n_pass else 0
+                s.unnamed_failed = int(n_fail.group(1)) if n_fail else 0
     if not s.executed and s.verdict is None:
         _summarize_js_run(ANSI_SGR_RE.sub("", text), s)
 

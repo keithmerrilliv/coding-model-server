@@ -107,12 +107,17 @@ def _run_architect(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa: C
     except Exception as exc:
         logger.warning("spec %s: architect attempt plan not recorded (%s: %s)",
                        spec.id, type(exc).__name__, exc)
-    # The approved plan carries decisions (language, framework, dependency
-    # policy, operator clarifications) that override any ambiguity left in
-    # spec.md — without it the architect re-derives them from the spec alone
-    # (DEV-107). File first, DB copy as fallback; a spec can reach EXECUTING
-    # only through plan approval, so absence is worth a warning.
-    plan_yaml: "str | None" = None
+    # DEV-599 / DEV-632: the architect selects from the same context stage
+    # as the implementer — a modify-spec designed blind invents APIs
+    # (run 16) or refuses to design and asks to examine files (run 20). A
+    # runner outage parks the task instead of stripping the protected
+    # section and charging the attempt (DEV-544).
+    try:
+        ctx = planning._spec_context(db, spec, spec_md, role="architect")
+        view = ctx.select("architect")
+    except RunnerOutage as e:
+        build_check._requeue_implement_for_runner_outage(db, spec, task, str(e))
+        return
     try:
         plan_yaml = (spec_dir / "plan.yaml").read_text()
     except OSError:
@@ -198,6 +203,30 @@ def _run_architect(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa: C
     architect_agent = alloc.agent or architect_default
     if architect_agent != architect_default:
         budgeting._note_reroute(db, spec, task, architect_default, architect_agent)
+
+    # DEV-633: the architect's editable render was the pipeline's one entirely
+    # unbudgeted file section — a raw join of every modified file into a model
+    # whose whole reply fits in 8000 tokens (DEV-543 watched it spend that
+    # budget and return empty). Which architect runs is an eval decision
+    # (DEV-99), so the only candidates are the same model at longer windows
+    # (DEV-1008): a design whose files the 64K architect cannot hold goes to
+    # 160K, then 192K, instead of being refused (DEV-927).
+    architect_default = settings.role_to_agent("architect")
+    alloc = budgeting._prompt_budget(
+        spec.id, "architect",
+        fixed_chars=budgeting._message_chars(_architect_prompt([], [])),
+        completion_tokens=arch_max_tokens,
+        agent=architect_default,
+        candidates=settings.ARCHITECT_WINDOW_FALLBACKS,
+        sections=[
+            _context.Section(_context.SECTION_EDITABLE, view.existing_files,
+                             settings.EXISTING_FILES_MAX_CHARS),
+            _context.Section(_context.SECTION_PROTECTED, view.reference_files,
+                             settings.PROTECTED_FILES_MAX_CHARS),
+        ])
+    architect_agent = alloc.agent or architect_default
+    if architect_agent != architect_default:
+        budgeting._note_reroute(db, spec, task, architect_default, architect_agent)
     # DEV-714: tool results are prompt text like any other, and they arrive
     # AFTER the allocation above has already sized the window. Bound them by
     # what the allocation actually left free, or an architect that reads three
@@ -210,6 +239,14 @@ def _run_architect(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa: C
                     "leaves only %d chars of headroom (DEV-714)",
                     spec.id, tool_chars)
         use_tools = False
+    tool_chars = min(architect_tools.DEFAULT_MAX_CHARS,
+                     max(0, alloc.input_budget_chars - alloc.section_chars))
+    if use_tools and tool_chars < architect_tools.MIN_USEFUL_CHARS:
+        logger.info("spec %s: architect tools withdrawn — the served context "
+                    "leaves only %d chars of headroom (DEV-714)",
+                    spec.id, tool_chars)
+        use_tools = False
+
     # Built after the decision: the closure reads `use_tools` at call time, so
     # a withdrawn offer is also absent from the prompt.
     messages = _architect_prompt(
@@ -217,6 +254,8 @@ def _run_architect(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa: C
         alloc.files(_context.SECTION_PROTECTED),
         omitted_e=alloc.dropped(_context.SECTION_EDITABLE),
         omitted_r=alloc.not_shown(_context.SECTION_PROTECTED))
+
+    # Architect output is structured (<<<DESIGN>>> / <<<COMPLEXITY>>> blocks).
 
     # Architect output is structured (<<<DESIGN>>> / <<<COMPLEXITY>>> blocks).
     # The model occasionally drifts and returns prose without the markers; one
@@ -359,42 +398,6 @@ def _run_architect(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa: C
     # ParseError has returned above, so a result exists here.
     assert result is not None
 
-    # Write design.md. DEV-647: the outcome used to be discarded, so a refused
-    # write was one WARNING followed by an unqualified "architect done" and a
-    # gate over whatever document was still on disk — on run 26, the one the
-    # reviewer had just failed. The content guards no longer apply to a DESIGN
-    # artifact, so this should now be unreachable; if a guard we add later
-    # does refuse a design, the run must stop rather than proceed over stale
-    # bytes.
-    ledger = ArtifactLedger.open(db, spec, spec_dir)
-    design_write = ledger.write("design.md", result.design_md, role="architect",
-                                kind=ArtifactKind.DESIGN, task_id=task.id,
-                                retry=task.retry_count)
-    if not design_write.ok:
-        logger.error("spec %s: the design write was REFUSED (%s) — the "
-                     "workspace still holds the previous design, so there is "
-                     "nothing to review (DEV-647)",
-                     spec.id, design_write.describe())
-        common._anomaly(db, spec, task, "architect", anomaly="design_write_refused",
-                 action=design_write.action, detail=design_write.detail,
-                 retry=task.retry_count)
-        core._dispose(db, spec, task, Failure(
-            FailureClass.UNKNOWN_EXCEPTION, "architect", "daemon",
-            f"the ledger refused the design write: {design_write.describe()}",
-            extra={"action": design_write.action}))
-        return
-
-    # Persist complexity assessment as a workspace artifact. None when the
-    # architect skipped or malformed the COMPLEXITY block — _run_implementer
-    # falls back to the env-default agent in that case.
-    if result.complexity:
-        import json as _json
-        ledger.note("complexity.json",
-                    _json.dumps(result.complexity, indent=2) + "\n")
-        logger.info("spec %s: architect complexity assessment: tier=%r agent=%r",
-                    spec.id, result.complexity.get("tier"),
-                    result.complexity.get("recommended_agent"))
-
     # Testability check (DEV-481 fix 1): before spending a design-review call or
     # a human's attention, verify mechanically that the design's own Criterion
     # Seams resolve against the API it specifies. This runs FIRST because it is
@@ -415,6 +418,7 @@ def _run_architect(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa: C
     # DEV-468's upstream routing and crash recovery, so the check used to
     # retire itself for reasons that had nothing to do with it.
     findings = []
+    checked = False  # DEV-1120: the check ran to the end, findings or not
     if settings.TESTABILITY_CHECK_ENABLED:
         try:
             # DEV-509 runs alongside DEV-481's check: same gate, same budget,
@@ -433,6 +437,7 @@ def _run_architect(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa: C
                 + design_testability.check_declared_mutability(
                     result.design_md, served_for_check)
             )
+            checked = True
         except Exception as exc:
             # Regex-heavy parsing of LLM prose. A crash here must not cost a
             # spec that has an otherwise usable design — the design review and
@@ -442,6 +447,18 @@ def _run_architect(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa: C
             findings = []
 
     testability_note = ""
+    if checked and not findings:
+        # DEV-1120: a clean pass is recorded too, so "how many designs passed"
+        # is a count and the last check event before a design gate is the
+        # check's last word. One event covers the completeness, testability
+        # and mutability checks, as it does when they find something.
+        db.record_event(EventKind.AGENT_RAN, spec_id=spec.id, task_id=task.id,
+                        payload={"role": "testability_check",
+                                 "model_call": False, "findings": 0,
+                                 "kinds": [], "details": [],
+                                 "rounds_used": _testability_rounds_used(
+                                     db, spec.id),
+                                 "revised": False})
     if findings:
         kinds = sorted({f.kind for f in findings})
         rounds_used = _testability_rounds_used(db, spec.id)
@@ -503,6 +520,35 @@ def _run_architect(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa: C
             f"present in the design below.\n\n"
             f"{design_testability.format_findings(findings)}\n"
         )
+
+    ledger = ArtifactLedger.open(db, spec, spec_dir)
+    design_write = ledger.write("design.md", result.design_md, role="architect",
+                                kind=ArtifactKind.DESIGN, task_id=task.id,
+                                retry=task.retry_count)
+    if not design_write.ok:
+        logger.error("spec %s: the design write was REFUSED (%s) — the "
+                     "workspace still holds the previous design, so there is "
+                     "nothing to review (DEV-647)",
+                     spec.id, design_write.describe())
+        common._anomaly(db, spec, task, "architect", anomaly="design_write_refused",
+                 action=design_write.action, detail=design_write.detail,
+                 retry=task.retry_count)
+        core._dispose(db, spec, task, Failure(
+            FailureClass.UNKNOWN_EXCEPTION, "architect", "daemon",
+            f"the ledger refused the design write: {design_write.describe()}",
+            extra={"action": design_write.action}))
+        return
+
+    # Persist complexity assessment as a workspace artifact. None when the
+    # architect skipped or malformed the COMPLEXITY block — _run_implementer
+    # falls back to the env-default agent in that case.
+    if result.complexity:
+        import json as _json
+        ledger.note("complexity.json",
+                    _json.dumps(result.complexity, indent=2) + "\n")
+        logger.info("spec %s: architect complexity assessment: tier=%r agent=%r",
+                    spec.id, result.complexity.get("tier"),
+                    result.complexity.get("recommended_agent"))
 
     # Design review (#3): critique the design BEFORE implementation, since the
     # implementer follows it exactly. Bounded by the architect retry budget and
