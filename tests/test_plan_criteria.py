@@ -71,6 +71,7 @@ def _plan(criteria):
     lines = ["test_strategy:", "  framework: pytest", "  required: true",
              "acceptance_criteria:"]
     lines += [f"  - {c!r}" for c in criteria]
+    lines += ["phases:", "  - name: implement", "    role: implementer"]
     return "\n".join(lines) + "\n"
 
 

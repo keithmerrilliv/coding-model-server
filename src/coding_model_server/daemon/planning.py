@@ -36,6 +36,7 @@ from coding_model_autonomous._http import (
 from coding_model_server.daemon import common
 from coding_model_server.daemon import core
 from coding_model_server.daemon import policy_gate
+from coding_model_server.daemon import plan_phases as _plan_phases
 from coding_model_autonomous import outcome as _outcome
 from coding_model_autonomous import plan_criteria as _plan_criteria
 from coding_model_autonomous import context as _context
@@ -803,6 +804,17 @@ def _accept_plan(db: Database, spec: Spec, spec_dir, result: PlannerYaml) -> Non
         if unreadable:
             _block_plan_for_unreadable_modification(db, spec, unreadable)
             return
+
+    # DEV-1121: tasks are built from the top-level `phases` only. A plan
+    # without them passed every check above (DEV-601 returns no problems when
+    # it finds no phase paths), opened a plan gate, and aborted in bootstrap
+    # the moment it was approved: spec_b059bd43 had `phases` nested under
+    # `constraints`. Bounce it to the planner before anyone reviews it.
+    phases_problems = _plan_phases.phases_problems(yaml_text)
+    if phases_problems:
+        _reject_plan_for_validation(db, spec, phases_problems, yaml_text,
+                                    guidance=_plan_phases.REJECTION_GUIDANCE)
+        return
 
     # DEV-980: the tier is computed from the plan as it will be approved
     # (after the path corrections above), and shown on the gate.

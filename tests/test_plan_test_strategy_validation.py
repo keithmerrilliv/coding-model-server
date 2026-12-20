@@ -39,6 +39,9 @@ test_strategy:
   protected_paths:
     - Sources/CentipedeCore/GameState.swift
     - Package.swift
+phases:
+  - name: implement
+    role: implementer
 """
 
 # What the planner actually emitted on run 3.
@@ -49,6 +52,9 @@ test_strategy:
   notes: |
     Runs `swift test` against registered repo `centipede`.
     Protected scaffold files must remain untouched.
+phases:
+  - name: implement
+    role: implementer
 """
 
 
