@@ -38,6 +38,7 @@ import logging
 import os
 import re
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Callable, Iterable, Optional
 
@@ -64,6 +65,7 @@ class FailureClass(str, Enum):
     EMPTY_COMPLETION = "empty_completion"      # nothing visible after think-stripping
     TRUNCATED = "truncated"                    # finish_reason=length
     RUNNER_OUTAGE = "runner_outage"            # fetch outage / mac-runner unreachable
+    RUNNER_CONFIG = "runner_config"            # the runner refused the request itself (DEV-1115)
     PROMPT_TOO_LARGE = "prompt_too_large"      # no window holds the prompt (DEV-633)
     SANDBOX_PROVISIONING = "sandbox_provisioning"  # the repo's own package missing
     SHUTDOWN = "shutdown"                      # SIGTERM between calls
@@ -90,7 +92,7 @@ NO_VERDICT_CLASSES = frozenset({
     FailureClass.TRANSPORT, FailureClass.HTTP_REFUSAL,
     FailureClass.SERVER_MALFORMED, FailureClass.EMPTY_COMPLETION,
     FailureClass.TRUNCATED, FailureClass.RUNNER_OUTAGE,
-    FailureClass.PROMPT_TOO_LARGE,
+    FailureClass.RUNNER_CONFIG, FailureClass.PROMPT_TOO_LARGE,
     FailureClass.SANDBOX_PROVISIONING, FailureClass.SHUTDOWN,
     FailureClass.UNKNOWN_EXCEPTION,
 })
@@ -126,7 +128,29 @@ _CAPS: dict[tuple[FailureClass, str], Optional[int]] = {
     # Retrying is N identical sums, so park on the first and name the knob
     # the operator has to move.
     (FailureClass.PROMPT_TOO_LARGE, "dispatch"): 1,
+    # DEV-1115: the runner is up and refused the request itself (an unknown
+    # repo or ref, a rejected key). Its answer will be the same on every
+    # retry, so park on the first one and quote it on the gate.
+    (FailureClass.RUNNER_CONFIG, "existing_fetch"): 0,
 }
+
+# DEV-1115: the runner's read path reports a refusal as
+# "read_files HTTP <status>: <body>" (test_runner.fetch_repo_files). Every
+# 4xx names something wrong with the request; 408 and 429 are the two that
+# clear with time, so they stay outages.
+_RUNNER_REFUSAL_RE = re.compile(r"^read_files HTTP (4\d\d)\b")
+_TRANSIENT_4XX = frozenset({408, 429})
+
+# DEV-1115: the uncapped existing-fetch outage (DEV-620) is retried after a
+# delay that doubles from OUTAGE_BACKOFF_START to OUTAGE_BACKOFF_MAX seconds
+# instead of on every daemon tick. Once the delay is at its ceiling, a repeat
+# with an unchanged signature is not recorded again until
+# OUTAGE_SUMMARY_SECONDS have passed since the last record; the record that
+# ends the silence says how long it lasted.
+OUTAGE_BACKOFF_START = 5.0
+OUTAGE_BACKOFF_MAX = 300.0
+OUTAGE_SUMMARY_SECONDS = 1800.0
+_HEX_ADDRESS_RE = re.compile(r"0x[0-9a-fA-F]+")
 
 _MISSING_MODULE_RE = re.compile(r"No module named '([\w.]+)'")
 _SRC_IMPORT_RE = re.compile(r"No module named 'src\.([A-Za-z_]\w*)")
@@ -305,13 +329,50 @@ def classify_exception(exc: BaseException, *, role: str,
                        rotate=False, exc_type=name, phase="dispatch")
     if isinstance(exc, RunnerOutage) or name in (
             "RunnerOutageAtImplement", "RunnerOutage"):
-        return Failure(FailureClass.RUNNER_OUTAGE, role, "runner", str(exc),
-                       exc_type=name, phase=phase or "existing_fetch")
+        return runner_fetch_failure(role, str(exc), exc_type=name,
+                                    phase=phase or "existing_fetch")
     if isinstance(exc, RuntimeError) and "missing choices" in str(exc):
         return Failure(FailureClass.SERVER_MALFORMED, role, source, str(exc),
                        rotate=False, exc_type=name, phase=phase)
     return Failure(FailureClass.UNKNOWN_EXCEPTION, role, "daemon",
                    f"{name}: {exc}", exc_type=name, phase=phase)
+
+
+def runner_refusal_status(detail: str) -> Optional[int]:
+    """The HTTP status of a read-path answer that refuses the request itself,
+    or None when *detail* is anything else (DEV-1115)."""
+    m = _RUNNER_REFUSAL_RE.match((detail or "").strip())
+    if not m:
+        return None
+    status = int(m.group(1))
+    return None if status in _TRANSIENT_4XX else status
+
+
+def runner_fetch_failure(role: str, detail: str, *, exc_type: str = "",
+                         phase: str = "existing_fetch") -> Failure:
+    """Classify a whole-fetch failure at the runner's read path (DEV-1115).
+
+    A refusal of the request (see :func:`runner_refusal_status`) is
+    RUNNER_CONFIG: an operator has to act, so it parks at once. Anything else
+    stays RUNNER_OUTAGE, which DEV-620 leaves uncapped at the existing-file
+    fetch.
+    """
+    status = runner_refusal_status(detail)
+    if status is not None:
+        return Failure(FailureClass.RUNNER_CONFIG, role, "runner", detail,
+                       exc_type=exc_type, phase=phase,
+                       extra={"status": status})
+    return Failure(FailureClass.RUNNER_OUTAGE, role, "runner", detail,
+                   exc_type=exc_type, phase=phase)
+
+
+def outage_backoff_seconds(consecutive: int) -> float:
+    """How long a task waits after its *consecutive*-th recorded outage
+    requeue (DEV-1115): 5, 10, 20, ... seconds, never more than 5 minutes."""
+    if consecutive <= 0:
+        return 0.0
+    return min(OUTAGE_BACKOFF_START * 2 ** min(consecutive - 1, 30),
+               OUTAGE_BACKOFF_MAX)
 
 
 def classify_model_output(raw: str, meta: Optional[dict], *, role: str,
@@ -683,6 +744,88 @@ def consecutive_no_verdicts(db: Any, spec_id: str, task) -> int:
     return n
 
 
+def _newest_classified(db: Any, spec_id: str, task_id: str) -> Optional[tuple]:
+    """(payload, created_at) of the newest FAILURE_CLASSIFIED event for
+    *task_id*, or None when it has none (DEV-1115)."""
+    try:
+        events = db.list_events_by_kind(spec_id=spec_id,
+                                        kind=EventKind.FAILURE_CLASSIFIED,
+                                        limit=500)
+    except Exception:
+        return None
+    for ev in events:  # newest first
+        if getattr(ev, "task_id", None) == task_id:
+            return _payload(ev), getattr(ev, "created_at", None)
+    return None
+
+
+def _is_fetch_outage_requeue(p: dict, task: Any) -> bool:
+    return (p.get("cls") == FailureClass.RUNNER_OUTAGE.value
+            and p.get("phase") == "existing_fetch"
+            and p.get("disposition") == "requeue"
+            and p.get("retry") == getattr(task, "retry_count", None))
+
+
+def _age_seconds(then: Any, now: datetime) -> Optional[float]:
+    if not isinstance(then, datetime):
+        return None
+    if then.tzinfo is None:
+        then = then.replace(tzinfo=timezone.utc)
+    return (now - then).total_seconds()
+
+
+def _stable_signature(signature: Any) -> str:
+    """A signature with object addresses blanked, so two refusals of the
+    same connection compare equal (DEV-1115)."""
+    return _HEX_ADDRESS_RE.sub("0x?", str(signature or ""))
+
+
+def outage_wait_seconds(db: Any, spec_id: str, task: Any,
+                        now: Optional[datetime] = None) -> float:
+    """Seconds left before a PENDING task whose newest record is an
+    existing-fetch outage requeue may run again; 0.0 when it is not
+    waiting (DEV-1115).
+
+    The wait runs from the task's own ``updated_at``, which the requeue set,
+    so a repeat that was not recorded (see :func:`dispose`) restarts it too.
+    """
+    newest = _newest_classified(db, spec_id, task.id)
+    if newest is None or not _is_fetch_outage_requeue(newest[0], task):
+        return 0.0
+    delay = outage_backoff_seconds(int(newest[0].get("consecutive") or 0))
+    age = _age_seconds(getattr(task, "updated_at", None),
+                       now or datetime.now(timezone.utc))
+    if age is None:
+        return 0.0
+    return max(0.0, delay - age)
+
+
+def _outage_repeat(db: Any, spec: Any, task: Any, failure: Failure,
+                   now: datetime) -> tuple[bool, Optional[float]]:
+    """For an existing-fetch outage: (record it?, seconds since the record
+    it repeats when this one is a summary) (DEV-1115).
+
+    Recorded while the backoff is still growing, whenever the signature
+    changes, and once every OUTAGE_SUMMARY_SECONDS; otherwise not.
+    """
+    newest = _newest_classified(db, spec.id, task.id)
+    if newest is None:
+        return True, None
+    p, at = newest
+    if not _is_fetch_outage_requeue(p, task):
+        return True, None
+    if _stable_signature(p.get("signature")) != _stable_signature(failure.signature):
+        return True, None
+    if outage_backoff_seconds(int(p.get("consecutive") or 0)) < OUTAGE_BACKOFF_MAX:
+        return True, None
+    age = _age_seconds(at, now)
+    if age is None:
+        return True, None
+    if age >= OUTAGE_SUMMARY_SECONDS:
+        return True, age
+    return False, age
+
+
 def rotation_offset(db: Any, spec_id: str, task) -> int:
     """How many no-verdict dispositions on this attempt asked for a
     different agent — added to retry_count when the rotation picks, so a
@@ -927,7 +1070,33 @@ def _park(db: Any, spec: Any, task: Any, failure: Failure, consecutive: int) -> 
     """Too many no-verdicts on one attempt: a human decides whether the
     infrastructure is back. Approve (any notes) re-runs the task; reject
     aborts. Reuses the task-bound CLARIFICATION gate the execution gate
-    handler already understands."""
+    handler already understands.
+
+    DEV-1115: a RUNNER_CONFIG park says the runner refused the request and
+    quotes its answer, because the fix is a change to the runner, not a wait."""
+    if failure.cls is FailureClass.RUNNER_CONFIG:
+        db.block_task_on_gate(
+            spec_id=spec.id, task_id=task.id, gate_type=GateType.CLARIFICATION,
+            prompt_md=(
+                f"## Configuration gate: the runner refused the "
+                f"{failure.role}'s request (DEV-1115)\n\n"
+                f"Spec ID: `{spec.id}`\n\n"
+                f"The runner is up and answered, but it refused the request "
+                f"itself. Waiting will not change that answer, so the "
+                f"{failure.role} was parked at once and no retry was charged. "
+                f"The runner said:\n\n"
+                f"```\n{(failure.detail or '')[:1500]}\n```\n\n"
+                f"Fix the runner's configuration (for an unknown repo, register "
+                f"it in the file the message names), then approve (with any "
+                f"notes) to re-run the {failure.role} at the same attempt, or "
+                f"reject to abort the spec."
+            ),
+        )
+        _record(db, spec, task, failure, "park", consecutive)
+        logger.error("spec %s: the runner refused the %s's request (%s) — "
+                     "parked behind a configuration gate", spec.id,
+                     failure.role, (failure.detail or "")[:200])
+        return Disposition("park", failure, consecutive=consecutive)
     db.block_task_on_gate(
         spec_id=spec.id, task_id=task.id, gate_type=GateType.CLARIFICATION,
         prompt_md=(
@@ -975,6 +1144,21 @@ def dispose(db: Any, spec: Any, task: Any, failure: Failure, hooks: Hooks,
         cap = failure.cap
         if cap is not None and consecutive > cap:
             return _park(db, spec, task, failure, consecutive)
+        if (cap is None and failure.cls is FailureClass.RUNNER_OUTAGE
+                and failure.phase == "existing_fetch"):
+            record, since = _outage_repeat(db, spec, task, failure,
+                                           datetime.now(timezone.utc))
+            if not record:
+                db.update_task_status(task.id, TaskStatus.PENDING)
+                logger.info("spec %s: runner outage on %s unchanged — requeued "
+                            "without a new record (last one %.0f s ago)",
+                            spec.id, failure.role, since or 0.0)
+                return Disposition("requeue", failure,
+                                   "unrecorded repeat (DEV-1115)",
+                                   consecutive=consecutive)
+            if since is not None:
+                failure.extra = {**failure.extra, "summary": True,
+                                 "unrecorded_for_s": round(since)}
         action = "rotate" if failure.rotate else "requeue"
         db.update_task_status(task.id, TaskStatus.PENDING)
         _record(db, spec, task, failure, action, consecutive)
