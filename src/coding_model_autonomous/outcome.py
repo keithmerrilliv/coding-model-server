@@ -114,6 +114,8 @@ TERMINAL_CLASSES = frozenset({
 # lasts hours and nothing has been spent); the build-check outage keeps
 # DEV-538's cap of three because it ages a generated attempt.
 NO_VERDICT_CAP = int(os.getenv("AUTONOMOUS_NO_VERDICT_CAP", "5"))
+# DEV-1131: see Failure.cap.
+MISSING_PACKAGE_CAP = 1
 
 # DEV-631: how many DISTINCT agents must produce the same coarse_key before the
 # failure is called invariant and the rotation stops paying for it. Two is the
@@ -258,6 +260,14 @@ class Failure:
     def cap(self) -> Optional[int]:
         if self.cls is FailureClass.SHUTDOWN:
             return None
+        # DEV-1131: a sandbox that cannot import the repository's own package
+        # is rebuilt the same way for the next attempt, so it fails the same
+        # way. One retry covers a setup hiccup; then park. A VM that did not
+        # boot, or a runner that could not prepare the repo, can clear, and
+        # keeps the default cap.
+        if (self.cls is FailureClass.SANDBOX_PROVISIONING
+                and (self.extra or {}).get("module")):
+            return MISSING_PACKAGE_CAP
         return _CAPS.get((self.cls, self.phase), NO_VERDICT_CAP)
 
 

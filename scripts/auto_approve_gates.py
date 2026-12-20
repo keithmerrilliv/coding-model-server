@@ -7,6 +7,12 @@ rejections.
 
 Exits when the spec reaches a terminal status (done / failed / cancelled).
 
+A park (an infrastructure or configuration gate, DEV-629 / DEV-1115) is
+approved at most once per task. When the same task parks again, the fault
+came back after a re-run and approving would only start the cycle over, so
+the gate is left open for a person (gate notifications, DEV-1116, reach the
+phone) and the script exits with code 3 (DEV-1131).
+
 This bypasses the human gates the whole design rests on, so it refuses to run
 unless CODING_MODEL_ALLOW_AUTO_APPROVE=1 is set for the invocation (DEV-836).
 Use it for test drives only, never against a spec whose output will ship.
@@ -29,6 +35,20 @@ PORT = int(os.getenv("CODING_MODEL_SERVER_PORT", "5000"))
 KEY = os.getenv("ADMIN_API_KEY", "")
 
 TERMINAL_STATES = {"done", "failed", "cancelled"}
+
+# DEV-1131: how outcome._park and planning._planner_no_verdict title a park.
+PARK_HEADINGS = ("## Infrastructure gate", "## Configuration gate")
+EXIT_REPEAT_PARK = 3
+
+
+def park_key(gate: dict) -> str | None:
+    """The task a park gate holds, or None when the gate is not a park.
+    A planner park has no task; it is keyed as the spec's planner."""
+    if gate.get("gate_type") != "clarification":
+        return None
+    if not (gate.get("prompt_md") or "").lstrip().startswith(PARK_HEADINGS):
+        return None
+    return gate.get("task_id") or "planner"
 
 
 def _base() -> str:
@@ -98,6 +118,7 @@ def main() -> int:
 
     deadline = time.time() + args.max_minutes * 60
     seen_gates: set[str] = set()
+    parked: set[str] = set()   # DEV-1131: park keys approved once already
     last_status: str | None = None
 
     print(f"[auto-approve] watching spec={args.spec_id} "
@@ -133,6 +154,13 @@ def main() -> int:
             if gid in seen_gates:
                 continue
             seen_gates.add(gid)
+            key = park_key(g)
+            if key is not None and key in parked:
+                print(f"[auto-approve] LEFT gate {gid}: {key} parked again after "
+                      f"its last park was approved, so the fault survived a "
+                      f"re-run. A person has to decide; exiting (DEV-1131).",
+                      flush=True)
+                return EXIT_REPEAT_PARK
             # Asked before approving: afterwards the gate is no longer pending
             # and the view would describe a decided gate.
             note = _policy_note(g)
@@ -140,6 +168,8 @@ def main() -> int:
                 _approve(gid)
                 print(f"[auto-approve] APPROVED gate {gid} ({g['gate_type']}); {note}",
                       flush=True)
+                if key is not None:
+                    parked.add(key)
             except requests.RequestException as e:
                 print(f"[auto-approve] approve {gid} failed: {e}", flush=True)
                 seen_gates.discard(gid)
