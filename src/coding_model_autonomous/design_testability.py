@@ -566,7 +566,9 @@ def declared_members(design_md: str) -> dict[str, str]:
     members: dict[str, str] = {}
     body = _section(design_md, DATA_MODELS_HEADING)
     for name, typ in re.findall(r"\b([a-z]\w*)\s*:\s*([^,;)}`\n]+)", body):
-        members.setdefault(name, typ.strip())
+        # DEV-1113: `var x: Float = IntensityCurve.defaultSlider` declares a
+        # Float; the initialiser after `=` is not part of the type.
+        members.setdefault(name, typ.split("=", 1)[0].strip())
     return members
 
 
@@ -678,12 +680,35 @@ def _check_symbols(seam: Seam, types: set[str], design_md: str) -> list[Finding]
 _STRING_LITERAL_RE = re.compile(r'"(?:[^"\\\n]|\\.)*"')
 
 
+_STATIC_MEMBER_RE = re.compile(r"\b(?:static|class)\s+(?:func|let|var)\s+(\w+)")
+_CASE_LIST_RE = re.compile(r"\bcase\s+([^;\n}]+)")
+_PAREN_RE = re.compile(r"\([^()]*\)")
+
+
+def static_members(design_md: str) -> frozenset[str]:
+    """Names the design declares `static`/`class` (func, let or var) and never
+    as an enum `case` (DEV-1113).
+
+    `Type.name` with such a name reads a static member or calls a static
+    function, so the compared value is that member's result, not a `Type`.
+    A name that is also a case stays out: `HitOutcome.miss == x` compares a
+    HitOutcome."""
+    cases = {name.strip().split("=")[0].strip()
+             for listed in _CASE_LIST_RE.findall(design_md)
+             for name in _PAREN_RE.sub("", listed).split(",")}
+    return frozenset(n for n in _STATIC_MEMBER_RE.findall(design_md)
+                     if n not in cases)
+
+
 def _compared_types(assert_text: str, types: set[str],
-                    members: dict[str, str]) -> set[str]:
+                    members: dict[str, str],
+                    statics: frozenset[str] = frozenset()) -> set[str]:
     """Types an assert compares for equality.
 
     Three narrow resolutions, each from a real failure:
-      * the type is named outright in the compared span;
+      * the type is named outright in the compared span — except where every
+        mention reads a static member, `IntensityCurve.strength(…) == 0`
+        (DEV-1113, spec_22667c13: a caseless namespace enum);
       * the span reads a member whose declared type mentions it — run 6's
         `w1.field.cells == w2.field.cells`, where `cells` is
         `[Position: Mushroom]` and `Dictionary` is Equatable only if its Value
@@ -703,8 +728,12 @@ def _compared_types(assert_text: str, types: set[str],
         # NS_ERROR_ENUM's domain string conventionally IS the type's name.
         span = _STRING_LITERAL_RE.sub('""', span)
         for t in types:
-            if re.search(r"\b" + re.escape(t) + r"\b", span):
+            for m in re.finditer(r"\b" + re.escape(t) + r"\b(?:\s*\.\s*(\w+))?",
+                                 span):
+                if m.group(1) and m.group(1) in statics:
+                    continue
                 hits.add(t)
+                break
         # Only the LAST member of a dotted path is the compared value.
         # `w1.field.cells == w2.field.cells` compares `cells`, not `field` —
         # resolving every step flags `MushroomField`, which is merely traversed.
@@ -754,7 +783,8 @@ def _check_equatable(seam: Seam, types: set[str], members: dict[str, str],
         return []
     if not re.search(r"[=!]=", seam.assert_):
         return []
-    candidates = (_compared_types(seam.assert_, types, members)
+    candidates = (_compared_types(seam.assert_, types, members,
+                                  static_members(design_md))
                   | _enum_literal_types(seam.assert_, types, design_md))
     findings = []
     for t in sorted(candidates):
