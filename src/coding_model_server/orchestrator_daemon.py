@@ -97,6 +97,24 @@ logging.basicConfig(
 )
 logger = logging.getLogger("orchestrator")
 
+# DEV-1120: heartbeat rows carry one fact, that the daemon was alive at a
+# time, and nothing reads one older than a day. Kept for a day (about 1,440
+# rows) instead of 14 (about 20,000, 57% of the event store in December),
+# and swept hourly rather than only at startup, so a long-running daemon
+# does not grow them back.
+HEARTBEAT_RETENTION_DAYS = 1
+HEARTBEAT_PRUNE_INTERVAL_S = 3600.0
+
+
+def prune_heartbeats(db) -> int:
+    """Delete heartbeat (DAEMON_TICK) rows older than the retention; returns
+    how many went. Other events are never touched."""
+    pruned = db.prune_daemon_ticks(older_than_days=HEARTBEAT_RETENTION_DAYS)
+    if pruned:
+        logger.info("pruned %d DAEMON_TICK heartbeat events (>%d day(s) old)",
+                    pruned, HEARTBEAT_RETENTION_DAYS)
+    return pruned
+
 
 # ── Main loop ────────────────────────────────────────────────────────────────
 
@@ -388,10 +406,9 @@ def main() -> int:
     lock_file.flush()
 
     # Retention sweep (DEV-144): heartbeat rows land every 60s forever and
-    # nothing else deletes from events.
-    pruned = db.prune_daemon_ticks()
-    if pruned:
-        logger.info("pruned %d DAEMON_TICK heartbeat events (>14 days old)", pruned)
+    # nothing else deletes from events. Repeated hourly by the heartbeat
+    # thread (DEV-1120).
+    prune_heartbeats(db)
 
     # Sandbox pre-flight (DEV-155): a degraded sandbox used to surface as
     # one log line per test run, buried mid-spec. Say it once, at startup,
@@ -425,8 +442,10 @@ def main() -> int:
     flag.install_handlers()
 
     HEARTBEAT_INTERVAL = 60.0
+    last_prune = time.monotonic()
 
     def _heartbeat_loop():
+        nonlocal last_prune
         # DEV-141: heartbeats used to ride the tick thread, so they went
         # silent for the entire length of a blocking agent call (single
         # calls run up to 45 min) — the liveness signal died exactly when
@@ -438,6 +457,12 @@ def main() -> int:
                                 payload={"poll_interval": POLL_INTERVAL})
             except Exception:
                 logger.exception("heartbeat write failed")
+            if time.monotonic() - last_prune >= HEARTBEAT_PRUNE_INTERVAL_S:
+                last_prune = time.monotonic()
+                try:
+                    prune_heartbeats(db)
+                except Exception:
+                    logger.exception("heartbeat prune failed")
             slept = 0.0
             while slept < HEARTBEAT_INTERVAL and not flag.set:
                 time.sleep(0.5)

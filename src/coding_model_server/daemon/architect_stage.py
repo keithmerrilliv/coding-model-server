@@ -415,6 +415,7 @@ def _run_architect(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa: C
     # DEV-468's upstream routing and crash recovery, so the check used to
     # retire itself for reasons that had nothing to do with it.
     findings = []
+    checked = False  # DEV-1120: the check ran to the end, findings or not
     if settings.TESTABILITY_CHECK_ENABLED:
         try:
             # DEV-509 runs alongside DEV-481's check: same gate, same budget,
@@ -433,6 +434,7 @@ def _run_architect(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa: C
                 + design_testability.check_declared_mutability(
                     result.design_md, served_for_check)
             )
+            checked = True
         except Exception as exc:
             # Regex-heavy parsing of LLM prose. A crash here must not cost a
             # spec that has an otherwise usable design — the design review and
@@ -442,6 +444,18 @@ def _run_architect(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa: C
             findings = []
 
     testability_note = ""
+    if checked and not findings:
+        # DEV-1120: a clean pass is recorded too, so "how many designs passed"
+        # is a count and the last check event before a design gate is the
+        # check's last word. One event covers the completeness, testability
+        # and mutability checks, as it does when they find something.
+        db.record_event(EventKind.AGENT_RAN, spec_id=spec.id, task_id=task.id,
+                        payload={"role": "testability_check",
+                                 "model_call": False, "findings": 0,
+                                 "kinds": [], "details": [],
+                                 "rounds_used": _testability_rounds_used(
+                                     db, spec.id),
+                                 "revised": False})
     if findings:
         kinds = sorted({f.kind for f in findings})
         rounds_used = _testability_rounds_used(db, spec.id)

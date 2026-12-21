@@ -156,7 +156,8 @@ def test_one_failed_swift_testing_runner_fails_the_verdict_dev774():
 def test_xcodebuild_and_pytest_verdicts_unchanged_dev774():
     from coding_model_autonomous.gate_output import summarize_test_output
     assert summarize_test_output("** TEST SUCCEEDED **\n" + RUN49_SWIFT_TEST).verdict == "TEST SUCCEEDED"
-    assert summarize_test_output("=== 3 passed in 0.1s ===\n").verdict is None
+    # DEV-1120: pytest's summary line is now its verdict.
+    assert summarize_test_output("=== 3 passed in 0.1s ===\n").verdict == "TEST RUN PASSED"
 
 
 # ── DEV-984: the JavaScript runners ─────────────────────────────────────────
@@ -310,5 +311,6 @@ def test_the_other_frameworks_read_as_they_did():
     """A pytest or xcodebuild log never reaches the JS parsers."""
     s = summarize_test_output("FAILED tests/t.py::test_a\n"
                               "=== 1 failed, 3 passed in 0.1s ===\n")
-    assert (s.verdict, s.executed, s.failed) == (None, 4, ["tests/t.py::test_a"])
+    # DEV-1120: the pytest summary line is the verdict.
+    assert (s.verdict, s.executed, s.failed) == ("TEST RUN FAILED", 4, ["tests/t.py::test_a"])
     assert summarize_test_output(RUN42_TAIL).verdict == "TEST SUCCEEDED"

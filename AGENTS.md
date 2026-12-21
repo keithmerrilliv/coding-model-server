@@ -69,8 +69,9 @@ a Mac. It deploys there and nowhere else; see [docs/MAC_RUNNER.md](docs/MAC_RUNN
 ## Before you trust a number
 
 - **An empty result usually means "not recorded", not "did not happen".** The
-  design testability check emits no event when it finds nothing, so a clean
-  pass is proven by replaying the stored design, not by the absence of an event.
+  design testability check records every run since DEV-1120 (a clean pass as
+  `findings: 0`); for designs checked before that, a clean pass is proven by
+  replaying the stored design, not by the absence of an event.
 - **A green `swift_test` run says nothing about the Mac's VM.** Only
   `xcodebuild_test` runs in it.
 - **Anything else:** `git log --grep '<keyword>'` is usually faster than the docs.
