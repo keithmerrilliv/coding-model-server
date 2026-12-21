@@ -177,6 +177,7 @@ def _base_from_context(spec_dir: Path) -> "tuple[str | None, dict[str, str]]":
 def verify_tested_manifest(spec_dir: Path, deliverable: "list[str]",
                            recorded: "dict | None" = None,
                            shipped: "dict[str, str] | None" = None,
+                           build_check_required: "str | None" = None,
                            ) -> "tuple[bool, str]":
     """Refuse to ship bytes the build check never verified (DEV-602 split C).
 
@@ -209,6 +210,14 @@ def verify_tested_manifest(spec_dir: Path, deliverable: "list[str]",
 
     *shipped* (path → sha256) lets a caller that has already read the bytes
     it is about to ship have exactly those bytes compared.
+
+    DEV-1050: *build_check_required* names the plan's test framework when the
+    plan required a build check (the pre-gate check runs whenever
+    ``test_strategy.framework`` is set). Then a missing *recorded* copy is a
+    refusal, not a pass: no passing check or synthesis vouched for any
+    bytes, and the workspace file alone is writable by the code under test,
+    so it is not consulted. Without it (a caller with no plan, or a plan
+    with no framework) the rules above apply unchanged.
     """
     manifest_path = spec_dir / TESTED_MANIFEST
     if os.path.islink(manifest_path):
@@ -216,6 +225,14 @@ def verify_tested_manifest(spec_dir: Path, deliverable: "list[str]",
             f"REFUSED — {TESTED_MANIFEST} is a symbolic link; it is the "
             f"record of what the build check verified and is never read "
             f"through a link, so nothing was pushed (DEV-602)")
+    if recorded is None and build_check_required:
+        return False, (
+            f"REFUSED — the plan requires a build check (test framework "
+            f"`{build_check_required}`), but no passing build check or "
+            f"synthesis recorded what it verified for this spec, so no bytes "
+            f"were vouched for and nothing was pushed (DEV-1050). The "
+            f"artifacts remain in the workspace: check them and apply them by "
+            f"hand, or re-run the spec")
     if recorded is not None:
         if not manifest_path.is_file():
             return False, (
@@ -494,7 +511,8 @@ def _err_tail(proc, limit: int = 400) -> str:
 def deliver_spec(spec_id: str, spec_title: str, spec_dir: Path,
                  code_paths: "list[str]", repo_name: Optional[str],
                  protected_paths: "list[str]",
-                 tested_hashes: "dict | None" = None) -> DeliveryResult:
+                 tested_hashes: "dict | None" = None,
+                 build_check_required: "str | None" = None) -> DeliveryResult:
     """Apply the spec's code artifacts to a pipeline branch and push it.
 
     `code_paths` are repo-relative artifact paths; only files that exist in
@@ -504,7 +522,8 @@ def deliver_spec(spec_id: str, spec_title: str, spec_dir: Path,
 
     `tested_hashes` is the database's copy of what the last passing build
     check verified (see verify_tested_manifest); None when no check recorded
-    one.
+    one. `build_check_required` is the plan's test framework when the plan
+    required a build check; then None hashes refuse the delivery (DEV-1050).
     """
     if not repo_name:
         return DeliveryResult(
@@ -563,7 +582,8 @@ def deliver_spec(spec_id: str, spec_title: str, spec_dir: Path,
     verified_ok, verified_note = verify_tested_manifest(
         spec_dir, deliverable, tested_hashes,
         shipped={rel: hashlib.sha256(data).hexdigest()
-                 for rel, data in payloads.items()})
+                 for rel, data in payloads.items()},
+        build_check_required=build_check_required)
     if not verified_ok:
         return DeliveryResult("failed", verified_note)
 

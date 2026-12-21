@@ -301,8 +301,27 @@ def _local_precheck(db: Database, spec: Spec, task, files,
     return result.summary(), result.report()
 
 
+def _hash_artifacts(spec_dir: Path,
+                    files: "list[tuple[str, str]]") -> "dict[str, str]":
+    """sha256 of each listed artifact on disk, never through a symlink;
+    a missing or linked file is left out (DEV-1050)."""
+    hashes: dict = {}
+    for rel_path, _ in files:
+        if symlink_in_path(spec_dir, rel_path) is not None:
+            continue
+        file_path = spec_dir / rel_path
+        try:
+            if file_path.is_file():
+                hashes[rel_path] = hashlib.sha256(
+                    read_bytes_nofollow(file_path)).hexdigest()
+        except OSError:
+            continue
+    return hashes
+
+
 def _record_tested_manifest(spec_dir: Path, files: "list[tuple[str, str]]",
-                            payload: dict) -> None:
+                            payload: dict,
+                            before: "dict[str, str] | None" = None) -> None:
     """Record SHA-256 hashes of the artifacts a passing build check verified.
 
     DEV-602 split B: run 17 delivered files that were not the files the build
@@ -324,6 +343,15 @@ def _record_tested_manifest(spec_dir: Path, files: "list[tuple[str, str]]",
     A linked artifact is left out of the record, which delivery then refuses
     as unverified.
 
+    DEV-1050: the check runs with the workspace writable, so hashing only
+    afterwards would vouch for whatever a test left behind. *before* is the
+    map `_hash_artifacts` took before the dispatch. A file whose bytes now
+    differ from it, that existed then and is gone now, or that appeared
+    during the run, changed during the check: it is left out of the record,
+    named in the payload under ``changed_during_check`` and logged, and
+    delivery then refuses it as unverified. Without *before* (synthesis) the
+    record is taken after the run, as it was.
+
     Authored by run 21 (spec_04658e97, synthesis from deep_implementer
     attempts); hand-landed after the run failed on unappliable edits.
     """
@@ -340,6 +368,19 @@ def _record_tested_manifest(spec_dir: Path, files: "list[tuple[str, str]]",
             if file_path.is_file():
                 artifact_hashes[rel_path] = hashlib.sha256(
                     read_bytes_nofollow(file_path)).hexdigest()
+        if before is not None:
+            changed = sorted(
+                rel for rel in dict.fromkeys(r for r, _ in files)
+                if (rel in before or rel in artifact_hashes)
+                and before.get(rel) != artifact_hashes.get(rel))
+            for rel in changed:
+                artifact_hashes.pop(rel, None)
+            if changed:
+                payload["changed_during_check"] = changed
+                logger.error("spec dir %s: %d artifact(s) changed while the "
+                             "build check ran and are not recorded as "
+                             "tested (DEV-1050): %s", spec_dir, len(changed),
+                             ", ".join(changed))
         manifest_path = spec_dir / delivery.TESTED_MANIFEST
         if manifest_path.is_symlink():
             manifest_path.unlink()
@@ -449,10 +490,12 @@ def _pre_gate_build_check(db: Database, spec: Spec, task, spec_dir: Path,
         if build_reason is not None:
             build_passed = False
             precheck_failed = True  # its own event is recorded in the helper
-
         # Only dispatch — and only record the dispatch's own TEST_RAN event —
         # when the local pre-check let the code through.
         if not precheck_failed:
+            # DEV-1050: what the check is about to run on, taken before the
+            # dispatch, so a file a test rewrites is reported, not recorded.
+            hashes_before = _hash_artifacts(spec_dir, files)
             try:
                 build_passed, build_output = reviewer_stage._run_tests_with_guard(
                     spec.id, spec_dir, fw, ts_for_build,
@@ -559,7 +602,8 @@ def _pre_gate_build_check(db: Database, spec: Spec, task, spec_dir: Path,
             # verified, into the same payload this event carries. A failing
             # check records nothing and leaves any prior manifest untouched.
             if build_passed and not build_reason:
-                _record_tested_manifest(spec_dir, files, build_payload)
+                _record_tested_manifest(spec_dir, files, build_payload,
+                                        before=hashes_before)
             db.record_event(EventKind.TEST_RAN, spec_id=spec.id, task_id=task.id,
                             payload=build_payload)
 
