@@ -5,6 +5,11 @@
 #
 #   sudo bash scripts/redeploy.sh              # full: sync unit files + reload + restart (root)
 #   bash scripts/redeploy.sh --restart-only    # code-only: restart the services (no sudo; polkit rule)
+#   bash scripts/redeploy.sh --dry-run         # show the account, the folder and the unit changes; change nothing
+#
+# Full mode also takes, to move an installation (a first install needs neither):
+#   --service-user USER    the account the units run as
+#   --deploy-root PATH     the folder the units run from
 #
 # Safe to re-run (idempotent). No pip step: the venv is an editable install
 # (.pth -> src/), so code changes are already importable — a restart is enough.
@@ -22,15 +27,37 @@
 # RAPL power reads. Pass SYNC_MONITOR=1 once that ACL is in place; the monitor
 # is then restarted along with the rest.
 #
-# Exits non-zero when any unit kept its old PID, when /health never answered
-# OK, or when the dashboard build failed (the services are restarted anyway).
+# Who and where. Three things are kept apart, because they are three things on
+# a host that runs the services under an account of their own:
+#   - the operator: whoever runs this script (SUDO_USER under sudo). Owns this
+#     checkout, builds the dashboard, and is the one the polkit rule lets
+#     restart the units.
+#   - the service account: the User= of the installed units.
+#   - the deploy root: the WorkingDirectory= of the installed units.
+# An installed unit decides the last two, so re-running this from any login or
+# any checkout never moves the services to another account or folder by
+# accident; --service-user and --deploy-root are the only way to move them.
+# With nothing installed, both default to the operator and this checkout.
+#
+# When the deploy root is a separate copy marked as a deploy target
+#   git -C <deploy root> config codingmodel.deployTarget true
+# both modes first check out this checkout's HEAD commit there, and stop before
+# restarting anything if that fails. Uncommitted work here is not deployed. See
+# docs/SECURITY_MIGRATION.md, "Run the services under their own account".
+#
+# Exits non-zero when the deploy copy could not be updated (nothing is
+# restarted), when any unit kept its old PID, when /health never answered OK,
+# or when the dashboard build failed (the services are restarted anyway).
 #
 set -euo pipefail
 
 # Repo root = parent of this script's dir (no hardcoded paths).
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "${SCRIPT_DIR}/.." && pwd)"
-UNIT_DIR="/etc/systemd/system"
+# The two directories are overridable so the tests can point them at a
+# throwaway tree; nothing else should set them.
+UNIT_DIR="${REDEPLOY_UNIT_DIR:-/etc/systemd/system}"
+POLKIT_DIR="${REDEPLOY_POLKIT_DIR:-/etc/polkit-1/rules.d}"
 TS="$(date +%Y%m%d_%H%M%S)"
 BACKUP="/root/coding-model-unit-backup-${TS}"
 
@@ -41,7 +68,199 @@ BACKUP="/root/coding-model-unit-backup-${TS}"
 # starts timing out, that rule has most likely gone missing (DEV-293).
 # Restart-only is enough for code changes since the venv is an editable install.
 RESTART_ONLY=0
-[[ "${1:-}" == "--restart-only" || "${1:-}" == "-r" ]] && RESTART_ONLY=1
+DRY_RUN=0
+ARG_SVC_USER=""
+ARG_DEPLOY_ROOT=""
+usage() {
+  echo "usage: [sudo] bash ${BASH_SOURCE[0]} [--restart-only] [--dry-run]" \
+       "[--service-user USER] [--deploy-root PATH]" >&2
+  exit 2
+}
+while (( $# > 0 )); do
+  case "$1" in
+    --restart-only|-r) RESTART_ONLY=1 ;;
+    --dry-run|-n)      DRY_RUN=1 ;;
+    --service-user)    [[ -n "${2:-}" ]] || usage; ARG_SVC_USER="$2"; shift ;;
+    --deploy-root)     [[ -n "${2:-}" ]] || usage; ARG_DEPLOY_ROOT="$2"; shift ;;
+    *)                 echo "unknown argument: $1" >&2; usage ;;
+  esac
+  shift
+done
+if [[ "${RESTART_ONLY}" == "1" && -n "${ARG_SVC_USER}${ARG_DEPLOY_ROOT}" ]]; then
+  echo "--service-user and --deploy-root rewrite the installed units, which" >&2
+  echo "restart-only never touches. Run the full redeploy with them:" >&2
+  echo "  sudo bash ${BASH_SOURCE[0]} --service-user USER --deploy-root PATH" >&2
+  exit 2
+fi
+
+# The last value of a key in the installed server unit, or nothing. The other
+# units are rendered from the same account and folder, so one unit answers for
+# all of them.
+installed_value() {  # installed_value <Key>
+  local unit="${UNIT_DIR}/coding-model-server.service"
+  [[ -f "${unit}" ]] || return 0
+  sed -n "s|^$1=||p" "${unit}" | tail -1
+}
+
+# The operator. Under sudo $USER and $HOME are root's, so SUDO_USER is the only
+# trace of who is at the keyboard. A real root login leaves no trace at all:
+# then the user the installed polkit rule names is the best record of who
+# operates this box.
+OPERATOR=""
+if [[ $EUID -ne 0 ]]; then
+  OPERATOR="$(id -un)"
+elif [[ -n "${SUDO_USER:-}" && "${SUDO_USER}" != "root" ]]; then
+  OPERATOR="${SUDO_USER}"
+elif [[ -f "${POLKIT_DIR}/49-coding-model.rules" ]]; then
+  OPERATOR="$(sed -n 's|.*subject\.user !== "\([^"]*\)".*|\1|p' \
+              "${POLKIT_DIR}/49-coding-model.rules" | head -1)"
+  [[ "${OPERATOR}" == "youruser" ]] && OPERATOR=""
+fi
+
+# The service account and the deploy root: an explicit flag, else what is
+# installed, else the operator and this checkout. Installed comes before the
+# operator because the units ship `youruser` placeholders this script fills in,
+# and filling them from whoever happens to run it would hand services that run
+# under their own account back to the operator's, with every restart reporting
+# success. A placeholder or root in an installed unit is not an answer.
+INSTALLED_USER="$(installed_value User)"
+INSTALLED_ROOT="$(installed_value WorkingDirectory)"
+if [[ "${INSTALLED_USER}" == "youruser" || "${INSTALLED_USER}" == "root" ]]; then INSTALLED_USER=""; fi
+if [[ "${INSTALLED_ROOT}" == /home/youruser* ]]; then INSTALLED_ROOT=""; fi
+SVC_USER="${ARG_SVC_USER:-${INSTALLED_USER:-${OPERATOR}}}"
+if [[ -z "${SVC_USER}" || "${SVC_USER}" == "root" ]]; then
+  echo "!! Could not determine the service account for the units (no installed" >&2
+  echo "   unit names one, and this is a root login with no SUDO_USER). Run via" >&2
+  echo "   sudo from the operator's login, or name the account:" >&2
+  echo "     sudo bash ${BASH_SOURCE[0]} --service-user USER" >&2
+  exit 1
+fi
+if ! SVC_PASSWD="$(getent passwd "${SVC_USER}")"; then
+  echo "!! The service account '${SVC_USER}' does not exist on this host." >&2
+  exit 1
+fi
+SVC_HOME="$(cut -d: -f6 <<<"${SVC_PASSWD}")"
+SVC_GROUP="$(id -gn "${SVC_USER}")"
+OPERATOR="${OPERATOR:-${SVC_USER}}"
+
+MISSING_ROOT=""
+if [[ -n "${ARG_DEPLOY_ROOT}" ]]; then
+  DEPLOY_ROOT="${ARG_DEPLOY_ROOT%/}"
+elif [[ -n "${INSTALLED_ROOT}" && -d "${INSTALLED_ROOT}" ]]; then
+  DEPLOY_ROOT="${INSTALLED_ROOT}"
+else
+  # A checkout that was moved leaves the units pointing at a folder that is
+  # gone; nothing can run from there, so this checkout is the only candidate.
+  if [[ -n "${INSTALLED_ROOT}" ]]; then MISSING_ROOT="${INSTALLED_ROOT}"; fi
+  DEPLOY_ROOT="${REPO}"
+fi
+if [[ "${DEPLOY_ROOT}" != /* || ! -d "${DEPLOY_ROOT}" ]]; then
+  echo "!! The deploy root '${DEPLOY_ROOT}' is not an existing absolute path." >&2
+  exit 1
+fi
+# -ef compares the folders themselves, so a symlinked path to this checkout is
+# still this checkout. The units keep the spelling they already carry.
+SEPARATE_ROOT=1
+if [[ "${DEPLOY_ROOT}" -ef "${REPO}" ]]; then SEPARATE_ROOT=0; fi
+
+# Commands that touch this checkout or the deploy copy run as the operator in
+# both modes: root would leave root-owned files in a tree the operator and the
+# service account must keep writing, and the service account has no login
+# shell, no Node and no right to read the operator's checkout.
+as_operator() {
+  if [[ $EUID -eq 0 && "${OPERATOR}" != "root" ]]; then
+    sudo -u "${OPERATOR}" -H "$@"
+  else
+    "$@"
+  fi
+}
+# git in the deploy copy. The copy belongs to the service account, so git
+# would refuse it as someone else's repository; safe.directory on the command
+# line vouches for this one path without editing anyone's git config.
+dgit() {
+  as_operator git -c "safe.directory=${DEPLOY_ROOT}" -C "${DEPLOY_ROOT}" "$@"
+}
+
+# A separate deploy root is deployed to only when it says it is a deploy
+# target. Without the marker it may be a working checkout (this script run from
+# a second clone or a linked worktree), and checking a commit out over
+# someone's work in progress is not a deploy.
+DEPLOY_TARGET=0
+if [[ "${SEPARATE_ROOT}" == "1" ]] \
+   && [[ "$(dgit config --type=bool --get codingmodel.deployTarget 2>/dev/null || true)" == "true" ]]; then
+  DEPLOY_TARGET=1
+fi
+
+echo "==> Checkout:    ${REPO}"
+echo "==> Deploy root: ${DEPLOY_ROOT}"
+echo "==> Account:     User=${SVC_USER} Group=${SVC_GROUP} Home=${SVC_HOME}"
+echo "==> Operator:    ${OPERATOR}"
+if [[ -n "${MISSING_ROOT}" ]]; then
+  echo "    ! the installed units run from ${MISSING_ROOT}, which no longer exists."
+  if [[ "${RESTART_ONLY}" == "1" ]]; then
+    echo "      Restart-only cannot repoint them: run  sudo bash ${BASH_SOURCE[0]}"
+  else
+    echo "      Repointing them to this checkout."
+  fi
+fi
+if [[ "${SEPARATE_ROOT}" == "1" && "${DEPLOY_TARGET}" == "0" ]]; then
+  echo "    ! the services run from ${DEPLOY_ROOT}, not from this checkout, and that"
+  echo "      folder is not marked as a deploy target, so NOTHING from this checkout"
+  echo "      is deployed: the services are only restarted."
+  if [[ -z "${ARG_DEPLOY_ROOT}" ]]; then
+    echo "      To run them from here:"
+    echo "        sudo bash ${BASH_SOURCE[0]} --deploy-root '${REPO}'"
+  fi
+  echo "      To deploy to that folder from here, mark it once:"
+  echo "        git -C '${DEPLOY_ROOT}' config codingmodel.deployTarget true"
+fi
+
+# Check this checkout's HEAD commit out in the deploy copy. Runs before any
+# restart and is fatal: restarting services whose code did not change would
+# report new PIDs and a healthy server while the old code is still what runs,
+# the half-applied deploy this script exists to make loud (DEV-293).
+sync_deploy_root() {
+  [[ "${DEPLOY_TARGET}" == "1" ]] || return 0
+  local want have
+  want="$(as_operator git -C "${REPO}" rev-parse HEAD)" \
+    || { echo "!! Could not read HEAD of ${REPO}" >&2; exit 1; }
+  have="$(dgit rev-parse HEAD)" \
+    || { echo "!! ${DEPLOY_ROOT} is not a git checkout ${OPERATOR} can read" >&2; exit 1; }
+  echo "==> Deploying ${want:0:12} to ${DEPLOY_ROOT} (now at ${have:0:12})"
+  if ! as_operator git -C "${REPO}" diff --quiet HEAD --; then
+    echo "    ! this checkout has uncommitted changes to tracked files; they are NOT deployed"
+  fi
+  if ! dgit diff --quiet HEAD --; then
+    echo "!! ${DEPLOY_ROOT} has local changes to tracked files. A deploy copy is" >&2
+    echo "   never edited in place; look at them, then discard or commit them:" >&2
+    echo "     git -C '${DEPLOY_ROOT}' status --short" >&2
+    exit 1
+  fi
+  if [[ "${want}" == "${have}" ]]; then
+    echo "    = already at ${want:0:12}"
+    return 0
+  fi
+  if [[ "${DRY_RUN}" == "1" ]]; then
+    echo "    (dry run: would check out ${want:0:12})"
+    return 0
+  fi
+  # Detached, so the copy can follow this checkout to any commit, forwards or
+  # back, with no branch of its own to keep in step. Plain checkout: it refuses
+  # to overwrite an untracked file in the copy rather than clobber it.
+  if ! { dgit fetch --quiet "${REPO}" HEAD && dgit checkout --quiet --detach "${want}"; }; then
+    echo "!! Could not update ${DEPLOY_ROOT} to ${want:0:12}. Nothing was restarted;" >&2
+    echo "   the services still run ${have:0:12}. ${OPERATOR} needs write access to" >&2
+    echo "   the deploy copy (see docs/SECURITY_MIGRATION.md)." >&2
+    exit 1
+  fi
+  echo "    + checked out ${want:0:12}"
+  # The copy has a venv of its own, and this script installs nothing.
+  if ! dgit diff --quiet "${have}" "${want}" -- pyproject.toml; then
+    echo "    ! pyproject.toml changed between the two commits. If dependencies moved,"
+    echo "      install them in the copy's venv as ${SVC_USER} before trusting this deploy:"
+    echo "        sudo -u ${SVC_USER} '${DEPLOY_ROOT}/venv/bin/pip' install -e '${DEPLOY_ROOT}'"
+  fi
+}
 
 # Rebuild the dashboard's static bundle so serve_dashboard.py serves current
 # code. serve_dashboard ONLY serves dashboard/dist/, and nothing else rebuilds
@@ -53,20 +272,16 @@ RESTART_ONLY=0
 # non-zero at the end, because a stale bundle is a deploy that did not land.
 DASHBOARD_BUILD_FAILED=0
 build_dashboard() {
-  local dir="${REPO}/dashboard"
+  # Built where it is served from: serve_dashboard.py serves the deploy root's
+  # dashboard/dist, from the commit just checked out there.
+  local dir="${DEPLOY_ROOT}/dashboard"
   [[ -d "${dir}" ]] || return 0
-  # Run as the service account (not root) so dist/ and node_modules/ stay
-  # user-owned, and via a login shell so a user-managed Node (nvm) is on PATH.
-  local as_user="${SVC_USER:-$USER}"
-  local run
-  if [[ "${RESTART_ONLY}" == "1" ]]; then
-    run=(bash -lc)                        # already the invoking (service) user
-  else
-    run=(sudo -u "${as_user}" -H bash -lc)
-  fi
-  echo "==> Building dashboard bundle (dashboard/dist)"
+  # Run as the operator (not root) so dist/ and node_modules/ are not left
+  # root-owned, and via a login shell so a user-managed Node (nvm) is on PATH.
+  local run=(as_operator bash -lc)
+  echo "==> Building dashboard bundle (${dir}/dist)"
   if ! "${run[@]}" "command -v npm >/dev/null 2>&1"; then
-    echo "    ! npm not on ${as_user}'s PATH — skipping (install Node, or build dashboard/ by hand)"
+    echo "    ! npm not on ${OPERATOR}'s PATH: skipping (install Node, or build dashboard/ by hand)"
     return 0
   fi
   # Install only when node_modules is absent, then build. `npm install` (not
@@ -83,11 +298,18 @@ build_dashboard() {
 
 if [[ "${RESTART_ONLY}" == "1" ]]; then
   echo "==> restart-only mode (no unit sync / daemon-reload; sudo-free via polkit)"
+  if [[ "${DRY_RUN}" == "1" ]]; then
+    sync_deploy_root
+    echo "==> Dry run: nothing built, no service restarted"
+    exit 0
+  fi
+  sync_deploy_root
 else
-  if [[ $EUID -ne 0 ]]; then
+  if [[ $EUID -ne 0 && "${DRY_RUN}" != "1" ]]; then
     echo "Full redeploy syncs unit files + daemon-reload, which need root:" >&2
     echo "  sudo bash ${BASH_SOURCE[0]}" >&2
     echo "Code-only change? No sudo needed:  bash ${BASH_SOURCE[0]} --restart-only" >&2
+    echo "To see what a full redeploy would change:  bash ${BASH_SOURCE[0]} --dry-run" >&2
     exit 1
   fi
 
@@ -99,43 +321,82 @@ else
   fi
 
   # The systemd + polkit templates ship `youruser` / `/home/youruser`
-  # placeholders (each unit header documents the sed recipe). This script runs
-  # under sudo, so $USER/$HOME here are ROOT's — NOT the service account.
-  # Installing a raw template would point ExecStart at /home/youruser/... and
-  # key the polkit rule to user "youruser", neither of which exists, so every
-  # service would fail on the next restart and restart-only would silently
-  # regress to interactive polkit auth (DEV-293). Substitute before installing,
-  # using the invoking operator (SUDO_USER) as the service account and falling
-  # back to whatever User= the already-installed unit carries.
-  SVC_USER="${SUDO_USER:-}"
-  if [[ -z "${SVC_USER}" || "${SVC_USER}" == "root" ]]; then
-    SVC_USER="$(sed -n 's|^User=\(.*\)|\1|p' "${UNIT_DIR}/coding-model-server.service" 2>/dev/null | head -1)"
-  fi
-  if [[ -z "${SVC_USER}" || "${SVC_USER}" == "root" || "${SVC_USER}" == "youruser" ]]; then
-    echo "!! Could not determine the service account to substitute into the unit" >&2
-    echo "   templates (SUDO_USER unset/root and no usable User= in the installed" >&2
-    echo "   unit). Run via sudo from the service user's login so SUDO_USER is set:" >&2
-    echo "     sudo bash ${BASH_SOURCE[0]}" >&2
-    exit 1
-  fi
-  SVC_HOME="$(getent passwd "${SVC_USER}" | cut -d: -f6 || true)"
-  SVC_HOME="${SVC_HOME:-/home/${SVC_USER}}"
-
-  # Render a template to $2 with the operator's account and paths. The repo
-  # path is taken from $REPO (the checkout this script runs from), not assumed
-  # to be $HOME/Dev/coding-model-server, so a non-standard checkout location
-  # still gets correct WorkingDirectory/ExecStart/EnvironmentFile paths. Order
-  # matters: rewrite the repo prefix first, then any remaining home prefix.
+  # placeholders (each unit header documents the sed recipe). Installing a raw
+  # template would point ExecStart at /home/youruser/... and key the polkit
+  # rule to user "youruser", neither of which exists, so every service would
+  # fail on the next restart and restart-only would silently regress to
+  # interactive polkit auth (DEV-293). Substitute before installing, with the
+  # account and folder resolved above.
+  #
+  # Render a template to $2. The repo path becomes the deploy root, not
+  # $HOME/Dev/coding-model-server, so a deploy root anywhere gets correct
+  # WorkingDirectory/ExecStart/EnvironmentFile paths. Order matters: rewrite
+  # the repo prefix first, then any remaining home prefix.
   render_template() {  # render_template <src> <dst>
-    sed -e "s|/home/youruser/Dev/coding-model-server|${REPO}|g" \
+    sed -e "s|/home/youruser/Dev/coding-model-server|${DEPLOY_ROOT}|g" \
         -e "s|/home/youruser|${SVC_HOME}|g" \
         -e "s|^User=youruser|User=${SVC_USER}|" \
-        -e "s|^Group=youruser|Group=${SVC_USER}|" \
+        -e "s|^Group=youruser|Group=${SVC_GROUP}|" \
         "$1" > "$2"
   }
+  # The rule gates on subject.user === "youruser"; substitute the operator or
+  # it matches nobody and restart-only silently falls back to interactive auth
+  # (DEV-293, the exact failure this rule exists to fix). The operator, not the
+  # service account: the rule is for the person who restarts the units, and an
+  # account that runs model-written code has no business restarting them.
+  render_polkit() {  # render_polkit <src> <dst>
+    sed -e "s|\"youruser\"|\"${OPERATOR}\"|g" "$1" > "$2"
+  }
 
-  echo "==> Repo:    ${REPO}"
-  echo "==> Account: User=${SVC_USER} Group=${SVC_USER} Home=${SVC_HOME} (from ${SUDO_USER:+SUDO_USER}${SUDO_USER:-installed unit})"
+  # A move is legitimate only when asked for, and then it must be impossible
+  # to miss in the output.
+  if [[ -n "${INSTALLED_USER}" && "${INSTALLED_USER}" != "${SVC_USER}" ]]; then
+    echo "==> MOVING the services from account ${INSTALLED_USER} to ${SVC_USER} (--service-user)"
+  fi
+  if [[ -n "${INSTALLED_ROOT}" && "${INSTALLED_ROOT}" != "${DEPLOY_ROOT}" ]]; then
+    echo "==> MOVING the services from ${INSTALLED_ROOT} to ${DEPLOY_ROOT}"
+  fi
+
+  if [[ "${DRY_RUN}" == "1" ]]; then
+    echo "==> Dry run: what a full redeploy would change (nothing is written)"
+    for s in "${SERVICES[@]}"; do
+      src="${REPO}/systemd/${s}.service"
+      [[ -f "${src}" ]] || { echo "    ! repo unit missing: ${src}"; continue; }
+      rendered="$(mktemp)"
+      render_template "${src}" "${rendered}"
+      if [[ ! -f "${UNIT_DIR}/${s}.service" ]]; then
+        echo "    + ${s}: would be installed"
+        { diff -u /dev/null "${rendered}" || true; } | sed -e '1,2d' -e 's/^/      /'
+      elif cmp -s "${rendered}" "${UNIT_DIR}/${s}.service"; then
+        echo "    = ${s}: already up to date"
+      else
+        echo "    + ${s}: would be updated"
+        { diff -u "${UNIT_DIR}/${s}.service" "${rendered}" || true; } | sed -e '1,2d' -e 's/^/      /'
+      fi
+      rm -f "${rendered}"
+    done
+    if [[ -f "${REPO}/polkit/49-coding-model.rules" ]]; then
+      rendered="$(mktemp)"
+      render_polkit "${REPO}/polkit/49-coding-model.rules" "${rendered}"
+      if cmp -s "${rendered}" "${POLKIT_DIR}/49-coding-model.rules" 2>/dev/null; then
+        echo "    = polkit rule: already up to date"
+      elif [[ -d "${POLKIT_DIR}" && ! -x "${POLKIT_DIR}" ]]; then
+        echo "    ? polkit rule: ${POLKIT_DIR} cannot be read without root;" \
+             "a full redeploy makes it let ${OPERATOR} restart the units without sudo"
+      else
+        echo "    + polkit rule: would let ${OPERATOR} restart the units without sudo"
+      fi
+      rm -f "${rendered}"
+    fi
+    sync_deploy_root
+    echo "==> Dry run: no unit written, nothing built, no service restarted"
+    exit 0
+  fi
+
+  # The code goes first: if the copy cannot take the commit, the run ends here
+  # with the installed units still matching the code that is running.
+  sync_deploy_root
+
   echo "==> Backing up current unit files to ${BACKUP}"
   mkdir -p "${BACKUP}"
   for s in "${SERVICES[@]}"; do
@@ -170,15 +431,12 @@ else
   # started half-applying (DEV-293). Sync it from the repo like a unit file.
   echo "==> Syncing polkit rule (grants sudo-free restart of these units)"
   polkit_src="${REPO}/polkit/49-coding-model.rules"
-  polkit_dst="/etc/polkit-1/rules.d/49-coding-model.rules"
+  polkit_dst="${POLKIT_DIR}/49-coding-model.rules"
   if [[ ! -f "${polkit_src}" ]]; then
     echo "    ! repo rule missing: ${polkit_src} (skipping)"
   else
-    # The rule gates on subject.user === "youruser"; substitute the real
-    # service account or it matches nobody and restart-only silently falls back
-    # to interactive auth (DEV-293 — the exact failure this rule exists to fix).
     rendered="$(mktemp)"
-    sed -e "s|\"youruser\"|\"${SVC_USER}\"|g" "${polkit_src}" > "${rendered}"
+    render_polkit "${polkit_src}" "${rendered}"
     if cmp -s "${rendered}" "${polkit_dst}" 2>/dev/null; then
       echo "    = polkit rule: already up to date"
     else
@@ -252,8 +510,11 @@ done
 # sensible fallbacks — never a hardcoded LAN IP.
 HOST="127.0.0.1"; PORT="5000"; SERVER_IP=""
 ENV_FILE=""
-for candidate in "${HOME}/.config/coding-model-server/.env" "${REPO}/.env"; do
-  [[ -f "${candidate}" ]] && ENV_FILE="${candidate}" && break
+# The services' own .env first. With a service account of its own the operator
+# may not be allowed to read it, so take the first one that is readable.
+for candidate in "${SVC_HOME}/.config/coding-model-server/.env" "${DEPLOY_ROOT}/.env" \
+                 "${HOME}/.config/coding-model-server/.env" "${REPO}/.env"; do
+  [[ -r "${candidate}" ]] && ENV_FILE="${candidate}" && break
 done
 if [[ -n "${ENV_FILE}" ]]; then
   HOST="$(grep -E '^HOST=' "${ENV_FILE}" | tail -1 | cut -d= -f2- | tr -d '"' || true)"; HOST="${HOST:-127.0.0.1}"
@@ -316,7 +577,7 @@ if (( ${#FAILED_UNITS[@]} > 0 )); then
   if [[ "${RESTART_ONLY}" == "1" ]]; then
     echo "   Most likely the polkit rule is missing, so systemctl fell back to"
     echo "   interactive auth and the enqueue timed out. Check:"
-    echo "     ls -l /etc/polkit-1/rules.d/49-coding-model.rules"
+    echo "     ls -l /etc/polkit-1/rules.d/49-coding-model.rules   # must name ${OPERATOR}"
     echo "     journalctl -b | grep -i 'polkitd.*manage-units' | tail"
     echo "   Reinstall it (and the units) with:  sudo bash ${BASH_SOURCE[0]}"
   fi
