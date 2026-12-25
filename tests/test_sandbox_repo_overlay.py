@@ -14,7 +14,7 @@ import pytest
 
 import coding_model_autonomous.test_runner as tr
 
-SELF = tr._SERVER_REPO_ROOT.name
+SELF = tr.SELF_REPO_NAME
 
 
 @pytest.fixture

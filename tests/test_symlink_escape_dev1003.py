@@ -96,7 +96,7 @@ def test_the_src_overlay_neither_follows_a_linked_root_nor_copies_a_linked_file(
         (into / "src" / "pkg" / "mod.py").write_text("head")
     monkeypatch.setattr(tr, "_extract_committed_src", fake_extract)
     monkeypatch.setattr(tr, "_src_tree_state", lambda root: ("abc123", []))
-    out = tr._materialize_local_repo_overlay(spec, tr._SERVER_REPO_ROOT.name)
+    out = tr._materialize_local_repo_overlay(spec, tr.SELF_REPO_NAME)
     assert (victim / "src" / "live.py").read_text() == "live"
     assert out is not None and (out / "pkg" / "mod.py").read_text() == "candidate"
     assert not (out / "pkg" / "key").exists()
