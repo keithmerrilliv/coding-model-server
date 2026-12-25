@@ -289,3 +289,21 @@ def test_a_relative_out_reaches_the_replay_as_an_absolute_path(archive, tmp_path
     assert seen["scratch"] == (tmp_path / "rel_out" / "scratch").resolve()
     for key in ("scratch", "archive_db", "archive_specs"):
         assert seen[key].is_absolute(), key
+
+
+@pytest.mark.parametrize("named", [True, False])
+def test_load_env_reads_the_named_config_file_first(tmp_path, monkeypatch, named):
+    """Services under an account of their own keep the config file in that
+    account's home, so the operator's home has none and CODING_MODEL_ENV_FILE
+    names it. load_dotenv keeps the first value it sees: config, then repo."""
+    read: list = []
+    monkeypatch.setattr("dotenv.load_dotenv", lambda path: read.append(Path(path)))
+    monkeypatch.setattr(Path, "home", lambda: tmp_path / "home")
+    if named:
+        monkeypatch.setenv("CODING_MODEL_ENV_FILE", str(tmp_path / "service" / ".env"))
+        config = tmp_path / "service" / ".env"
+    else:
+        monkeypatch.delenv("CODING_MODEL_ENV_FILE", raising=False)
+        config = tmp_path / "home" / ".config" / "coding-model-server" / ".env"
+    rs.load_env()
+    assert read == [config, rs.REPO / ".env"]

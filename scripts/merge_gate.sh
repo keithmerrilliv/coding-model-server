@@ -73,6 +73,9 @@ PYTEST_LOG="$LOG_DIR/pytest_$STAMP.txt"
 # .env at import, and the replay tests read the spec archive by a path
 # relative to the working directory. Without them the suite still passes but
 # those tests skip, so a guard regression on the archive would go unseen.
+# Where the services run from a deployed copy (docs/SECURITY_MIGRATION.md,
+# section 8), this checkout holds neither: put copies of the archived specs the
+# tests name under var/tasks_db/specs here, never a link to the live ones.
 LIVE_ONLY=".env var/tasks_db/specs"
 
 GATE_DIR=""

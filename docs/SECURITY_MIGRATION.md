@@ -510,6 +510,20 @@ services back; only the two flags above move them. What does change:
   `pyproject.toml` differs between the two commits and prints the `pip`
   command for the copy's venv.
 - **The polkit rule names you,** the operator, not the service account.
+- **The command-line tools run from the copy too.** The live database, eval
+  runs and both `.env` files are there and nowhere else, so start
+  `coding-model-autonomous`, `bin/start-client.sh` and the reports in
+  `scripts/` from the deploy root (your ACL lets you), with
+  `CODING_MODEL_ENV_FILE=<service home>/.config/coding-model-server/.env` set
+  for the ones that read the config file. From your checkout they find no key
+  and no data. Do not link the live files back into the checkout: a backup of
+  your home then holds only the links, and a test or a stray script can reach
+  the running system through them.
+- **Your backups need the deploy root.** Add it, leave out `var/kv_cache` and
+  the venv, and take the task database with SQLite's online backup: it is in
+  WAL mode and written all day, so a plain file copy may not open.
+- **Tests that replay archived specs skip** unless your checkout has its own
+  copies of those specs under `var/tasks_db/specs`.
 
 A second clone or a linked worktree is not a deploy target. Run from one, the
 script restarts the services and says that nothing from that checkout was
