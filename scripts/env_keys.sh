@@ -24,7 +24,9 @@ REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 if [[ $# -gt 0 ]]; then
   FILES=("$@")
 else
-  FILES=("${REPO}/.env" "${HOME}/.config/coding-model-server/.env")
+  # CODING_MODEL_ENV_FILE: the config file of services that run as an account of
+  # their own, whose home is not this user's.
+  FILES=("${REPO}/.env" "${CODING_MODEL_ENV_FILE:-${HOME}/.config/coding-model-server/.env}")
 fi
 
 for f in "${FILES[@]}"; do

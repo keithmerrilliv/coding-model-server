@@ -38,6 +38,7 @@ import hashlib
 import io
 import json
 import logging
+import os
 import shutil
 import sqlite3
 import subprocess
@@ -66,9 +67,14 @@ def load_env() -> None:
     """The orchestrator's environment: systemd reads the repo .env and then the
     config one, the later winning; load_dotenv keeps the first value it sees,
     so the config file goes first. Must run before any coding_model import,
-    because settings read the environment at import time."""
+    because settings read the environment at import time.
+
+    CODING_MODEL_ENV_FILE names the config file when it is not in the home of
+    whoever runs this: services under an account of their own keep it in that
+    account's home. bin/start.sh and bin/start-client.sh read the same variable."""
     from dotenv import load_dotenv
-    load_dotenv(Path.home() / ".config" / "coding-model-server" / ".env")
+    load_dotenv(os.getenv("CODING_MODEL_ENV_FILE")
+                or Path.home() / ".config" / "coding-model-server" / ".env")
     load_dotenv(REPO / ".env")
 
 
