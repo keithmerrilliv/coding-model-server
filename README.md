@@ -195,6 +195,10 @@ sudo bash scripts/redeploy.sh
 ```
 No reinstall needed — the venv is an editable install, so a restart picks up
 code changes. The script backs up the installed units before overwriting.
+`bash scripts/redeploy.sh --dry-run` shows what it would change first. The
+services keep the account and folder their installed units name, whoever runs
+the script and from whichever checkout; to run them under an account of their
+own, see [docs/SECURITY_MIGRATION.md](docs/SECURITY_MIGRATION.md), section 8.
 
 **This redeploys the Linux server only.** `mac_runner/` deploys on the Mac, by a
 pull there (`scripts/mac_update_runner.sh --execute`), and a server redeploy

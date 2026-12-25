@@ -429,6 +429,94 @@ list.
 
 ---
 
+## 8. Run the services under their own account (Linux server, optional)
+
+Out of the box the four units run as the operator: the account you log in
+with, whose home holds your SSH keys, browser profiles, cloud tokens and every
+other repository. The orchestrator runs model-written tests. They run inside
+bubblewrap (step 3), and the orchestrator unit blocks a short list of
+credential paths, but anything that gets past the sandbox, or runs with it
+switched off, has the operator's whole reach. Under an account of its own the
+file permissions are a second wall: that account owns its deploy copy and its
+state, and can read nothing in your home.
+
+Three things are then separate, and `scripts/redeploy.sh` keeps them apart:
+
+| | Out of the box | With a service account |
+| --- | --- | --- |
+| Operator (runs the script, may restart the units) | you | you |
+| Service account (`User=` of the units) | you | e.g. `coding-server` |
+| Deploy root (`WorkingDirectory=` of the units) | your checkout | a copy, e.g. `/opt/coding-server/app` |
+
+### What the copy needs
+
+The paths below are examples; nothing in the code depends on them.
+
+- **An account with no login and a home outside `/home`:**
+  `sudo useradd --system --user-group --home-dir /opt/coding-server/home --no-create-home --shell /usr/sbin/nologin coding-server`
+- **A deploy copy both accounts can write:** a clone of this repository owned
+  by the service account, with an ACL for the operator (`setfacl -R -m
+  u:youruser:rwX` and the same as a default ACL, `-d`, with one for the
+  service account). The script updates the copy as the operator, so without
+  the ACL it stops with "Could not update".
+- **The mark that makes it a deploy target:**
+  `git -C /opt/coding-server/app config codingmodel.deployTarget true`
+- **Its own venv**, built in the copy as the service account
+  (`venv/bin/pip install -e .`). An editable install points at the checkout it
+  was made in, so the operator's venv cannot be shared.
+- **What git does not carry:** `tools/` (the llama-server build), the built
+  `dashboard/dist`, and both `.env` files, which go to
+  `<service home>/.config/coding-model-server/.env` and `<deploy root>/.env`,
+  mode 600 and owned by the service account.
+- **Every path in `.env` that points into your home:** the models
+  (`CODING_MODEL_MODELS_ROOT`), the delivery keys and `known_hosts`, a Node
+  under `~/.nvm` (`CODING_MODEL_SANDBOX_NODE_ROOT`). Move or copy each
+  somewhere the service account can read.
+- **The state,** moved with the services stopped: `var/` (task database, KV
+  cache, eval runs) and `~/.coding_model_checkpoints`.
+
+### Move the units
+
+Read the change first, then make it. Neither command needs the services
+stopped beforehand; the second restarts them.
+
+```sh
+bash scripts/redeploy.sh --dry-run --service-user coding-server --deploy-root /opt/coding-server/app
+sudo bash scripts/redeploy.sh  --service-user coding-server --deploy-root /opt/coding-server/app
+```
+
+The dry run prints a diff of each unit against what is installed. Every
+`/home/youruser` in a template becomes the service account's home, so the
+orchestrator's `InaccessiblePaths=` now names paths in that home. Your own
+home is protected by its permissions instead: check it is not world-readable
+(`chmod 750 ~`).
+
+### Day to day
+
+Nothing changes in what you type: `sudo bash scripts/redeploy.sh` and
+`bash scripts/redeploy.sh --restart-only`, from your checkout. The installed
+units decide the account and the folder, so neither command moves the
+services back; only the two flags above move them. What does change:
+
+- **Only committed code is deployed.** Both modes check out your checkout's
+  `HEAD` commit in the copy before restarting anything, and say so when you
+  have uncommitted changes they left behind. Before, whatever was in the
+  working tree was live. The unit templates and the polkit rule are still
+  read from your checkout as it stands.
+- **A deploy that cannot land stops before the restart.** Local edits in the
+  copy, a file in the way, or no write access end the run with exit 1 and the
+  services untouched.
+- **Dependencies are yours to install.** The script warns when
+  `pyproject.toml` differs between the two commits and prints the `pip`
+  command for the copy's venv.
+- **The polkit rule names you,** the operator, not the service account.
+
+A second clone or a linked worktree is not a deploy target. Run from one, the
+script restarts the services and says that nothing from that checkout was
+deployed.
+
+---
+
 ## What remains open
 
 - **Shell execution**: `src/coding_model_server/tool_handlers/shell.py` still uses `subprocess.run(..., shell=True)` gated by a regex deny-list. The default is now off (`ALLOW_SHELL_MODE=false`), but turning it on still exposes the class of bypasses called out in the audit. A parsed-allowlist rewrite is the proper fix.

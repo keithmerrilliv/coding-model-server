@@ -20,7 +20,7 @@ Run Python scripts from the repo root with `venv/bin/python scripts/<name>`.
 
 | Script | What it does |
 | --- | --- |
-| `redeploy.sh [--restart-only]` | Syncs the systemd units and restarts the Linux services. `--restart-only` needs no sudo. Deploys nothing to the Mac: see [docs/MAC_RUNNER.md](../docs/MAC_RUNNER.md). |
+| `redeploy.sh [--restart-only] [--dry-run]` | Syncs the systemd units and restarts the Linux services. `--restart-only` needs no sudo. `--dry-run` prints the account, the folder and the unit changes and touches nothing. The installed units decide which account and folder the services keep; `--service-user` and `--deploy-root` move them. When they run from a separate copy marked as a deploy target, both modes first check out this checkout's `HEAD` there ([docs/SECURITY_MIGRATION.md](../docs/SECURITY_MIGRATION.md), section 8). Deploys nothing to the Mac: see [docs/MAC_RUNNER.md](../docs/MAC_RUNNER.md). |
 | `mac_update_runner.sh [--execute]` | Run **on the Mac**, from the runner's checkout: pulls, reclaims leaked tart VMs, restarts the runner. Dry run by default. The other half of every deploy that touches `mac_runner/`. |
 | `reclaim_tart_vms.sh` | Run on the Mac: deletes leaked `coding-model-runner` tart VMs. Called by `mac_update_runner.sh` and the runner itself. |
 | `install_llama_server.sh <build/bin> [--execute]` | Installs a llama.cpp build into `tools/` (which production loads) with a rollback copy: repoints every versioned-library symlink, then checks with `ldd` and a sha that the new libraries are the ones that load, and rolls back by itself if not. Refuses while a model is loaded or a spec is mid-generation. `--rollback` restores the newest backup. Dry run by default. |
