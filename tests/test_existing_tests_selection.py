@@ -22,7 +22,7 @@ import pytest
 
 import coding_model_autonomous.test_runner as tr
 
-SELF = tr._SERVER_REPO_ROOT.name
+SELF = tr.SELF_REPO_NAME
 
 
 def _git(root, *args):
@@ -258,7 +258,7 @@ def test_a_source_file_named_like_a_test_is_not_collected(self_repo, spec_dir, m
     (spec_dir / "src" / "pkg" / "test_runner.py").write_text("from . import sibling\n")
     captured = {}
     with mock.patch.object(tr, "_run_confined", _capture_confined(captured)):
-        tr._run_local_tests(spec_dir, "pytest", 60, repo=self_repo.name)
+        tr._run_local_tests(spec_dir, "pytest", 60, repo=SELF)
     cmd = captured["raw_cmd"]
     ignored = {cmd[i + 1] for i, a in enumerate(cmd) if a == "--ignore"}
     assert str(spec_dir / "src") in ignored
@@ -300,7 +300,7 @@ def test_selected_existing_tests_are_on_the_pytest_command_line(self_repo, spec_
     monkeypatch.setattr(tr, "_SERVER_REPO_ROOT", self_repo)
     captured = {}
     with mock.patch.object(tr, "_run_confined", _capture_confined(captured)):
-        passed, output = tr._run_local_tests(spec_dir, "pytest", 60, repo=self_repo.name)
+        passed, output = tr._run_local_tests(spec_dir, "pytest", 60, repo=SELF)
     overlay_root = spec_dir / tr._REPO_OVERLAY_DIR
     cmd = captured["raw_cmd"]
     assert cmd[-1] == str(overlay_root / "tests" / "test_mod.py")
@@ -331,7 +331,7 @@ def test_no_selection_keeps_the_directory_argument(self_repo, spec_dir, monkeypa
     monkeypatch.setenv(tr.EXISTING_TESTS_MODE_ENV, "off")
     captured = {}
     with mock.patch.object(tr, "_run_confined", _capture_confined(captured)):
-        _, output = tr._run_local_tests(spec_dir, "pytest", 60, repo=self_repo.name)
+        _, output = tr._run_local_tests(spec_dir, "pytest", 60, repo=SELF)
     cmd = captured["raw_cmd"]
     assert cmd[-1] == str(spec_dir) and "--rootdir" not in cmd
     assert captured["extra_env"] == {"PYTHONPATH": str(spec_dir / tr._REPO_OVERLAY_DIR / "src")}

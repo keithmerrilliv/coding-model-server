@@ -678,6 +678,11 @@ def _provision_node_modules(spec_dir: Path) -> tuple[bool, str]:
 
 
 _SERVER_REPO_ROOT = Path(__file__).resolve().parents[2]
+# The name a spec's `test_strategy.repo` and the Mac runner's repos.yml know this
+# repository by. Not the name of the folder the code runs from: the services run
+# from a deployed copy in a folder called `app`, and a self-target spec has to be
+# recognised there too (DEV-1154).
+SELF_REPO_NAME = "coding-model-server"
 
 # DEV-1019: where a jest/vitest run with a `repo` gets the whole repository.
 _NODE_TREE_DIR = "node_tree"
@@ -859,7 +864,7 @@ def _materialize_local_repo_overlay(spec_dir: Path, repo: Optional[str]) -> Opti
     Returns None when the spec doesn't target this repo, or when the repo
     layout is unrecognisable.
     """
-    if not repo or repo != _SERVER_REPO_ROOT.name:
+    if not repo or repo != SELF_REPO_NAME:
         return None
     repo_src = _SERVER_REPO_ROOT / "src"
     if not repo_src.is_dir():
@@ -1875,7 +1880,7 @@ def _run_mac_runner_tests(
 
 def _is_self_target_repo(repo: str) -> bool:
     """True when *repo* names this very repository and it is a git checkout."""
-    return bool(repo) and repo == _SERVER_REPO_ROOT.name and \
+    return bool(repo) and repo == SELF_REPO_NAME and \
         (_SERVER_REPO_ROOT / ".git").exists()
 
 

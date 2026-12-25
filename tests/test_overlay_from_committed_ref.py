@@ -34,7 +34,7 @@ def repo(tmp_path, monkeypatch):
 
 
 def _overlay(root, spec_dir):
-    out = tr._materialize_local_repo_overlay(spec_dir, root.name)
+    out = tr._materialize_local_repo_overlay(spec_dir, tr.SELF_REPO_NAME)
     assert out is not None
     return out
 

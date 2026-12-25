@@ -84,3 +84,45 @@ class TestSelfTargetReadsAreLocal:
         assert calls and calls[0][0].endswith("/v1/read_files")
         assert calls[0][1]["json"] == {"repo": "centipede", "base_ref": "main",
                                        "paths": ["Sources/A.swift"]}
+
+
+class TestSelfTargetIsKnownByNameNotByFolder:
+    """DEV-1154: the services run from a deployed copy in a folder called `app`.
+    A spec names this repository `coding-model-server` wherever the code runs."""
+
+    @pytest.fixture
+    def deployed_copy(self, tmp_path, monkeypatch):
+        root = tmp_path / "app"
+        (root / "src" / "pkg").mkdir(parents=True)
+        (root / "src" / "pkg" / "mod.py").write_text("VALUE = 1\n")
+        _git(root, "init", "-q")
+        _git(root, "-c", "user.email=t@t", "-c", "user.name=t", "add", ".")
+        _git(root, "-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "-m", "one")
+        monkeypatch.setattr(test_runner, "_SERVER_REPO_ROOT", root)
+
+        def never(*a, **k):
+            raise AssertionError("a self-target read must not reach the runner")
+        monkeypatch.setattr(test_runner._SESSION, "post", never)
+        return root
+
+    def test_the_name_is_the_one_specs_use(self):
+        assert test_runner.SELF_REPO_NAME == "coding-model-server"
+
+    def test_a_copy_in_a_folder_of_another_name_is_still_self_target(self, deployed_copy):
+        assert test_runner._is_self_target_repo("coding-model-server")
+
+    def test_the_folders_own_name_is_not_a_repository(self, deployed_copy):
+        assert not test_runner._is_self_target_repo("app")
+
+    def test_reads_come_from_the_deployed_copys_head(self, deployed_copy):
+        files, problems = test_runner.fetch_repo_files(
+            "coding-model-server", ["src/pkg/mod.py"], "HEAD")
+        assert files == [("src/pkg/mod.py", "VALUE = 1\n")]
+        assert problems == []
+
+    def test_the_sandbox_overlay_is_built_from_the_deployed_copy(self, deployed_copy, tmp_path):
+        spec_dir = tmp_path / "spec"
+        spec_dir.mkdir()
+        out = test_runner._materialize_local_repo_overlay(spec_dir, "coding-model-server")
+        assert out is not None and (out / "pkg" / "mod.py").read_text() == "VALUE = 1\n"
+        assert test_runner._materialize_local_repo_overlay(spec_dir, "app") is None

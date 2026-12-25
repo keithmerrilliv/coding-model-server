@@ -129,7 +129,7 @@ def test_materialize_committed_clean_tree(repo):
     root, spec_dir = repo
     sha = head(root)
 
-    result = tr._materialize_local_repo_overlay(spec_dir, root.name)
+    result = tr._materialize_local_repo_overlay(spec_dir, tr.SELF_REPO_NAME)
     assert result is not None
 
     overlay_root = spec_dir / tr._REPO_OVERLAY_DIR
@@ -146,7 +146,7 @@ def test_materialize_with_uncommitted_edit(repo):
     (root / "src" / "pkg" / "mod.py").write_text("B\n")
     sha = head(root)
 
-    result = tr._materialize_local_repo_overlay(spec_dir, root.name)
+    result = tr._materialize_local_repo_overlay(spec_dir, tr.SELF_REPO_NAME)
     assert result is not None
 
     overlay_root = spec_dir / tr._REPO_OVERLAY_DIR
@@ -164,7 +164,7 @@ def test_working_tree_branch(repo, monkeypatch):
     root, spec_dir = repo
     monkeypatch.setenv("AUTONOMOUS_OVERLAY_FROM_WORKING_TREE", "1")
 
-    result = tr._materialize_local_repo_overlay(spec_dir, root.name)
+    result = tr._materialize_local_repo_overlay(spec_dir, tr.SELF_REPO_NAME)
     assert result is not None
 
     overlay_root = spec_dir / tr._REPO_OVERLAY_DIR
@@ -182,7 +182,7 @@ def test_fallback_non_git_directory(tmp_path, monkeypatch):
     (ng / "src" / "pkg" / "mod.py").touch()
 
     with mock.patch.object(tr, "_SERVER_REPO_ROOT", ng):
-        result = tr._materialize_local_repo_overlay(tmp_path / "spec", ng.name)
+        result = tr._materialize_local_repo_overlay(tmp_path / "spec", tr.SELF_REPO_NAME)
     assert result is not None
 
     overlay_root = tmp_path / "spec" / tr._REPO_OVERLAY_DIR
@@ -209,7 +209,7 @@ def test_run_local_tests_two_headers(repo, monkeypatch):
         return (True, "1 passed in 0.01s\n")
 
     with mock.patch.object(tr, "_run_confined", fake):
-        passed, output = tr._run_local_tests(spec_dir, "pytest", 60, repo=root.name)
+        passed, output = tr._run_local_tests(spec_dir, "pytest", 60, repo=tr.SELF_REPO_NAME)
 
     lines = output.splitlines()
     assert passed is True
@@ -238,7 +238,7 @@ def test_run_local_tests_imports_mode_with_committed_test(repo, monkeypatch):
         return (True, "1 passed in 0.01s\n")
 
     with mock.patch.object(tr, "_run_confined", fake):
-        passed, output = tr._run_local_tests(spec_dir, "pytest", 60, repo=root.name)
+        passed, output = tr._run_local_tests(spec_dir, "pytest", 60, repo=tr.SELF_REPO_NAME)
 
     lines = output.splitlines()
     assert passed is True
