@@ -210,6 +210,31 @@ def test_the_plans_own_team_comes_before_the_runners(monkeypatch):
     assert resolved["development_team"] == OTHER
 
 
+@pytest.mark.parametrize("plans", [
+    [],                                  # no certificate of the plan's team
+    [_identity(C, OTHER, -1)],           # expired
+    [_identity(C, None, None)],          # there, but it cannot be read
+], ids=["absent", "expired", "unread"])
+def test_a_plans_team_that_cannot_sign_gives_way_to_the_runners(monkeypatch, caplog, plans):
+    # The runner's certificate is the one known to work: a wrong team in a
+    # plan does not cost the run its signature.
+    _keychain(monkeypatch, plans + [_identity(A, TEAM, 20), _identity(B, TEAM, 340)])
+    with caplog.at_level(logging.WARNING):
+        resolved = env.resolve_environment({"scheme": "App", "development_team": OTHER},
+                                           team=TEAM)
+    assert resolved["signing_identity"] == B
+    assert resolved["development_team"] == TEAM
+    assert any(OTHER in m and TEAM in m for m in caplog.messages)
+
+
+def test_a_plans_team_that_cannot_sign_is_ad_hoc_when_the_runner_has_nothing_either(monkeypatch):
+    _keychain(monkeypatch, [_identity(D, "THIRDTEAM0", 300)])
+    for team in (TEAM, OTHER, None):
+        resolved = env.resolve_environment({"scheme": "App", "development_team": OTHER},
+                                           team=team)
+        assert resolved["signing_identity"] == "-"
+
+
 def test_no_certificate_for_the_team_falls_back_to_ad_hoc(monkeypatch):
     _keychain(monkeypatch, [_identity(C, OTHER, 900)])
     resolved = env.resolve_environment({"scheme": "App"}, team=TEAM)
@@ -252,6 +277,12 @@ def test_xcodebuild_is_told_the_ou(monkeypatch):
     assert f"DEVELOPMENT_TEAM={TEAM}" in cmd
     assert f"CODE_SIGN_IDENTITY={A}" in cmd
     assert f"DEVELOPMENT_TEAM={SUFFIX}" not in cmd
+
+    # The same command for a plan whose team has no certificate here.
+    resolved = env.resolve_environment({"scheme": "App", "development_team": OTHER}, team=TEAM)
+    cmd = frameworks.build_cmd("xcodebuild_test", Path("/w"), Path("/dd"), **resolved)
+    assert f"DEVELOPMENT_TEAM={TEAM}" in cmd and f"DEVELOPMENT_TEAM={OTHER}" not in cmd
+    assert f"CODE_SIGN_IDENTITY={A}" in cmd
 
 
 # ── the expiry watch reads the same certificates ────────────────────────────
