@@ -203,11 +203,14 @@ def resolve_environment(opts: dict, *, team: Optional[str] = None) -> dict:
     """Overlay discovered signing/destination onto a run's options.
 
     Explicit values from the plan always win: if the spec pinned a
-    destination id or named an identity, that intent is respected.
+    destination id or named an identity, that intent is respected. The one
+    exception is a ``development_team`` this Mac cannot sign for.
 
     ``team`` is the runner's configured signing team. The certificate is
     chosen for the plan's own ``development_team`` when it names one, and for
-    ``team`` otherwise.
+    ``team`` otherwise. A plan's team with no usable certificate here gives
+    way to ``team``: a wrong team in a plan must not cost the run the
+    certificate that is known to work.
     """
     resolved = dict(opts)
 
@@ -242,6 +245,13 @@ def resolve_environment(opts: dict, *, team: Optional[str] = None) -> dict:
     wanted = resolved.get("development_team") or team
     if wanted:
         identity, cert_team = find_signing_identity(prefer_hash=True, team=wanted)
+        if identity == "-" and team and team != wanted:
+            identity, cert_team = find_signing_identity(prefer_hash=True, team=team)
+            if identity != "-":
+                logger.warning("the plan's team %s has no usable certificate on this "
+                               "Mac: signing for the runner's team %s", wanted, team)
+                # The certificate and DEVELOPMENT_TEAM have to agree.
+                resolved["development_team"] = cert_team
     else:
         identity, cert_team = find_signing_identity(prefer_hash=True)
     resolved["signing_identity"] = identity

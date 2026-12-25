@@ -132,9 +132,9 @@ class Config:
 
     # The runner's signing team: the certificate subject's OU, e.g. SX493JL6TF
     # for Electric Sheep. Its certificate is the one watched for expiry
-    # (DEV-977) and the one a Mac-destination build is signed with unless the
-    # plan names a team of its own (DEV-1023). Empty: the latest-expiring
-    # code-signing identity of any team, for both.
+    # (DEV-977) and the one a Mac-destination build is signed with, unless the
+    # plan names a team of its own that has a certificate here (DEV-1023).
+    # Empty: the latest-expiring code-signing identity of any team, for both.
     SIGNING_TEAM = os.getenv("CODING_MODEL_RUNNER_SIGNING_TEAM", "")
 
     @classmethod
