@@ -22,6 +22,18 @@ elif [ -f .env ]; then
     set +a
 fi
 
+# The server's unit loads both files, so the admin key may sit in the one not
+# loaded above; without it every request is refused with a 401. Take that one
+# value and nothing else: the repo's .env also carries other API keys and
+# switches such as ALLOW_SHELL_MODE, which would change what the agent may run.
+if [ -z "${ADMIN_API_KEY:-}" ] && [ -r .env ]; then
+    ADMIN_API_KEY="$(set +e; . ./.env >/dev/null 2>&1; printf '%s' "${ADMIN_API_KEY:-}")"
+    export ADMIN_API_KEY
+fi
+if [ -z "${ADMIN_API_KEY:-}" ]; then
+    echo "Warning: no ADMIN_API_KEY in $ENV_FILE or $PWD/.env. A server that has one refuses every request (401)." >&2
+fi
+
 # Detect OS and set Python executable
 if [[ "$OSTYPE" == "darwin"* ]]; then
     # macOS
