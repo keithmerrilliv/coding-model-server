@@ -163,7 +163,7 @@ def handle_user_command(user_input, history, model, agent_theme):  # noqa: C901
         return True, model
 
     # ── Agent switch ──────────────────────────────────────────────────────
-    if user_input.lower().startswith('/agent '):
+    if user_input.lower() == '/agent' or user_input.lower().startswith('/agent '):
         parts = user_input.split(' ', 1)
         if len(parts) < 2 or not parts[1].strip():
             print_colored("Usage: /agent <name>", COLORS['FAIL'])
