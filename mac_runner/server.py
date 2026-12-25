@@ -638,7 +638,7 @@ def _run_tests(req: RunTestsRequest) -> RunTestsResponse:
     # guest signs ad-hoc so there is no identity to discover (DEV-421).
     device: Optional[str] = None
     if req.framework == "xcodebuild_test" and not use_vm:
-        opts = resolve_environment(opts)
+        opts = resolve_environment(opts, team=Config.SIGNING_TEAM or None)
         if device := opts.pop("destination_device", None):
             logger.info("testing on attached device %s (%s)",
                         device, opts.get("destination"))

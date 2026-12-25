@@ -31,10 +31,10 @@ _IDENTITY_PREFERENCE = (
     "Apple Distribution",
 )
 
-# "  1) A1B2C3 "Apple Development: Keith Merrill (TEAMID)""
+# "  1) <SHA-1> "Apple Development: Keith Merrill (XXXXXXXXXX)"". The bracketed
+# suffix is a per-certificate ID, not the team: the team is the certificate
+# subject's OU (_cert_fields).
 _IDENTITY_RE = re.compile(r'^\s*\d+\)\s+([0-9A-F]{40})\s+"(.+)"\s*$', re.M)
-# Trailing "(TEAMID)" inside the identity's common name.
-_TEAM_RE = re.compile(r"\(([A-Z0-9]{10})\)\s*$")
 
 
 def _run(cmd: list[str]) -> Optional[str]:
@@ -49,7 +49,8 @@ def _run(cmd: list[str]) -> Optional[str]:
     return (r.stdout or "") + (r.stderr or "")
 
 
-def find_signing_identity(*, prefer_hash: bool = True) -> tuple[str, Optional[str]]:
+def find_signing_identity(*, prefer_hash: bool = True, team: Optional[str] = None,
+                          now: Optional[datetime] = None) -> tuple[str, Optional[str]]:
     """Return (identity, team) to hand xcodebuild.
 
     With prefer_hash (the default, for CODE_SIGN_STYLE=Manual) the certificate's
@@ -65,54 +66,70 @@ def find_signing_identity(*, prefer_hash: bool = True) -> tuple[str, Optional[st
     nothing left to resolve. Automatic style wants the generic name instead,
     because Xcode picks the certificate itself.
 
-    Falls back to ("-", None) — ad-hoc — when the Mac holds no usable
-    certificate. Ad-hoc still satisfies the Apple Silicon kernel, so a build
-    runs either way; a real identity additionally allows device install.
+    The team returned is the certificate subject's OU. The "(XXXXXXXXXX)" that
+    ends the common name is a per-certificate ID: handed to xcodebuild as
+    DEVELOPMENT_TEAM it names a team no account has. When the certificate
+    cannot be read the team is None, never that suffix.
+
+    With ``team`` given, only that team's identities are candidates. Among the
+    candidates the certificate type decides first (_IDENTITY_PREFERENCE), then
+    the latest notAfter, so a renewed certificate is used in place of the one
+    it replaces whatever order the keychain lists them in.
+
+    Falls back to ("-", None), ad-hoc, when the Mac holds no usable
+    certificate (for ``team``, when given). Ad-hoc still satisfies the Apple
+    Silicon kernel, so a build runs either way; a real identity additionally
+    allows device install.
     """
     out = _run(["security", "find-identity", "-v", "-p", "codesigning"])
     if not out:
         return "-", None
 
-    found = _IDENTITY_RE.findall(out)
+    # SHA-1 -> name, in keychain order. An identity that two keychains hold is
+    # listed twice; it is one candidate.
+    found = dict(_IDENTITY_RE.findall(out))
     if not found:
-        logger.info("no code-signing identity in keychain — ad-hoc signing")
+        logger.info("no code-signing identity in keychain: ad-hoc signing")
         return "-", None
 
+    certs = _certificate_fields(set(found)) or {}
+    now = now or datetime.now(timezone.utc)
+    candidates = []
+    for order, (sha, name) in enumerate(found.items()):
+        not_after, ou = certs.get(sha, (None, None))
+        if not_after is not None and not_after <= now:
+            continue
+        if team and ou != team:
+            continue
+        rank = next((i for i, wanted in enumerate(_IDENTITY_PREFERENCE)
+                     if name.startswith(wanted)), len(_IDENTITY_PREFERENCE))
+        # Latest notAfter first; a certificate that could not be read goes last.
+        age = -not_after.timestamp() if not_after is not None else float("inf")
+        candidates.append((rank, age, order, sha, name, ou))
+    if not candidates:
+        if team:
+            logger.warning("no valid code-signing identity for team %s in the "
+                           "keychain: ad-hoc signing", team)
+        else:
+            logger.info("no usable code-signing identity in keychain: ad-hoc signing")
+        return "-", None
+    _rank, _age, _order, sha, name, ou = min(candidates)
+
     if prefer_hash:
-        for wanted in _IDENTITY_PREFERENCE:
-            for sha, name in found:
-                if name.startswith(wanted):
-                    team = m.group(1) if (m := _TEAM_RE.search(name)) else None
-                    logger.info("using certificate %s (%s, team=%s)",
-                                sha, name, team)
-                    return sha, team
-        sha, name = found[0]
-        team = m.group(1) if (m := _TEAM_RE.search(name)) else None
-        logger.info("using certificate %s (%s, team=%s)", sha, name, team)
-        return sha, team
+        logger.info("using certificate %s (%s, team=%s)", sha, name, ou)
+        return sha, ou
 
-    for wanted in _IDENTITY_PREFERENCE:
-        for _sha, name in found:
-            if name.startswith(wanted):
-                team = m.group(1) if (m := _TEAM_RE.search(name)) else None
-                # Return the GENERIC name ("Apple Development"), not the
-                # fully-qualified common name. Xcode projects default to
-                # automatic signing, and handing xcodebuild a specific
-                # certificate fails every target in the graph with
-                # "<target> has conflicting provisioning settings. <target> is
-                # automatically signed, but code signing identity ... has been
-                # manually specified" — including every SwiftPM dependency.
-                # The generic form is what automatic signing expects.
-                logger.info("using signing identity %r (from %r, team=%s)",
-                            wanted, name, team)
-                return wanted, team
-
-    name = found[0][1]
-    team = m.group(1) if (m := _TEAM_RE.search(name)) else None
-    generic = name.split(":", 1)[0].strip() or name
-    logger.info("using signing identity %r (from %r, team=%s)",
-                generic, name, team)
-    return generic, team
+    # Return the GENERIC name ("Apple Development"), not the fully-qualified
+    # common name. Xcode projects default to automatic signing, and handing
+    # xcodebuild a specific certificate fails every target in the graph with
+    # "<target> has conflicting provisioning settings. <target> is
+    # automatically signed, but code signing identity ... has been manually
+    # specified" — including every SwiftPM dependency. The generic form is what
+    # automatic signing expects.
+    generic = next((wanted for wanted in _IDENTITY_PREFERENCE if name.startswith(wanted)),
+                   name.split(":", 1)[0].strip() or name)
+    logger.info("using signing identity %r (from %r, team=%s)", generic, name, ou)
+    return generic, ou
 
 
 # "Keith's Vision Pro (2.0) (00008112-001A2B3C0123456E)" under "== Devices =="
@@ -182,11 +199,15 @@ def find_attached_device(destination: str) -> Optional[tuple[str, str, str]]:
     return None
 
 
-def resolve_environment(opts: dict) -> dict:
+def resolve_environment(opts: dict, *, team: Optional[str] = None) -> dict:
     """Overlay discovered signing/destination onto a run's options.
 
     Explicit values from the plan always win: if the spec pinned a
     destination id or named an identity, that intent is respected.
+
+    ``team`` is the runner's configured signing team. The certificate is
+    chosen for the plan's own ``development_team`` when it names one, and for
+    ``team`` otherwise.
     """
     resolved = dict(opts)
 
@@ -215,12 +236,19 @@ def resolve_environment(opts: dict) -> dict:
         return resolved
 
     # Manual style takes the SHA-1: an exact certificate, no name resolution.
-    identity, team = find_signing_identity(prefer_hash=True)
+    # The certificate has to belong to the team xcodebuild is told to sign
+    # for: the plan's when it names one, otherwise the runner's. With neither,
+    # any team's certificate will do and its own team is the one passed on.
+    wanted = resolved.get("development_team") or team
+    if wanted:
+        identity, cert_team = find_signing_identity(prefer_hash=True, team=wanted)
+    else:
+        identity, cert_team = find_signing_identity(prefer_hash=True)
     resolved["signing_identity"] = identity
     # Manual signing needs a team: omitting it fails every target with
     # "Signing for <target> requires a development team."
-    if team and not resolved.get("development_team"):
-        resolved["development_team"] = team
+    if cert_team and not resolved.get("development_team"):
+        resolved["development_team"] = cert_team
 
     # MANUAL style with the real certificate. Both other options put UI on
     # the runner's screen, which defeats a headless runner:
@@ -283,6 +311,23 @@ def _cert_fields(pem: str) -> "tuple[datetime | None, str | None]":
     return not_after, ou
 
 
+def _certificate_fields(shas: "set[str]", keychain: "str | None" = None
+                        ) -> "dict[str, tuple[datetime | None, str | None]] | None":
+    """{SHA-1: (notAfter, subject OU)} for the certificates named in ``shas``,
+    or None when the keychain could not be read. ``shas`` are identities: a CA
+    or intermediate certificate has no private key and is left out by not
+    being named."""
+    where = [keychain] if keychain else []
+    pems = _run(["security", "find-certificate", "-a", "-Z", "-p", *where])
+    if pems is None:
+        return None
+    fields: "dict[str, tuple[datetime | None, str | None]]" = {}
+    for sha, pem in _PEM_BLOCK_RE.findall(pems):
+        if sha in shas and sha not in fields:
+            fields[sha] = _cert_fields(pem)
+    return fields
+
+
 def signing_certificate_status(team: "str | None" = None,
                                keychain: "str | None" = None,
                                now: "datetime | None" = None) -> dict:
@@ -297,15 +342,12 @@ def signing_certificate_status(team: "str | None" = None,
     now = now or datetime.now(timezone.utc)
     where = [keychain] if keychain else []
     listing = _run(["security", "find-identity", "-p", "codesigning", *where])
-    pems = _run(["security", "find-certificate", "-a", "-Z", "-p", *where])
-    if listing is None or pems is None:
+    certs = (None if listing is None else
+             _certificate_fields(set(_ANY_IDENTITY_RE.findall(listing)), keychain))
+    if certs is None:
         return {"state": "unknown", "team": team}
-    identities = set(_ANY_IDENTITY_RE.findall(listing))
     best: "tuple[datetime, str] | None" = None
-    for sha, pem in _PEM_BLOCK_RE.findall(pems):
-        if sha not in identities:
-            continue  # CA and intermediate certificates have no private key
-        not_after, ou = _cert_fields(pem)
+    for sha, (not_after, ou) in certs.items():
         if not_after is None or (team and ou != team):
             continue
         if best is None or not_after > best[0]:
