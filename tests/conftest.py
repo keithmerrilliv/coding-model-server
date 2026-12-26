@@ -100,7 +100,26 @@ socket.socket.connect = _guarded_connect
 # live database outright. Like the socket guard it records the attempt and
 # fails the test at teardown, because the store's one known caller in a test
 # (/health) swallows every exception it raises.
-_LIVE_DB_DIR = os.path.realpath(os.path.join(_ROOT, "var", "tasks_db"))
+#
+# The live database is in the folder the orchestrator runs from: this checkout
+# out of the box, a deployed copy elsewhere when the services have an account of
+# their own. The installed unit says which.
+_ORCHESTRATOR_UNIT = "/etc/systemd/system/coding-model-orchestrator.service"
+
+
+def _live_db_dirs(unit: str = _ORCHESTRATOR_UNIT) -> tuple[str, ...]:
+    roots = [_ROOT]
+    try:
+        with open(unit, encoding="utf-8") as fh:
+            roots += [line.split("=", 1)[1].strip() for line in fh
+                      if line.startswith("WorkingDirectory=/")]
+    except OSError:
+        pass  # not installed here: a Mac, CI
+    return tuple(dict.fromkeys(
+        os.path.realpath(os.path.join(root, "var", "tasks_db")) for root in roots))
+
+
+_LIVE_DB_DIRS = _live_db_dirs()
 _live_db_opens: list = []
 _real_sqlite_connect = sqlite3.connect
 
@@ -122,7 +141,8 @@ def _sqlite_target(database) -> str:
 
 def _guarded_sqlite_connect(database, *args, **kwargs):
     target = _sqlite_target(database)
-    if target == _LIVE_DB_DIR or target.startswith(_LIVE_DB_DIR + os.sep):
+    if any(target == live or target.startswith(live + os.sep)
+           for live in _LIVE_DB_DIRS):
         _live_db_opens.append(target)
         raise LiveServiceBlocked(
             f"tests must not open the live task database at {target}")
@@ -157,6 +177,12 @@ def _no_implementer_pin(monkeypatch):
     rotation test failed. Tests start unpinned; a test of the pin sets it."""
     from coding_model_autonomous import retry_policy
     monkeypatch.setattr(retry_policy, "IMPLEMENTER_PIN", "")
+
+
+@pytest.fixture
+def live_db_dirs():
+    """What the guard protects: a function of the orchestrator's unit file."""
+    return _live_db_dirs
 
 
 @pytest.fixture

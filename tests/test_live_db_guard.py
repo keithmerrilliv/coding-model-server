@@ -1,8 +1,9 @@
 """DEV-914: the suite never opens the live task database.
 
 tests/conftest.py pins Database()'s default paths to a scratch directory and
-fails any test that connects to a file under var/tasks_db. These prove both
-halves, and that the db fixture and in-memory databases stay untouched.
+fails any test that connects to a file under var/tasks_db, here or in the
+folder the installed orchestrator runs from. These prove both halves, and that
+the db fixture and in-memory databases stay untouched.
 """
 import os
 import sqlite3
@@ -66,3 +67,16 @@ def test_an_in_memory_database_is_not_blocked(live_db_opens):
     finally:
         conn.close()
     assert live_db_opens == []
+
+
+def test_a_deployed_copy_is_guarded_too(tmp_path, live_db_dirs):
+    """Services with an account of their own keep the live database in their
+    deploy root, which the checkout's own path says nothing about."""
+    unit = tmp_path / "orchestrator.service"
+    unit.write_text("[Service]\nUser=svc\nWorkingDirectory=/srv/deploy/app\n")
+    assert live_db_dirs(str(unit)) == (
+        os.path.realpath(LIVE), os.path.realpath("/srv/deploy/app/var/tasks_db"))
+
+
+def test_without_an_installed_unit_the_checkout_is_guarded(tmp_path, live_db_dirs):
+    assert live_db_dirs(str(tmp_path / "none.service")) == (os.path.realpath(LIVE),)
