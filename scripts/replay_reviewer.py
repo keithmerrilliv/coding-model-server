@@ -208,7 +208,7 @@ GIT_DIRS = {
     "michi-kumamoto": Path("/srv/git/michi-kumamoto.git"),
     "electric-sheep": _HOME / "Dev/ElectricSheep",
     "centipede": _HOME / "Dev/Centipede",
-    "jira-flexible-calendar": _HOME / "Dev/jira-flexible-calendar",
+    "jira-flexible-calendar": _HOME / "Dev/archive/jira-flexible-calendar",
     "keithmerrill-com": _HOME / "Dev/keithmerrill.com",
 }
 
