@@ -462,7 +462,8 @@ The paths below are examples; nothing in the code depends on them.
 - **The mark that makes it a deploy target:**
   `git -C /opt/coding-server/app config codingmodel.deployTarget true`
 - **Its own venv**, built in the copy as the service account
-  (`venv/bin/pip install -e .`). An editable install points at the checkout it
+  (`venv/bin/pip install -e ".[dev]"`: the orchestrator runs Python specs'
+  tests with this venv's pytest). An editable install points at the checkout it
   was made in, so the operator's venv cannot be shared.
 - **What git does not carry:** `tools/` (the llama-server build), the built
   `dashboard/dist`, and both `.env` files, which go to
