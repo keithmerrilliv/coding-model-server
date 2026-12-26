@@ -48,11 +48,16 @@ client = [
 scripts = [
     "huggingface-hub>=1.4.0",
 ]
+# Also needed wherever the orchestrator runs: it checks a Python spec with ruff
+# and runs the spec's tests with pytest from its own venv, and those tests see
+# no other packages.
 dev = [
     "pytest>=8.0",
     "pytest-xdist>=3.6",
     "ruff>=0.14",
     "mypy>=1.11",
+    # Nothing here imports it: the video-pipeline specs' tests do.
+    "numpy>=2.0",
 ]
 
 [project.scripts]
