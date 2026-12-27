@@ -54,6 +54,9 @@ from unittest import mock
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO / "src"))
 
+# What specs call this repository (`test_runner.SELF_REPO_NAME`, which cannot be imported
+# before load_env). Not the folder's name: a deployment's folder is called `app` (DEV-1196).
+SELF_REPO = "coding-model-server"
 ARCHIVE_DB = REPO / "var" / "tasks_db" / "tasks.sqlite"
 ARCHIVE_SPECS = REPO / "var" / "tasks_db" / "specs"
 # The allocation baseline: every arm's prompt is budgeted against this window.
@@ -61,6 +64,17 @@ BUDGET_AGENT = "synthesizer"
 MAC_FRAMEWORKS = ("swift_test", "xcodebuild_test")
 
 logger = logging.getLogger("replay_synthesis")
+
+
+def trust_repo() -> None:
+    """Let git read REPO when another account owns it, for this process and what it starts.
+
+    A deployment belongs to the services' account and an operator runs the replays; git
+    refuses such a folder, and every pinned commit came back as none (DEV-1196)."""
+    count = int(os.environ.get("GIT_CONFIG_COUNT", "0"))
+    os.environ[f"GIT_CONFIG_KEY_{count}"] = "safe.directory"
+    os.environ[f"GIT_CONFIG_VALUE_{count}"] = str(REPO)
+    os.environ["GIT_CONFIG_COUNT"] = str(count + 1)
 
 
 def load_env() -> None:
@@ -72,6 +86,7 @@ def load_env() -> None:
     CODING_MODEL_ENV_FILE names the config file when it is not in the home of
     whoever runs this: services under an account of their own keep it in that
     account's home. bin/start.sh and bin/start-client.sh read the same variable."""
+    trust_repo()
     from dotenv import load_dotenv
     load_dotenv(os.getenv("CODING_MODEL_ENV_FILE")
                 or Path.home() / ".config" / "coding-model-server" / ".env")
@@ -260,7 +275,7 @@ def pinned_ref(framework: str, repo: str | None, context_json: Path,
     if framework in MAC_FRAMEWORKS:
         data = json.loads(context_json.read_text()) if context_json.is_file() else {}
         return ((data.get("ref_state") or {}).get("local_sha")) or None
-    if repo != REPO.name:
+    if repo != SELF_REPO:
         return None
     out = subprocess.run(
         ["git", "-C", str(REPO), "rev-list", "-1", f"--before={started_at}", "main"],
@@ -355,7 +370,7 @@ def replay(syn: Synthesis, agent: str, scratch: Path, *,
         framework_opts = {k: v for k, v in ts.items()
                           if k not in ("framework", "required")}
         repo = framework_opts.get("repo")
-        overlays_repo = repo == REPO.name and framework not in MAC_FRAMEWORKS
+        overlays_repo = repo == SELF_REPO and framework not in MAC_FRAMEWORKS
         ref = pinned_ref(framework, repo, spec_dir / "context.json", syn.started_at)
         row.update(framework=framework, repo=repo, pinned_ref=ref)
         if not prompt_only and ref is None and (framework in MAC_FRAMEWORKS

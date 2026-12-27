@@ -162,9 +162,9 @@ def test_a_path_the_archive_lacks_is_read_at_the_pinned_commit(tmp_path):
     ctx.write_text(json.dumps({"editable": {"a.py": "archived"}, "protected": {},
                                "omitted": [{"path": "gone.py", "reason": "unreadable then"}]}))
     fetch = replay_implementer.faithful_fetch(
-        ctx, framework="pytest", repo=REPO.name, ref=ref,
+        ctx, framework="pytest", repo="coding-model-server", ref=ref,
         real_fetch=lambda *a, **k: (_ for _ in ()).throw(AssertionError("no runner")))
-    files, problems = fetch(REPO.name, ["a.py", "pyproject.toml", "gone.py", "nope.py"])
+    files, problems = fetch("coding-model-server", ["a.py", "pyproject.toml", "gone.py", "nope.py"])
     got = dict(files)
     assert got["a.py"] == "archived"                       # the archive wins
     assert "[project]" in got["pyproject.toml"]            # read at the pinned commit

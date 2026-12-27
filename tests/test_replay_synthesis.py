@@ -213,7 +213,7 @@ def test_a_self_target_overlay_is_the_pinned_commit_both_halves(archive, tmp_pat
     cannot stand in for it."""
     caplog.set_level(logging.INFO, logger="replay_synthesis")
     root, spec_id = archive
-    repo = tmp_path / rs.REPO.name
+    repo = tmp_path / "app"      # as a deployment's folder is called (DEV-1196)
     (repo / "src" / "pkg").mkdir(parents=True)
     (repo / "tests").mkdir()
     subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
@@ -227,7 +227,7 @@ def test_a_self_target_overlay_is_the_pinned_commit_both_halves(archive, tmp_pat
     # The daemon reads the plan from the spec row, not from plan.yaml.
     conn = sqlite3.connect(root / "tasks.sqlite")
     conn.execute("UPDATE specs SET normalized_yaml=? WHERE id=?",
-                 (PLAN + f"  repo: {repo.name}\n", spec_id))
+                 (PLAN + f"  repo: {rs.SELF_REPO}\n", spec_id))
     conn.commit()
     conn.close()
     seen = {}
@@ -307,3 +307,18 @@ def test_load_env_reads_the_named_config_file_first(tmp_path, monkeypatch, named
         config = tmp_path / "home" / ".config" / "coding-model-server" / ".env"
     rs.load_env()
     assert read == [config, rs.REPO / ".env"]
+
+
+def test_this_repository_is_known_by_its_name_not_by_its_folder():
+    from coding_model_autonomous import test_runner
+    assert rs.SELF_REPO == test_runner.SELF_REPO_NAME
+
+
+def test_git_is_told_to_trust_the_repository_and_nothing_else(monkeypatch):
+    for key in ("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"):
+        monkeypatch.setenv(key, "0")      # so that monkeypatch puts back what was there
+        monkeypatch.delenv(key)
+    rs.trust_repo()
+    out = subprocess.run(["git", "config", "--get-all", "safe.directory"], capture_output=True, text=True)
+    assert str(rs.REPO) in out.stdout.split()
+    assert "*" not in out.stdout.split()
