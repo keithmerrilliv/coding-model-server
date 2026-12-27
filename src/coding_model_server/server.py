@@ -293,6 +293,13 @@ app.include_router(chat.router)
 # Entrypoint
 # ============================================================================
 
+# How long an idle connection is kept open. A client told to come back in N seconds
+# reuses its connection then, so this must be longer than any wait the orchestrator
+# honours (60 s, `_http.MAX_RETRY_AFTER_S`). uvicorn's default is 5 s, the same as the
+# busy-swap Retry-After: the server hung up at the moment the client posted, and a spec
+# waiting for the model was counted as failing (DEV-1184).
+KEEP_ALIVE_S = 75
+
 if __name__ == "__main__":
     import sys
     import uvicorn
@@ -321,5 +328,6 @@ if __name__ == "__main__":
         port=Config.PORT,
         log_level="info",
         reload=False,
-        loop="asyncio"  # Force standard asyncio loop for stability
+        loop="asyncio",  # Force standard asyncio loop for stability
+        timeout_keep_alive=KEEP_ALIVE_S,
     )

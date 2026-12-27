@@ -70,6 +70,11 @@ _BACKOFFS = (10.0, 30.0, 60.0)
 _BUSY_WAIT_CAP = float(os.getenv("AUTONOMOUS_BUSY_WAIT_CAP", "0")) or None
 
 
+# The longest Retry-After that is honoured. The server keeps an idle connection longer
+# than this (`server.KEEP_ALIVE_S`), so that a wait never outlives it (DEV-1184).
+MAX_RETRY_AFTER_S = 60.0
+
+
 def is_reasoning_only(resp) -> bool:
     """A 502 from DEV-617's guard: tokens spent, nothing visible (DEV-760).
 
@@ -159,7 +164,7 @@ def post_chat_completion(model, messages, *, timeout, retry_5xx=False,
         wait_s = None
         if retry_after:
             try:
-                wait_s = min(max(float(retry_after), 1.0), 60.0)
+                wait_s = min(max(float(retry_after), 1.0), MAX_RETRY_AFTER_S)
             except (TypeError, ValueError):
                 wait_s = None  # non-numeric header — keep the schedule delay
 
