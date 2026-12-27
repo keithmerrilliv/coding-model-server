@@ -87,7 +87,7 @@ def faithful_fetch(context_json: Path, *, framework: str, repo: str | None,
         kept = [p for p in problems if not p.endswith("not found in the archive")]
         if not missing or ref is None:
             return files, problems
-        if repo == REPO.name and framework not in rs.MAC_FRAMEWORKS:
+        if repo == rs.SELF_REPO and framework not in rs.MAC_FRAMEWORKS:
             import subprocess
             for path in missing:
                 out = subprocess.run(["git", "-C", str(REPO), "show", f"{ref}:{path}"],
@@ -221,7 +221,7 @@ def _replay_once(case: dict, agent: str, scratch: Path, *, archive_db: Path = AR
         ts = core._load_plan(spec).get("test_strategy")
         ts = ts if isinstance(ts, dict) else {}
         framework, repo = ts.get("framework", "pytest"), ts.get("repo")
-        overlays_repo = repo == REPO.name and framework not in rs.MAC_FRAMEWORKS
+        overlays_repo = repo == rs.SELF_REPO and framework not in rs.MAC_FRAMEWORKS
         ref = rs.pinned_ref(framework, repo, spec_dir / "context.json", case["cutoff"])
         row.update(framework=framework, repo=repo, pinned_ref=ref)
         if ref is None and (framework in rs.MAC_FRAMEWORKS or overlays_repo):
