@@ -159,7 +159,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("-a", "--agent", action="append", required=True)
     ap.add_argument("--runs", type=int, default=3)
-    ap.add_argument("--kind", action="append", choices=("near_miss", "done_first"))
+    ap.add_argument("--kind", action="append", choices=("near_miss", "done_first", "retry"))
     ap.add_argument("--golden", type=Path, default=ri.GOLDEN)
     ap.add_argument("--out", type=Path,
                     default=REPO / "var" / "eval_runs" / "golden_v1.jsonl")

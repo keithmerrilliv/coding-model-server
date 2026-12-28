@@ -512,3 +512,25 @@ def test_a_set_is_frozen_from_a_list_of_kept_cases():
         golden_select.chosen([cand], [{"case": "s2:r0"}])
     with pytest.raises(SystemExit, match="twice"):
         golden_select.chosen([cand], [{"case": "s1:r0"}] * 2)
+
+
+def test_a_delivered_specs_retries_are_candidates_once_each(tmp_path, monkeypatch):
+    import sqlite3
+    monkeypatch.setattr(golden_select, "REPO", tmp_path)
+    monkeypatch.setattr(golden_select, "ARCHIVE_SPECS", tmp_path / "specs")
+    for r in (0, 1):
+        (tmp_path / "specs" / "s1" / "retry_history" / f"retry_{r}").mkdir(parents=True)
+    (tmp_path / "specs" / "s1" / "plan.yaml").write_text(
+        "test_strategy: {framework: pytest, repo: r}\n")
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE TABLE specs (id, status, created_at)")
+    conn.execute("CREATE TABLE events (spec_id, kind, created_at, task_id, payload_json)")
+    conn.execute("CREATE TABLE review_gates (created_at, status, reviewer_notes, task_id, gate_type)")
+    conn.executemany("INSERT INTO specs VALUES (?,?,'1')", [("s1", "done"), ("s2", "failed")])
+    # Retry 2 was requeued without a verdict and planned twice; s2 never ended well.
+    for i, (spec, retry) in enumerate([("s1", 0), ("s1", 1), ("s1", 2), ("s1", 2), ("s1", 3), ("s2", 1)]):
+        conn.execute("INSERT INTO events VALUES (?,'attempt_planned',?,'t',?)", (
+            spec, f"2026-12-0{i + 1}", json.dumps({"role": "implementer", "retry": retry, "agent": "a"})))
+    found = golden_select.retries(conn, {("s1", 1)})
+    assert [(c.spec_id, c.retry, c.cutoff, c.excluded) for c in found] == [
+        ("s1", 2, "2026-12-03", None), ("s1", 3, "2026-12-05", "no snapshot retry_2")]
