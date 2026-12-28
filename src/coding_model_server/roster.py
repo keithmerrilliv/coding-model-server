@@ -740,19 +740,21 @@ _DENSE_GEMMA4 = _create_model_config(
 # seen while answering, which is the figure to judge on (DEV-1033): the idle
 # figure reads about 460 MiB higher on Qwen4 and 185 on Ornith. Floor 1,400.
 #   Qwen4   128K  n_cpu_moe 28: 1,301 free (under)   29: 1,580   30: 2,230  <- 30
-#   Qwen4   192K  n_cpu_moe 32: 1,299 free (under)   33: 1,860              <- 33
+#   Qwen4   192K  n_cpu_moe 32: 1,299 free (under)   33: 1,860
 #   Ornith  128K  n_cpu_moe 23: 1,746 free           24: 2,177   25: 2,609  <- 24
-#   Ornith  192K  n_cpu_moe 26: 1,849 free           27: 2,281              <- 26
+#   Ornith  192K  n_cpu_moe 26: 1,849 free           27: 2,281              <- 27
 # Decode at that depth, with the CPU otherwise idle: Qwen4 29.9 tok/s at
 # 128K and 24.2 at 192K (40 at a 20K-token prompt on the 64K agent); Ornith
 # 40.1 and 32.1. Prefill 2,600 to 3,100 tok/s, so a full 192K prompt
 # takes about 65 s before the first token. Qwen4 at 128K takes the rung with
 # the 64K agent's margin (2,229), not the tightest that clears the floor: one
-# layer bought no measurable decode.
+# layer bought no measurable decode. The 192K rungs are one layer above the
+# first that cleared the floor: on 2026-12-28, with the desktop at ~1.1 GiB, 33
+# and 26 fell to 1,323 and 1,383 MiB on a 115K-token prompt (DEV-1043).
 _MOE_QWEN4_128K = {**_MOE_QWEN4, 'n_ctx': 131072, 'n_cpu_moe': 30}
-_MOE_QWEN4_192K = {**_MOE_QWEN4, 'n_ctx': 196608, 'n_cpu_moe': 33}
+_MOE_QWEN4_192K = {**_MOE_QWEN4, 'n_ctx': 196608, 'n_cpu_moe': 34}
 _MOE_ORNITH_128K = {**_MOE_ORNITH, 'n_ctx': 131072, 'n_cpu_moe': 24}
-_MOE_ORNITH_192K = {**_MOE_ORNITH, 'n_ctx': 196608, 'n_cpu_moe': 26}
+_MOE_ORNITH_192K = {**_MOE_ORNITH, 'n_ctx': 196608, 'n_cpu_moe': 27}
 
 # ── Agent definitions ──
 # 'executor': True means few-shot + fallback extraction are enabled.
@@ -825,7 +827,7 @@ AGENTS = {
         executor=True
     ),
     'implementer_192k': _create_agent_config(
-        'Implementer — Qwen4-35B-A3B at 192K (n_cpu_moe=33), window tier for implementer (DEV-1036)',
+        'Implementer — Qwen4-35B-A3B at 192K (n_cpu_moe=34), window tier for implementer (DEV-1036)',
         _IMPLEMENTER_SYSTEM_PROMPT,
         _MOE_QWEN4_192K,
         executor=True
@@ -837,7 +839,7 @@ AGENTS = {
         executor=True
     ),
     'ornith_192k': _create_agent_config(
-        'Implementer — Ornith-1.5-35B-A3B at 192K (n_cpu_moe=26), window tier for ornith (DEV-1036)',
+        'Implementer — Ornith-1.5-35B-A3B at 192K (n_cpu_moe=27), window tier for ornith (DEV-1036)',
         _IMPLEMENTER_SYSTEM_PROMPT,
         _MOE_ORNITH_192K,
         executor=True
