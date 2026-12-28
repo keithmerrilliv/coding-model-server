@@ -247,7 +247,8 @@ def _replay_once(case: dict, agent: str, scratch: Path, *, archive_db: Path = AR
                 record["wall_s"] = round(time.monotonic() - t0, 1)
                 if isinstance(meta, dict):
                     record.update({k: meta.get(k) for k in (
-                        "agent", "finish_reason", "prompt_tokens", "completion_tokens")
+                        "agent", "finish_reason", "prompt_tokens", "completion_tokens",
+                        "reasoning_chars", "visible_chars", "thinking_fallback")
                         if k in meta})
 
         def pinned_run_tests(*args, **kwargs):

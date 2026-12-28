@@ -192,6 +192,17 @@ class TestAccumulate:
         ex.accumulate_agent_fields(tally, {"duration_ms": 1})
         assert tally["truncated"] is True
 
+    def test_the_thinking_split_and_fallbacks_reach_the_attempt(self):
+        """An implementer attempt recorded neither, so a budget spent thinking
+        was invisible outside the server's journal (DEV-1040)."""
+        tally = {}
+        ex.accumulate_agent_fields(tally, {"reasoning_chars": 900, "visible_chars": 100})
+        ex.accumulate_agent_fields(tally, {"reasoning_chars": 0, "visible_chars": 50,
+                                           "thinking_fallback": 1})
+        fields = ex.agent_event_fields(tally)
+        assert fields["reasoning_chars"] == 900 and fields["visible_chars"] == 150
+        assert fields["thinking_fallback"] == 1
+
     def test_none_meta_is_a_noop(self):
         tally = {"calls": 3}
         assert ex.accumulate_agent_fields(tally, None) == {"calls": 3}

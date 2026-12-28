@@ -114,7 +114,7 @@ section 8). Fetched once per spec from the Mac runner's read path and reused by
 every role. The char knobs are each section's *preference*: since DEV-633 one
 allocator sums every section against the window of the agent the prompt is
 actually going to, hands them out in priority order (editable → protected →
-prior artifacts) after reserving the completion and reasoning budget, and
+prior artifacts) after reserving the completion budget, and
 trims the lowest-priority section when the sum does not fit. Raising one knob
 therefore cannot buy another section room the window does not have. Files past
 a ceiling — a section's own, or the aggregate — are named as "not shown"
@@ -131,7 +131,7 @@ instead of becoming a 413 at the model server.
 | `AUTONOMOUS_PRIOR_ARTIFACTS_MAX_CHARS` | `300000` | Preference for the reviewer's implementation section and the synthesis attempt corpus. Last in priority order: an attempt is recoverable from the artifact ledger, repository context is not. |
 | `AUTONOMOUS_REVIEWER_DIFF_MAX_CHARS` | `24000` | Characters of diff against the repository shown to the reviewer beside the attempt's files. Diffs are added in file order; a file past the limit gets its line counts only. |
 | `AUTONOMOUS_PROMPT_CHARS_PER_TOKEN` | `3` | Divisor the allocator estimates tokens with. Deliberately below the ~3.3–3.8 real tokenizers average on source, so the estimate errs high — the safe direction for a fit check. |
-| `AUTONOMOUS_PROMPT_HEADROOM` | `0.95` | Fraction of the window the input may claim once the completion and reasoning budgets are reserved. The margin for the estimate above being wrong on a prose-heavy prompt. |
+| `AUTONOMOUS_PROMPT_HEADROOM` | `0.95` | Fraction of the window the input may claim once the completion budget is reserved. The margin for the estimate above being wrong on a prose-heavy prompt. |
 | `AUTONOMOUS_MANIFEST_WHOLE_FILE_MAX_CHARS` | `40000` | Per-file mode refuses to regenerate an existing file larger than this whole; it must be edited instead (DEV-604). |
 | `AUTONOMOUS_SYNTHESIS_EMIT_HEADROOM` | `0.8` | Share of the synthesis output budget the existing planned outputs may claim. Synthesis has no edit mode, so it must re-emit them whole; over this share the merge is refused before dispatch instead of returning a stub the shrink guard rejects (DEV-649). `0` disables the check. |
 

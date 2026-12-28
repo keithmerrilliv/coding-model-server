@@ -99,7 +99,7 @@ def _run_implementer(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa:
         db, spec.id, task, spec_dir,
         default_agent=settings.role_to_agent("implementer"),
         completion_tokens=implementer_max_tokens_for(design_md),
-        window_of=budgeting._agent_ctx_limit, reserve_of=budgeting._agent_reasoning_reserve)
+        window_of=budgeting._agent_ctx_limit)
     chosen_agent, assignment = choice.agent, choice.assignment
 
     # DEV-631: what will differ from the failed attempt? Recorded before the

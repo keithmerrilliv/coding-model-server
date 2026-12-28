@@ -710,9 +710,8 @@ before any render:
 
 1. The prompt is built with every file section empty. That cost — spec,
    design, notes, instructions — is the fixed part, and it is charged first.
-2. The destination window, less the completion budget and any reasoning budget
-   the agent's server spends ahead of it (DEV-616's `--reasoning-budget`), less
-   `AUTONOMOUS_PROMPT_HEADROOM`, is what the sections share. The same share
+2. The destination window, less the completion budget (which covers the model's
+   thinking as well as its answer), less `AUTONOMOUS_PROMPT_HEADROOM`, is what the sections share. The same share
    decides whether a prompt fits at all (`context.fits`), and the rotation's
    eligibility check uses it too, so an agent the retry plan names is one
    this step accepts (DEV-843).

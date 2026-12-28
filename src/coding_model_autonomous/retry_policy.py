@@ -275,8 +275,7 @@ def rotation() -> "list[str]":
 
 
 def eligible_agents(needed_tokens: int, window_of: Any,
-                    chain: "list[str] | None" = None,
-                    reserve_of: Any = None) -> "list[str] | None":
+                    chain: "list[str] | None" = None) -> "list[str] | None":
     """The rotation agents whose KNOWN window holds *needed_tokens*, in
     rotation order — or None when no known window does (the caller keeps the
     full chain and says so; DEV-633's fit check still escalates at dispatch).
@@ -287,8 +286,7 @@ def eligible_agents(needed_tokens: int, window_of: Any,
     spent six attempts that way.
 
     DEV-843: judged by the allocator's own rule (``context.fits``: the
-    window's HEADROOM share, plus each agent's reasoning reserve), so an agent
-    listed here is one the dispatch-time fit check will accept. Run 69 planned
+    window's HEADROOM share), so an agent listed here is one the dispatch-time fit check will accept. Run 69 planned
     three retries onto 64K agents that the allocator then refused, and every
     one went back to the same 116K agent.
     """
@@ -296,10 +294,9 @@ def eligible_agents(needed_tokens: int, window_of: Any,
     for a in (chain or rotation()):
         try:
             w = window_of(a)
-            reserve = int(reserve_of(a)) if reserve_of else 0
         except Exception:
             w = None
-        if w is not None and fits(int(needed_tokens) + reserve, int(w)):
+        if w is not None and fits(int(needed_tokens), int(w)):
             ok.append(a)
     return ok or None
 
@@ -417,7 +414,7 @@ class AgentChoice:
 
 def choose_agent(db: Database, spec_id: str, task: Any, spec_dir: Path, *,
                  default_agent: "str | None", completion_tokens: int,
-                 window_of: Any, reserve_of: Any = None) -> AgentChoice:
+                 window_of: Any) -> AgentChoice:
     """Which implementer makes this attempt: the one place the pick is made
     (DEV-838).
 
@@ -454,7 +451,7 @@ def choose_agent(db: Database, spec_id: str, task: Any, spec_dir: Path, *,
             measured = previous_prompt_tokens(db, spec_id, "implementer")
             needed = measured + completion_tokens if measured else None
         if needed:
-            eligible = eligible_agents(needed, window_of, reserve_of=reserve_of)
+            eligible = eligible_agents(needed, window_of)
             if eligible is None:
                 logger.warning("spec %s: no agent's known window holds ~%d "
                                "tokens — rotating over the full chain and "

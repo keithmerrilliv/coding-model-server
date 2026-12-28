@@ -104,10 +104,10 @@ ROSTER_WINDOWS = {"implementer": 65_536, "glimmer_implementer": 65_536,
                   "deep_implementer": 262_144}
 
 
-def _choose_real(db, spec, spec_dir, task, completion=32_000, reserve_of=None):
+def _choose_real(db, spec, spec_dir, task, completion=32_000):
     return choose_agent(db, spec.id, task, spec_dir, default_agent="implementer",
                         completion_tokens=completion,
-                        window_of=ROSTER_WINDOWS.get, reserve_of=reserve_of)
+                        window_of=ROSTER_WINDOWS.get)
 
 
 def _record_attempt(db, spec, **fields):
@@ -132,16 +132,6 @@ def test_the_allocators_own_figure_wins_when_recorded(attempt):
     c = _choose_real(db, spec, spec_dir, at_retry(1))
     assert c.needed_tokens == 70_000
     assert c.eligible == ["moe_implementer", "deep_implementer"]
-
-
-def test_a_reasoning_reserve_counts_against_the_window(attempt):
-    db, spec, spec_dir, at_retry = attempt
-    _record_attempt(db, spec, prompt_tokens=10_000, budget_needed_tokens=40_000)
-    reserve = {"implementer": 30_000}.get
-    c = _choose_real(db, spec, spec_dir, at_retry(1), completion=8_000,
-                     reserve_of=lambda a: reserve(a) or 0)
-    assert "implementer" not in c.eligible
-    assert "glimmer_implementer" in c.eligible
 
 
 def test_eligible_agents_and_the_allocator_agree_at_the_margin():
