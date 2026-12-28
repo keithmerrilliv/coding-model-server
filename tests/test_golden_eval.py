@@ -543,3 +543,15 @@ def test_a_finished_specs_retries_are_candidates_once_each(tmp_path, monkeypatch
     assert [(c.spec_id, c.retry, c.cutoff, c.spec_status, c.excluded) for c in found] == [
         ("s1", 2, "2026-12-03", "done", None), ("s1", 3, "2026-12-05", "done", "no snapshot retry_2"),
         ("s2", 1, "2026-12-06", "failed", "no snapshot retry_0")]
+
+
+def test_v2_is_frozen_as_the_decision_rule_records_it():
+    import hashlib
+    raw = (REPO / "eval" / "golden_set_v2.json").read_bytes()
+    assert hashlib.sha256(raw).hexdigest() in (REPO / "eval" / "DECISION_RULE.md").read_text()
+    golden = json.loads(raw)
+    assert golden["version"] == 2 and len(golden["cases"]) == 40
+    keys = {(c["spec_id"], c["retry"]) for c in golden["cases"]}
+    assert len(keys) == 40 and all(c["note"] for c in golden["cases"])
+    unpassable = {("spec_87747f8c", 1), ("spec_87747f8c", 2), ("spec_87747f8c", 3), ("spec_d1dbb976", 1)}
+    assert not keys & unpassable

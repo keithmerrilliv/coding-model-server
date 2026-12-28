@@ -6,14 +6,18 @@ release-gate item 4). "No change" is always an acceptable outcome.
 
 ## The instrument
 
-* **Cases:** `eval/golden_set_v1.json`. The file is frozen; its sha256 is
-  recorded on DEV-978. A new set is a new version, never an edit.
+* **Cases:** `eval/golden_set_v2.json` since 2026-12-29 (DEV-1048; what
+  changed from v1 is at the end). The file is frozen; its sha256 is
+  `ac96d68f8aa39714c1fbd48634ae791317a2f1c1008a737968c1484514f7bf9e`. A new set
+  is a new version, never an edit. Pass rates on two versions are not
+  comparable.
 * **One run:** `scripts/replay_implementer.py` rebuilds an archived
   implementer attempt and runs the pipeline's own `_run_implementer` with one
   pinned agent. It passes when the pipeline's pre-gate build check passes.
 * **A comparison:** `scripts/eval_repeat.py` runs every case 3 times for a
   look, and 5 times for a final decision. Both agents run on the same case
-  list, in the same batch, with nothing else in flight.
+  list, in the same batch, with nothing else in flight. A case with `runs` in
+  the file runs that often and no more.
 
 ## The rule
 
@@ -54,3 +58,26 @@ The v0.7.0 repoints were decided on 4-2 and 5-2-1 splits over 8 tasks. At
 that size the intervals span most of [0, 1], so those splits could not tell
 two agents apart. This rule makes "could not tell" an explicit outcome, not
 a coin flip read as a win.
+
+## Version 2 (2026-12-29, DEV-1048)
+
+v1 could no longer tell two good agents apart: 13 of its 29 cases passed almost
+every time and 12 almost never. v2 has 40 cases from 34 specs. Each case says
+in `note` why it is there:
+
+* **10 from v1** that passed some of the time, or rarely.
+* **Retries of delivered specs**, whatever sent the attempt back. Cases the
+  implementer failed in a screening run were kept only if the spec's own
+  delivered answer passes today's check.
+* **Retries of specs that were given up on**, kept only once a replay had
+  passed them.
+* **Recent first attempts** as controls that should pass.
+
+Left out: v1's four cases that cannot be passed for reasons outside the
+implementer (`spec_87747f8c` retries 1 to 3, `spec_d1dbb976` retry 1),
+`spec_ffe89fdd` (its test runs reach the 20-minute limit, DEV-1207), and
+`spec_fdde0836` retry 1 (it failed on a test that has nothing to do with it).
+
+The Mac cases build with Xcode 27.3 since 2026-12-29 (DEV-1206). Results from
+before that used another toolchain, so a comparison needs both agents run after
+it.
