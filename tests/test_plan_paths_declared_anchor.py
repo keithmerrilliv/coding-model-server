@@ -120,6 +120,23 @@ class TestRefusals:
         assert sorted(amb[0].ambiguous) == sorted([a, b])
         assert amb[0].source == "declared"
 
+    def test_a_declared_new_file_keeps_its_path_when_its_name_exists_elsewhere(self):
+        """DEV-1183: the spec's new test file was rewritten to the eval's existing one."""
+        new, existing = "src/catalog/catalog.test.ts", "evals/catalog.test.ts"
+        plan = _plan(new)
+        report = resolve_plan_paths(plan, lambda p: p == existing, [existing],
+                                    declared_paths=[new])
+        assert report.corrections == {}
+        assert new in report.new_paths
+        # Undeclared, the same path is still taken for a mistake.
+        assert resolve_plan_paths(plan, lambda p: p == existing, [existing]).corrections == {new: existing}
+
+    def test_a_declared_bare_name_is_still_corrected(self):
+        """A name with no folder says too little to be taken at its word (DEV-601)."""
+        report = resolve_plan_paths(_plan("GameState.swift"), lambda p: p == "Sources/GameState.swift",
+                                    ["Sources/GameState.swift"], declared_paths=["GameState.swift"])
+        assert report.corrections == {"GameState.swift": "Sources/GameState.swift"}
+
     def test_no_declared_paths_behaves_exactly_as_before(self):
         """A greenfield spec with no change-surface table must be byte-identical
         to the pre-DEV-733 behaviour."""

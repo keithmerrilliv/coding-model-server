@@ -326,6 +326,10 @@ def resolve_plan_paths(plan: dict, exists: Callable[[str], bool],
             res = PathResolution(p, "placeholder")
         elif is_run_artifact(p) or exists(p):
             res = PathResolution(p, "resolved")
+        elif "/" in p and p in declared:
+            # The spec names this very path, so it is a new file, whatever
+            # existing file shares its name (DEV-1183).
+            res = PathResolution(p, "new")
         else:
             hits = [c for c in correction_candidates(p, directories) if exists(c)]
             if len(hits) == 1:
