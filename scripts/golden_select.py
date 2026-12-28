@@ -14,10 +14,11 @@ lists three kinds of replayable implementer attempt:
   check passes.
 * **done-spec first attempts**: retry 0 of a spec that reached DONE, replayed
   from its approved design.
-* **retries**: every later attempt of a DONE spec that is not a near miss,
-  whatever sent it back (edits that did not apply, a red test, a reviewer, a
-  build). It needed another try and is known to be solvable, which is where
-  the cases of middling difficulty are (DEV-1048).
+* **retries**: every later attempt that is not a near miss, whatever sent it
+  back (edits that did not apply, a red test, a reviewer, a build), which is
+  where the harder cases are (DEV-1048). ``spec_status`` says how the spec
+  ended. Only a DONE spec has a delivered answer to show the case can be
+  solved; for the others, freeze one only after a replay has passed it.
 
 A candidate is kept only when its state can be rebuilt: the rejected
 attempt's snapshot (``retry_history/retry_<r>``) exists, and a Swift case
@@ -62,6 +63,7 @@ class Candidate:
     snapshot: str | None          # retry_history entry holding the state before the attempt
     errors: list = field(default_factory=list)   # [(file, line, msg)] of the rejection
     gate_id: str | None = None
+    spec_status: str | None = None  # how a retry's spec ended
     excluded: str | None = None   # why it cannot be a case, when it cannot
 
 
@@ -252,9 +254,11 @@ def done_firsts(conn) -> list[Candidate]:
 
 
 def retries(conn, taken: set[tuple[str, int]]) -> list[Candidate]:
-    """Every recorded retry of a DONE spec that is not in *taken*."""
+    """Every recorded retry of a finished spec that is not in *taken*."""
     out = []
-    for (spec_id,) in conn.execute("SELECT id FROM specs WHERE status='done' ORDER BY created_at"):
+    for spec_id, status in conn.execute(
+            "SELECT id, status FROM specs WHERE status IN ('done', 'failed', 'cancelled') "
+            "ORDER BY created_at"):
         attempts = _attempts(conn, spec_id)
         framework, repo = _framework(ARCHIVE_SPECS / spec_id)
         seen = set(taken)
@@ -269,7 +273,8 @@ def retries(conn, taken: set[tuple[str, int]]) -> list[Candidate]:
             c = Candidate(kind="retry", spec_id=spec_id, retry=retry, framework=framework,
                           repo=repo, archived_agent=agent,
                           archived_outcome=_outcome(conn, task_id, started, after),
-                          cutoff=started, snapshot=str(snapshot.relative_to(REPO)))
+                          cutoff=started, snapshot=str(snapshot.relative_to(REPO)),
+                          spec_status=status)
             if not snapshot.is_dir():
                 c.excluded = f"no snapshot retry_{retry - 1}"
             elif framework in MAC_FRAMEWORKS and not _local_sha(snapshot):
@@ -335,7 +340,7 @@ def main(argv: list[str] | None = None) -> int:
             "definition": ("near_miss: the attempt after a 'does not compile' rejection whose build "
                            "output shows 1-2 compiler errors (deduplicated by file, line, message) "
                            "in one file; done_first: retry 0 of a DONE spec, from its approved "
-                           "design; retry: any other later attempt of a DONE spec. Pass = the pipeline's pre-gate build check passes."),
+                           "design; retry: any other later attempt of a finished spec. Pass = the pipeline's pre-gate build check passes."),
             "archive": str(ARCHIVE_DB.relative_to(REPO)),
             "cases": cases,
             "role_tasks": {"file": str(tasks.relative_to(REPO)),

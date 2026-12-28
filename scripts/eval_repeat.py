@@ -162,7 +162,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--kind", action="append", choices=("near_miss", "done_first", "retry"))
     ap.add_argument("--golden", type=Path, default=ri.GOLDEN)
     ap.add_argument("--out", type=Path,
-                    default=REPO / "var" / "eval_runs" / "golden_v1.jsonl")
+                    default=REPO / "var" / "eval_runs" / "golden_v2.jsonl")
     ap.add_argument("--scratch", type=Path, default=REPO / "var" / "eval_runs" / "scratch")
     ap.add_argument("--poll", type=float, default=60.0)
     ap.add_argument("--keep-failed", type=Path, default=None, metavar="DIR",

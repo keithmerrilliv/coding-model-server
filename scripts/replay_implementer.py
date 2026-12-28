@@ -4,7 +4,7 @@
     venv/bin/python scripts/replay_implementer.py <agent> <spec_id> <retry>
         [--golden FILE] [--out DIR]
 
-The start-from-state replay behind the golden set (``eval/golden_set_v1.json``).
+The start-from-state replay behind the golden set (``eval/golden_set_v2.json``).
 The workspace and the task database are rebuilt as they stood the moment the
 archived attempt began:
 
@@ -69,7 +69,7 @@ NO_VERDICT = "the build check never ran the code"
 # The code compiled and its tests never ended. No verdict either, but another
 # try costs the full test timeout, so a resume leaves it alone.
 TESTS_HUNG = "the tests ran into the time limit"
-GOLDEN = REPO / "eval" / "golden_set_v1.json"
+GOLDEN = REPO / "eval" / "golden_set_v2.json"
 EMPTY_AGENT = "__empty__"
 logger = logging.getLogger("replay_implementer")
 
