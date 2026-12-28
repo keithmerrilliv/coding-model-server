@@ -68,7 +68,7 @@ class TestUnappliableEdits:
         assert out.reason == "waiting"
         assert out.task("implementer").retry_count == 1
         assert [c.model for c in model.calls_for("implementer")] == [
-            "implementer", "deep_implementer"]
+            "implementer", "ornith"]
         rej = rejected_gates(db, spec.id)
         assert len(rej) == 1 and "DEV-581" in rej[0].prompt_md
         assert "not found" in rej[0].reviewer_notes.lower() \
@@ -141,8 +141,8 @@ class TestUnappliableEdits:
         assert gate.gate_type == GateType.RELEASE_APPROVAL
         assert "Synthesized after 5 failed retries" in gate.prompt_md
         assert [c.model for c in model.calls_for("implementer")] == [
-            "implementer", "deep_implementer", "ornith",
-            "fast_implementer", "implementer", "deep_implementer"]
+            "implementer", "ornith", "fast_implementer",
+            "implementer", "ornith", "fast_implementer"]
         assert [c.model for c in model.calls_for("synthesis")] == ["synthesizer"]
         assert out.task("implementer").status == TaskStatus.DONE
         assert len(rejected_gates(db, spec.id)) == 5
@@ -170,7 +170,7 @@ class TestUnappliableEdits:
         # two agents, not six — the rotation stopped as soon as the second
         # model produced the same coarse_key as the first.
         assert [c.model for c in model.calls_for("implementer")] == [
-            "implementer", "deep_implementer"]
+            "implementer", "ornith"]
         assert [c.model for c in model.calls_for("synthesis")] == ["synthesizer"]
         ev = events(db, spec.id, EventKind.FAILURE_CLASSIFIED,
                     disposition="synthesize")
@@ -193,8 +193,8 @@ class TestRotation:
         drive(db, spec.id, model, wait_at(GateType.RELEASE_APPROVAL), runner=runner)
 
         assert [c.model for c in model.calls_for("implementer")] == [
-            "implementer", "deep_implementer", "ornith",
-            "fast_implementer", "implementer", "deep_implementer"]
+            "implementer", "ornith", "fast_implementer",
+            "implementer", "ornith", "fast_implementer"]
 
     def test_anchor_holds_without_complexity_json(self, db, model, runner, monkeypatch):
         """DEV-640: without complexity.json the pick used to anchor on
@@ -211,8 +211,8 @@ class TestRotation:
         drive(db, spec.id, model, wait_at(GateType.RELEASE_APPROVAL), runner=runner)
 
         assert [c.model for c in model.calls_for("implementer")] == [
-            "implementer", "deep_implementer", "ornith",
-            "fast_implementer", "implementer", "deep_implementer"]
+            "implementer", "ornith", "fast_implementer",
+            "implementer", "ornith", "fast_implementer"]
 
 
 # ── model-server faults ──────────────────────────────────────────────────────
@@ -247,7 +247,7 @@ class TestModelServerFaults:
         assert out.task("implementer").retry_count == 0
         assert rejected_gates(db, spec.id) == []
         assert [c.model for c in model.calls_for("implementer")] == [
-            "implementer", "deep_implementer"]
+            "implementer", "ornith"]
         ev = events(db, spec.id, EventKind.FAILURE_CLASSIFIED)
         assert [(e["cls"], e["outcome"], e["disposition"]) for e in ev] == [
             ("http_refusal", "no_verdict", "rotate")]
@@ -980,7 +980,7 @@ class TestPromptBudget:
     def test_a_prompt_too_big_for_the_pick_escalates_before_it_sheds(
             self, db, model, runner, monkeypatch):
         """300K chars of editable file is ~100K tokens: over implementer's
-        64K window, inside deep_implementer's 256K. A bigger window is always
+        64K window, inside the same model's 128K. A bigger window is always
         better than less context, so the dispatch moves and nothing is cut."""
         monkeypatch.setattr(settings, "EXISTING_FILES_MAX_CHARS", 400_000)
         self._oversized_repo(runner, 300_000)
@@ -992,7 +992,7 @@ class TestPromptBudget:
 
         assert out.status == SpecStatus.DONE
         call = model.calls_for("implementer")[0]
-        assert call.model == "deep_implementer"
+        assert call.model == "implementer_128k"
         assert "Not shown" not in call.messages[-1]["content"]
 
     def test_an_editable_file_no_window_holds_is_refused_naming_it(
@@ -1445,7 +1445,7 @@ class TestAttemptPlans:
         assert first["rationale"] == "first attempt" and first["prior_cls"] is None
         assert first["agent"] == "implementer"
         assert first["assignment"] == "recommended"  # complexity.json names it
-        assert second["agent"] == "deep_implementer" and second["assignment"] == "rotation"
+        assert second["agent"] == "ornith" and second["assignment"] == "rotation"
         assert second["prior_cls"] == "unappliable_edits"
         assert second["prior_agent"] == "implementer"
         assert second["prior_coarse_key"].startswith("unappliable_edits|")
@@ -1702,7 +1702,7 @@ class TestTruncatedPlannedOutputs:
         drive(db, spec.id, model, wait_at(GateType.CODE_REVIEW), runner=runner)
 
         assert [c.model for c in model.calls_for("implementer")] == [
-            "implementer", "deep_implementer"]
+            "implementer", "ornith"]
 
     def test_an_untruncated_attempt_missing_an_output_is_still_charged(
             self, db, model, runner):

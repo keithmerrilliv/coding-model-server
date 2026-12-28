@@ -4,14 +4,14 @@ Every load used to carry three flags that did nothing for most of the roster.
 `--lookup-cache-dynamic` named a file llama-server never wrote. `--cache-reuse
 256` was logged as "not supported by this context" by every hybrid model, and
 `--swa-full` as "not supported by this model" by every model the roster loads
-(journal, 2026-11-25 to 2026-12-14). Only the two Qwen3-Coder models keep
-`--cache-reuse`, and they now ask for it in their own config.
+(journal, 2026-11-25 to 2026-12-14). Only the Qwen3-Coder model keeps
+`--cache-reuse`, and it asks for it in its own config.
 """
 from coding_model_server.config import Config
 from coding_model_server.llama_server import LlamaServerManager
 
 # The roster's models that log no "cache_reuse is not supported" on load.
-KEEPS_CACHE_REUSE = {"deep_implementer", "fast_implementer"}
+KEEPS_CACHE_REUSE = {"fast_implementer"}
 
 
 def _argv(model_config):
@@ -53,7 +53,7 @@ def test_no_roster_model_passes_swa_full():
     assert passing == []
 
 
-def test_only_the_coder_models_pass_cache_reuse():
+def test_only_the_coder_model_passes_cache_reuse():
     passing = {agent for agent, cfg in Config.AGENTS.items()
                if "--cache-reuse" in _argv(cfg["model_config"])}
     assert passing == KEEPS_CACHE_REUSE

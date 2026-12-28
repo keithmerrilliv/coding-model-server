@@ -172,7 +172,7 @@ def replay(case: dict, agent: str, scratch: Path, *, archive_db: Path = ARCHIVE_
     small. With every tier too small the row is ``ineligible`` as before.
     """
     if tiers is None:
-        from coding_model_server.roster import IMPLEMENTER_WINDOW_TIERS as tiers
+        from coding_model_autonomous.settings import IMPLEMENTER_WINDOW_TIERS as tiers
     once = once or _replay_once
     row = once(case, agent, scratch, archive_db=archive_db, archive_specs=archive_specs)
     tried: list[str] = []

@@ -121,7 +121,6 @@ PROMPT_COLORS = {k: f"\001{v}\002" for k, v in COLORS.items()}
 
 THEME_STYLES = {
     "implementer":       {"color": COLORS['GREEN'],   "icon": "\U0001f4bb", "prompt": "Implementer"},
-    "deep_implementer":  {"color": COLORS['GREEN'],   "icon": "\U0001f9e0", "prompt": "Deep Impl"},
     "fast_implementer":  {"color": COLORS['GREEN'],   "icon": "\u23e9",     "prompt": "Fast Impl"},
     "qwen38_architect":  {"color": COLORS['HEADER'],  "icon": "\U0001f3d7\ufe0f", "prompt": "Architect"},
     "dense_architect":     {"color": COLORS['HEADER'],  "icon": "\U0001f3af", "prompt": "Dense Arch"},

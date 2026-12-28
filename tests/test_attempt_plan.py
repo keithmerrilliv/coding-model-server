@@ -127,23 +127,23 @@ class TestRecord:
 
 class TestIdenticalDispatch:
     def _history(self, db, spec, task):
-        """retry 0 implementer (no feedback); retry 1 deep_implementer + FEEDBACK."""
+        """retry 0 implementer (no feedback); retry 1 ornith + FEEDBACK."""
         rp.record_attempt_plan(db, spec.id, task, _plan(db, spec, task, "implementer"))
         task = _at_retry(db, task, 1)
         rp.record_attempt_plan(db, spec.id, task,
-                               _plan(db, spec, task, "deep_implementer", feedback=FEEDBACK))
+                               _plan(db, spec, task, "ornith", feedback=FEEDBACK))
         return task
 
     def test_a_repeat_is_detected_and_the_next_untried_agent_injected(self, db, spec_task):
         spec, task = spec_task
         task = self._history(db, spec, task)
-        task = _at_retry(db, task, 4)  # retry 5: the rotation wraps to deep_implementer
-        plan = _plan(db, spec, task, "deep_implementer", feedback=FEEDBACK)
+        task = _at_retry(db, task, 4)  # retry 5: the rotation wraps to ornith
+        plan = _plan(db, spec, task, "ornith", feedback=FEEDBACK)
         prior = rp.previous_plans(db, spec.id, task.id)
         assert rp.identical_earlier_attempt(plan, prior) == 1
         injected = rp.inject_difference(plan, prior)
         assert injected is not None
-        # the next agent along the rotation from deep_implementer whose
+        # the next agent along the rotation from ornith whose
         # dispatch (agent + this feedback) nobody has tried yet
         assert injected.agent == "implementer" and injected.assignment == "injected"
         payload = rp.record_attempt_plan(db, spec.id, task, injected, prior)
@@ -154,23 +154,33 @@ class TestIdenticalDispatch:
         spec, task = spec_task
         task = self._history(db, spec, task)
         for n, agent in ((2, "moe_implementer"), (3, "fast_implementer"),
-                         (4, "implementer"), (5, "glimmer_implementer"),
-                         (6, "ornith")):
+                         (4, "implementer"), (5, "glimmer_implementer")):
             task = _at_retry(db, task, 1)
             rp.record_attempt_plan(db, spec.id, task, _plan(db, spec, task, agent, feedback=FEEDBACK))
-        task = _at_retry(db, task, 1)  # retry 7
-        plan = _plan(db, spec, task, "deep_implementer", feedback=FEEDBACK)
+        task = _at_retry(db, task, 1)  # retry 6
+        plan = _plan(db, spec, task, "ornith", feedback=FEEDBACK)
         prior = rp.previous_plans(db, spec.id, task.id)
         assert rp.inject_difference(plan, prior) is None
         payload = rp.record_attempt_plan(db, spec.id, task, plan, prior)
         assert payload["identical_to"] == 1
         assert "no untried agent is left" in payload["rationale"]
 
+    def test_a_large_prompt_is_injected_the_other_model_at_the_same_window(
+            self, db, spec_task):
+        """A 64K agent would only be sent back up to the tier that just ran."""
+        spec, task = spec_task
+        rp.record_attempt_plan(db, spec.id, task, _plan(
+            db, spec, task, "implementer_128k", feedback=FEEDBACK))
+        task = _at_retry(db, task, 1)
+        plan = _plan(db, spec, task, "implementer_128k", feedback=FEEDBACK)
+        prior = rp.previous_plans(db, spec.id, task.id)
+        assert rp.inject_difference(plan, prior).agent == "ornith_128k"
+
     def test_different_feedback_is_a_different_dispatch(self, db, spec_task):
         spec, task = spec_task
         task = self._history(db, spec, task)
         task = _at_retry(db, task, 4)
-        plan = _plan(db, spec, task, "deep_implementer", feedback=FEEDBACK + "and more")
+        plan = _plan(db, spec, task, "ornith", feedback=FEEDBACK + "and more")
         prior = rp.previous_plans(db, spec.id, task.id)
         assert rp.identical_earlier_attempt(plan, prior) is None
         assert rp.inject_difference(plan, prior) is None
@@ -206,7 +216,10 @@ def _window(agent):
 
 
 class TestRotateAmongFits:
-    def test_eligible_agents_keeps_rotation_order_and_drops_small_windows(self):
+    def test_eligible_agents_keeps_rotation_order_and_drops_small_windows(
+            self, monkeypatch):
+        monkeypatch.setattr(rp, "_IMPLEMENTER_ROTATION", [
+            "implementer", "fast_implementer", "ornith", "deep_implementer"])
         assert rp.eligible_agents(70_000, _window) == ["deep_implementer"]
         assert rp.eligible_agents(10_000, _window) == rp._IMPLEMENTER_ROTATION
 

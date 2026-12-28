@@ -21,7 +21,7 @@ from coding_model_autonomous import (
 )
 from coding_model_autonomous.retry_policy import (
     attempt_history as _attempt_history,
-    rotation as _implementer_rotation,)
+    dispatch_candidates,)
 from coding_model_autonomous.parsers import (
     ImplementerResult,
     ManifestEntry,
@@ -155,7 +155,7 @@ def _generate_implementation(
             _context.Section(_context.SECTION_PROTECTED, view.reference_files,
                              settings.PROTECTED_FILES_MAX_CHARS),
         ],
-        candidates=_implementer_rotation())
+        candidates=dispatch_candidates(chosen_agent))
     budgeting._note_budget(tally, alloc, impl_max_tokens)
     if alloc.agent != chosen_agent:
         budgeting._note_reroute(db, spec, task, chosen_agent, alloc.agent)
@@ -841,7 +841,7 @@ def _generate_one_file(
         sections=[_context.Section(_context.SECTION_PROTECTED,
                                    list(reference_files or []),
                                    settings.PROTECTED_FILES_MAX_CHARS)],
-        candidates=_implementer_rotation())
+        candidates=dispatch_candidates(chosen_agent))
     budgeting._note_budget(tally, file_alloc, settings.PER_FILE_MAX_TOKENS)
     if file_alloc.agent != chosen_agent:
         budgeting._note_reroute(db, spec, task, chosen_agent, file_alloc.agent)

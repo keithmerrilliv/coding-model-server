@@ -65,7 +65,7 @@ def done_keys(out: Path, tiers: "dict[str, list[str]] | None" = None) -> set[tup
     The report reads the later row for a key.
     """
     if tiers is None:
-        from coding_model_server.roster import IMPLEMENTER_WINDOW_TIERS as tiers
+        from coding_model_autonomous.settings import IMPLEMENTER_WINDOW_TIERS as tiers
     keys = set()
     if out.is_file():
         for line in out.read_text().splitlines():

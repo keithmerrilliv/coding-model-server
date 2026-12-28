@@ -22,10 +22,11 @@ import os
 import random
 import shutil
 from dataclasses import asdict, dataclass, replace
+from itertools import zip_longest
 from pathlib import Path
 from typing import Any, Iterable, Optional
 
-from . import outcome as _outcome
+from . import outcome as _outcome, settings
 from .db import Database
 from .models import EventKind
 from .context import CONTEXT_FILE, fits
@@ -169,9 +170,6 @@ def _clean_spec_dir_for_retry(spec_dir: Path, retry_count: int) -> None:
 
 
 # The architect's COMPLEXITY block names a tier and may recommend an agent.
-# DEV-821: "high" no longer means deep_implementer — its five "high" first picks
-# between 2026-09-13 and 09-26 all failed (DEV-720). deep stays recommendable
-# (ALLOWED_IMPLEMENTER_AGENTS) and is the rotation's window fallback.
 TIER_TO_IMPLEMENTER = {
     "low": "fast_implementer",
     "medium": "implementer",
@@ -182,7 +180,7 @@ TIER_TO_IMPLEMENTER = {
 }
 
 ALLOWED_IMPLEMENTER_AGENTS = {
-    "fast_implementer", "implementer", "deep_implementer",
+    "fast_implementer", "implementer",
 }
 
 
@@ -222,17 +220,15 @@ def _select_implementer_agent(spec_dir) -> "str | None":
 #                        per task (DEV-931), so ~250 s per call: a second
 #                        training lineage on the same 35B-A3B shape, served
 #                        with a 4096-token reasoning budget
-#   deep_implementer     last for a different reason — see the end of this
-#                        comment
 #
 # The chain spans three model families (Qwen4, Qwen3-Coder, Ornith), which
 # is what gets a spec out of one model's blind spot; the order only decides
 # which of them is tried while a failure is still cheap.
 #
-# The same list is the escalation order when a prompt does not fit the chosen
-# agent (context.plan_dispatch takes the first candidate that holds it), so
-# a prompt too big for the 64K agents lands on deep_implementer's 256K, the
-# only larger window in the chain.
+# None of the three holds more than 64K. A larger prompt goes to the same
+# models at a larger window (settings.IMPLEMENTER_WINDOW_TIERS), so its
+# retries still change model: Qwen4, then Ornith (DEV-1043). What no window
+# holds is cut to the largest one, lowest-priority sections first, or refused.
 #
 # GLM (Zhipu) is absent on purpose: as a reasoning model it burns the
 # per-file/manifest budget on reasoning (even with --reasoning-budget 0, which
@@ -248,14 +244,8 @@ def _select_implementer_agent(spec_dir) -> "str | None":
 # with 8/8 answered, a margin inside the judge's noise on an 8-task set and a
 # 57% token premium: evidence for a retry slot, not for attempt 1.
 #
-# DEV-821: deep_implementer is LAST whatever its speed — the window fallback,
-# not a retry slot. From 2026-09-13 to 09-26 it made 38 attempts and delivered
-# none, 18 of them from the slot directly after `implementer` (DEV-720).
-# deep stays in the chain because its 256K
-# window is the only one some self-target prompts fit, and eligible_agents()
-# still routes those to it (sole_fit).
 _IMPLEMENTER_ROTATION = [
-    "implementer", "fast_implementer", "ornith", "deep_implementer",
+    "implementer", "fast_implementer", "ornith",
 ]
 
 # DEV-989: one agent for every implementer attempt, for measuring that agent.
@@ -274,10 +264,40 @@ def rotation() -> "list[str]":
     return [IMPLEMENTER_PIN] if IMPLEMENTER_PIN else _IMPLEMENTER_ROTATION
 
 
+def base_agent(agent: str) -> str:
+    """The rotation agent *agent* is a larger window of, or *agent* itself."""
+    for base, tiers in settings.IMPLEMENTER_WINDOW_TIERS.items():
+        if agent in tiers:
+            return base
+    return agent
+
+
+def dispatch_candidates(agent: "str | None") -> "list[str]":
+    """Where a prompt may go when *agent*'s window cannot hold it, in order:
+    the rotation, the same model at a larger window, then the other models'.
+    A pinned run stays on its agent; the replay steps its window itself."""
+    if IMPLEMENTER_PIN:
+        return rotation()
+    tiers = settings.IMPLEMENTER_WINDOW_TIERS
+    own = tiers.get(base_agent(agent or ""), ())
+    by_window = [t for level in zip_longest(*tiers.values()) for t in level if t]
+    return [*rotation(), *own, *(t for t in by_window if t not in own)]
+
+
+def _same_window(agent: "str | None") -> "list[str] | None":
+    """Every model's tier at *agent*'s window, or None for a rotation agent."""
+    for tiers in settings.IMPLEMENTER_WINDOW_TIERS.values():
+        if agent in tiers:
+            level = tiers.index(agent)
+            return [t[level] for t in settings.IMPLEMENTER_WINDOW_TIERS.values()
+                    if len(t) > level]
+    return None
+
+
 def eligible_agents(needed_tokens: int, window_of: Any,
                     chain: "list[str] | None" = None) -> "list[str] | None":
-    """The rotation agents whose KNOWN window holds *needed_tokens*, in
-    rotation order — or None when no known window does (the caller keeps the
+    """The rotation agents whose KNOWN window holds *needed_tokens*, each at the
+    smallest of its windows that does, in rotation order — or None when no known window does (the caller keeps the
     full chain and says so; DEV-633's fit check still escalates at dispatch).
 
     DEV-676: the fit check used to run AFTER the rotation had picked, so a
@@ -290,14 +310,19 @@ def eligible_agents(needed_tokens: int, window_of: Any,
     three retries onto 64K agents that the allocator then refused, and every
     one went back to the same 116K agent.
     """
+    def holds(agent: str) -> bool:
+        try:
+            w = window_of(agent)
+        except Exception:
+            return False
+        return w is not None and fits(int(needed_tokens), int(w))
+
+    tiers = {} if IMPLEMENTER_PIN else settings.IMPLEMENTER_WINDOW_TIERS
     ok = []
     for a in (chain or rotation()):
-        try:
-            w = window_of(a)
-        except Exception:
-            w = None
-        if w is not None and fits(int(needed_tokens), int(w)):
-            ok.append(a)
+        fit = next((t for t in (a, *tiers.get(a, ())) if holds(t)), None)
+        if fit:
+            ok.append(fit)
     return ok or None
 
 
@@ -364,6 +389,7 @@ def _rotation_pick(initial_agent: "str | None", retry_count: int,
     if retry_count == 0 or not initial_agent:
         return initial_agent
     full = rotation()
+    initial_agent = base_agent(initial_agent)
     if initial_agent in full:
         chain = [initial_agent] + [a for a in full if a != initial_agent]
     else:
@@ -371,14 +397,16 @@ def _rotation_pick(initial_agent: "str | None", retry_count: int,
     if eligible:
         # DEV-676: rotate only among the agents whose window holds the
         # prompt, in the same order, so every retry is a real change of
-        # model — or, with one eligible agent, an honest repeat.
-        filtered = [a for a in chain if a in eligible] or list(eligible)
+        # model — or, with one eligible agent, an honest repeat. A larger
+        # window of a model takes that model's place in the order.
+        fit = {base_agent(a): a for a in eligible}
+        filtered = [a for a in chain if a in fit] or list(fit)
         if chain[0] not in filtered:
             # DEV-823: the offset below counts from chain[0], the agent that
             # made attempt 0. When the filter removed it, index 1 skips the
             # first agent that fits — [moe, deep] went to deep on retry 1.
-            return filtered[(retry_count - 1) % len(filtered)]
-        chain = filtered
+            return fit[filtered[(retry_count - 1) % len(filtered)]]
+        return fit[filtered[retry_count % len(filtered)]]
     return chain[retry_count % len(chain)]
 
 
@@ -651,7 +679,7 @@ def inject_difference(plan: AttemptPlan, prior_plans: list) -> Optional[AttemptP
     if not plan.agent or len(rotation()) < 2:
         return None
     for step in range(1, len(rotation())):
-        alternative = _rotation_pick(plan.agent, step)
+        alternative = _rotation_pick(plan.agent, step, eligible=_same_window(plan.agent))
         if not alternative or alternative == plan.agent:
             continue
         candidate = replace(plan, agent=alternative, assignment="injected")

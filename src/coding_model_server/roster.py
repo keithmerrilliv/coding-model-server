@@ -26,7 +26,6 @@ from .agent_prompts import (
 # load, all without an expert cache:
 #   implementer      61.2 / 60.5   1698    (v0.7.0: 62.6 / 56.3  1528)
 #   ornith           67.7 / 65.9   1255    (v0.7.0: 64.5 / 60.3  1258)
-#   deep_implementer 23.9 / 22.9   5459    (v0.7.0: 23.3 / 21.9  5465)
 #   fast_implementer 57.7 / 42.3   1394    (v0.7.0: 55.7 / 41.9  1397)
 #   deep_reviewer    22.0 /  --    5616    (v0.7.0: 19.6 /  --   4747)
 #   dense_architect  23.7 / 17.0    845    (v0.7.0: 24.7 / 18.1   431)
@@ -208,31 +207,12 @@ _MOE_30B_FAST = _create_model_config(
     cache_reuse=256,
 )
 
-# NEXT: Qwen3-Coder-Next-Q8_0 (80B MoE with 3B active params)
-# Very smart but runs mostly on system RAM (slow). Native 256k context enabled.
-# ngl=48 (--cpu-moe): 8,304 MiB free. All 48 attention layers on GPU.
-# v0.7.0 frees 340 MiB against v0.5.0 for this config (5,512 vs 5,172 free,
-# 2026-10-21); v0.5.0 had needed 256 MiB more than v0.4.1.
-# n_batch/n_ubatch=4096 for faster prefill (8 GB headroom supports large batches).
-# Expert cache (DEV-979, v1.1.1): 3,456 MiB of the hottest experts on the GPU,
-# with 95% of cache misses computed on the CPU from the host experts instead of
-# uploaded. Without the CPU share, a cache this small mostly misses and every
-# miss crosses PCIe, which made decode 35-65% SLOWER on v0.7.0. Measured back
-# to back on v1.1.1, 512-token decode from a cold cache: 19.5 / 19.5 tok/s
-# without it, 27.0 / 24.9 with it, 2,107 MiB free after load. Upstream's
-# moe-cache-tune.py measured 40.6 tok/s warm over a few thousand tokens and
-# picked these two values. The cache is allocated at load, so the admission
-# check's recorded footprint includes it.
-_MOE_80B_Q8 = _create_model_config(
-    'MODEL_PATH_80B_Q8',
-    f'{_MODELS_ROOT}/unsloth/Qwen3-Coder-Next-GGUF/Q8_0/Qwen3-Coder-Next-Q8_0-00001-of-00003.gguf',
-    48, 262144, 4096,
-    server_extra_args=['--chat-template', 'chatml',
-                       '--moe-cache-mib', '3456', '--moe-cache-cpu-share', '0.95'],
-    logit_bias=[[151657, -100.0], [151658, -100.0]],
-    cpu_moe=True, n_ubatch=4096,
-    cache_reuse=256,
-)
+# Retired 2026-12-28 (DEV-1043): _MOE_80B_Q8 (Qwen3-Coder-Next Q8_0, 80B/3B at
+# 256K) backed `deep_implementer`, the only implementer past 64K. Qwen4 and
+# Ornith at 128K and 192K hold all but the largest prompts at a similar decode
+# rate, on models that pass more of the golden set: 40 of 87 for this one
+# against 48 for `implementer` on 2026-12-09, and 0 of 6 on the two cases whose
+# files need the larger window.
 
 # Retired 2026-07-14: _MOE_480B_LITE (the 480B at IQ1_M, ~1.7 bpw) backed a
 # `lite_architect` agent that existed to be the *fast* architect. It wasn't.
@@ -322,7 +302,8 @@ _MOE_80B_Q8 = _create_model_config(
 # every prompt, and the server retries a reasoning-only completion once with
 # enable_thinking off (llama_server.proxy_sync). The DEV-934 eval ran 8 of 8
 # with neither a 502 nor a fallback.
-# Expert cache (DEV-979, v1.1.1): the same treatment as _MOE_80B_Q8. Measured
+# Expert cache (DEV-979, v1.1.1): 3,456 MiB of the hottest experts on
+# the GPU, with 95% of cache misses computed on the CPU. Measured
 # back to back, 512-token decode from a cold cache: 19.9 tok/s without it,
 # 22.3 with 1,728 MiB, 25.0 with 3,456 MiB (2,099 MiB free after load), all
 # at a 0.95 CPU share. moe-cache-tune.py predicted 25.5 warm at 3,456.
@@ -747,12 +728,11 @@ _DENSE_GEMMA4 = _create_model_config(
     n_ubatch=2048,
 )
 
-# Implementer window tiers (DEV-1036), for the golden-set replay only: the
-# same model, prompt, sampling and reasoning budget as the 64K agent, with a
-# larger window paid for by keeping more expert layers on the CPU. They exist
-# so `implementer` and `ornith` can be scored on the golden cases whose
-# editable file does not fit 64K (a 49K-token and a 118K-token file); live
-# routing still sends such a prompt to deep_implementer.
+# Implementer window tiers (DEV-1036): the same model, prompt, sampling and
+# reasoning budget as the 64K agent, with a larger window paid for by keeping
+# more expert layers on the CPU. A prompt too large for the 64K agent goes to
+# them (settings.IMPLEMENTER_WINDOW_TIERS): in the golden-set replay from the
+# start, and in the pipeline since DEV-1043.
 # Both files' trained windows cover 192K (Qwen4 1,048,576; Ornith 262,144).
 # Measured 2026-12-08 on v1.1.1, desktop ~0.4 GiB, with a prompt that nearly
 # fills the window (107,861 tokens at 128K, 173,763 at 192K;
@@ -792,12 +772,6 @@ AGENTS = {
         'Implementer — Ornith-1.5-35B-A3B Q4_K_M (3B/35B MoE, 64K ctx Q8_0, ngl=41 n_cpu_moe=20, --reasoning-budget 4096, publisher sampling temp 0.6 top_k 20, retry-only since DEV-931)',
         _IMPLEMENTER_SYSTEM_PROMPT,
         _MOE_ORNITH,
-        executor=True
-    ),
-    'deep_implementer': _create_agent_config(
-        'Implementer — Coder-Next Q8_0 (3B/80B MoE, 256K ctx Q8_0, ngl=48 cpu_moe, expert cache 3456 MiB at 0.95 CPU share, deep reasoning)',
-        _IMPLEMENTER_SYSTEM_PROMPT,
-        _MOE_80B_Q8,
         executor=True
     ),
     'fast_implementer': _create_agent_config(
@@ -841,29 +815,29 @@ AGENTS = {
         _MOE_35B,
         executor=True
     ),
-    # Window tiers for the golden-set replay (DEV-1036): reached only through
-    # IMPLEMENTER_WINDOW_TIERS below, when a golden case does not fit the 64K
-    # agent. In no rotation, tier or allowed list.
+    # Window tiers (DEV-1036), reached only when a prompt does not fit the 64K
+    # agent. In no rotation, tier or allowed list; settings.IMPLEMENTER_WINDOW_TIERS
+    # lists them.
     'implementer_128k': _create_agent_config(
-        'Implementer — Qwen4-35B-A3B at 128K (n_cpu_moe=30), eval-only window tier for implementer (DEV-1036)',
+        'Implementer — Qwen4-35B-A3B at 128K (n_cpu_moe=30), window tier for implementer (DEV-1036)',
         _IMPLEMENTER_SYSTEM_PROMPT,
         _MOE_QWEN4_128K,
         executor=True
     ),
     'implementer_192k': _create_agent_config(
-        'Implementer — Qwen4-35B-A3B at 192K (n_cpu_moe=33), eval-only window tier for implementer (DEV-1036)',
+        'Implementer — Qwen4-35B-A3B at 192K (n_cpu_moe=33), window tier for implementer (DEV-1036)',
         _IMPLEMENTER_SYSTEM_PROMPT,
         _MOE_QWEN4_192K,
         executor=True
     ),
     'ornith_128k': _create_agent_config(
-        'Implementer — Ornith-1.5-35B-A3B at 128K (n_cpu_moe=24), eval-only window tier for ornith (DEV-1036)',
+        'Implementer — Ornith-1.5-35B-A3B at 128K (n_cpu_moe=24), window tier for ornith (DEV-1036)',
         _IMPLEMENTER_SYSTEM_PROMPT,
         _MOE_ORNITH_128K,
         executor=True
     ),
     'ornith_192k': _create_agent_config(
-        'Implementer — Ornith-1.5-35B-A3B at 192K (n_cpu_moe=26), eval-only window tier for ornith (DEV-1036)',
+        'Implementer — Ornith-1.5-35B-A3B at 192K (n_cpu_moe=26), window tier for ornith (DEV-1036)',
         _IMPLEMENTER_SYSTEM_PROMPT,
         _MOE_ORNITH_192K,
         executor=True
@@ -943,15 +917,6 @@ AGENTS = {
         executor=True,
         chat_template_kwargs={'reasoning_effort': 'medium'},
     ),
-}
-
-# DEV-1036: the larger-window agents a golden-set replay steps to, in order,
-# when a case does not fit the agent it was asked to run on. Read by
-# scripts/replay_implementer.py and scripts/eval_repeat.py and by nothing in
-# the pipeline: live routing is unchanged (Keith, 2026-12-08).
-IMPLEMENTER_WINDOW_TIERS: dict[str, list[str]] = {
-    'implementer': ['implementer_128k', 'implementer_192k'],
-    'ornith': ['ornith_128k', 'ornith_192k'],
 }
 
 # Names that resolve to an agent on lookup; not listed in /v1/models.

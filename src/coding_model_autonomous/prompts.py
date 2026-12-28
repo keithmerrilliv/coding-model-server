@@ -68,7 +68,7 @@ ARCHITECT_SYSTEM_PROMPT = textwrap.dedent("""\
 
     <<<COMPLEXITY>>>
     Tier: <low|medium|high|extreme>
-    Recommended agent: <fast_implementer|implementer|deep_implementer>
+    Recommended agent: <fast_implementer|implementer>
     Justification: <one or two sentences citing concrete signals — file count,
     language count, algorithmic depth, integration surface, edge-case density,
     test surface — that drove the tier and agent choice>
@@ -83,7 +83,7 @@ ARCHITECT_SYSTEM_PROMPT = textwrap.dedent("""\
     - high:    7+ files OR cross-language OR non-trivial algorithms (parsers,
                schedulers, custom data structures) OR external integrations
                (HTTP clients, DB schemas) OR 30+ test cases. Suits
-               `deep_implementer`.
+               `implementer`.
     - extreme: production system with concurrency, persistence, or security
                surface; multi-module refactor of an existing codebase; or
                anything where correctness depends on subtle invariants.
