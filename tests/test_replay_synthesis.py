@@ -318,6 +318,9 @@ def test_git_is_told_to_trust_the_repository_and_nothing_else(monkeypatch):
     for key in ("GIT_CONFIG_COUNT", "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_0"):
         monkeypatch.setenv(key, "0")      # so that monkeypatch puts back what was there
         monkeypatch.delenv(key)
+    # Only what trust_repo adds: GitHub's checkout action puts `*` in the global file.
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     rs.trust_repo()
     out = subprocess.run(["git", "config", "--get-all", "safe.directory"], capture_output=True, text=True)
     assert str(rs.REPO) in out.stdout.split()
