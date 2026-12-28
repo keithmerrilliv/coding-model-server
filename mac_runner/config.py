@@ -79,7 +79,7 @@ class Config:
     VM = os.getenv("CODING_MODEL_RUNNER_VM", "1").lower() not in (
         "0", "false", "no")
     VM_IMAGE = os.getenv("CODING_MODEL_RUNNER_VM_IMAGE",
-                         "ghcr.io/cirruslabs/macos-tahoe-xcode:26.5")
+                         "ghcr.io/cirruslabs/macos-golden-gate-xcode:27.3")
     # The guest agent answers about 4 s after boot; the generous default absorbs
     # a cold host and first-boot Spotlight churn.
     VM_BOOT_TIMEOUT = int(os.getenv("CODING_MODEL_RUNNER_VM_BOOT_TIMEOUT", "300"))
