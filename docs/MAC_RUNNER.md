@@ -95,7 +95,9 @@ tart pull ghcr.io/cirruslabs/macos-golden-gate-xcode:27.3   # or CODING_MODEL_RU
 # became inactive" about 30 MB into the stream, so the package cache arrives
 # truncated and package resolution fails. 2.42.0 works; if brew installed
 # 2.43.0, install 2.42.0 from the tap's earlier formula and `brew pin tart`.
-# Before unpinning, push ~/Library/Caches/coding-model-runner/pkgcache into a
+# Upstream: https://github.com/openai/tart/issues/1492 (fix proposed in
+# https://github.com/openai/tart/pull/1493). Unpin once a release carries the
+# fix. Before unpinning, push ~/Library/Caches/coding-model-runner/pkgcache into a
 # probe VM that way and compare sizes.
 
 # 6. The runner and tunnel LaunchAgents (edit their absolute paths first; see below).
