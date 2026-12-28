@@ -48,13 +48,21 @@ class FrameworkError(ValueError):
 VM_REQUIRED = frozenset({"xcodebuild_test"})
 
 
-def build_swift_test_cmd(worktree: Path, **opts: Any) -> list[str]:
-    # --disable-sandbox stops SwiftPM applying ITS OWN sandbox to manifest
-    # evaluation. macOS cannot nest sandboxes: with our sandbox-exec wrapper
-    # already applied, SwiftPM's inner sandbox_apply fails with EPERM and the
-    # run dies before compiling anything (DEV-294). This does not widen what
-    # the build can reach — our profile still confines the whole process tree.
-    cmd = ["swift", "test", "--parallel", "--disable-sandbox"]
+# ``confined`` below: does something outside the command hold the whole run (our
+# sandbox-exec wrapper, or the VM)? Only then may the toolchain's own sandbox go.
+# Without either it is the one layer left around model-written manifests and
+# macros, so it stays on (DEV-801).
+
+
+def build_swift_test_cmd(worktree: Path, *, confined: bool = False,
+                         **opts: Any) -> list[str]:
+    cmd = ["swift", "test", "--parallel"]
+    if confined:
+        # Stops SwiftPM applying ITS OWN sandbox to manifest evaluation. macOS
+        # cannot nest sandboxes: under our sandbox-exec wrapper SwiftPM's inner
+        # sandbox_apply fails with EPERM and the run dies before compiling
+        # anything (DEV-294). Our profile still confines the whole process tree.
+        cmd.append("--disable-sandbox")
     if filt := opts.get("filter"):
         cmd.extend(["--filter", filt])
     for sel in _selectors(opts.get("skip_filter")):
@@ -99,7 +107,8 @@ def _only_testing_args(opts: dict[str, Any]) -> list[str]:
     return args
 
 
-def build_xcodebuild_test_cmd(worktree: Path, derived_data: Path, **opts: Any) -> list[str]:
+def build_xcodebuild_test_cmd(worktree: Path, derived_data: Path, *,
+                              confined: bool = False, **opts: Any) -> list[str]:
     scheme = opts.get("scheme")
     if not scheme:
         raise FrameworkError("xcodebuild_test requires 'scheme'")
@@ -121,6 +130,8 @@ def build_xcodebuild_test_cmd(worktree: Path, derived_data: Path, **opts: Any) -
         # evaluation itself and macOS cannot nest sandboxes. Disabling it here
         # keeps the sandboxed step from trying again and failing with EPERM.
         "-disableAutomaticPackageResolution",
+    ]
+    if confined:
         # The SECOND place the toolchain sandboxes itself: swift-frontend runs
         # macro plugins under sandbox-exec, which nests exactly like SwiftPM's
         # manifest sandbox and fails the same way —
@@ -129,8 +140,7 @@ def build_xcodebuild_test_cmd(worktree: Path, derived_data: Path, **opts: Any) -
         # with sandbox_apply EPERM underneath. Any dependency using a macro
         # (mlx-swift's @TaskLocal here) breaks the build. $(inherited) so a
         # project's own OTHER_SWIFT_FLAGS survive being overridden here.
-        "OTHER_SWIFT_FLAGS=$(inherited) -disable-sandbox",
-    ]
+        cmd.append("OTHER_SWIFT_FLAGS=$(inherited) -disable-sandbox")
     # Signing. The binary MUST be signed: on Apple Silicon the kernel refuses
     # to exec unsigned arm64 code, so CODE_SIGNING_ALLOWED=NO got the xctest
     # host SIGKILLed on launch and made Gatekeeper raise the "is damaged ...
@@ -235,17 +245,19 @@ def build_resolve_cmd(framework: str, worktree: Path, derived_data: Path,
             *_project_selector(opts),
         ]
     if framework == "swift_test":
-        # swift_test passes --disable-sandbox, so SwiftPM never nests and the
+        # SwiftPM never nests (--disable-sandbox under our wrapper), so the
         # build resolves inline. No pre-step needed.
         return None
     return None
 
 
-def build_cmd(framework: str, worktree: Path, derived_data: Path, **opts: Any) -> list[str]:
+def build_cmd(framework: str, worktree: Path, derived_data: Path, *,
+              confined: bool = False, **opts: Any) -> list[str]:
     if framework == "swift_test":
-        return build_swift_test_cmd(worktree, **opts)
+        return build_swift_test_cmd(worktree, confined=confined, **opts)
     if framework == "xcodebuild_test":
-        return build_xcodebuild_test_cmd(worktree, derived_data, **opts)
+        return build_xcodebuild_test_cmd(
+            worktree, derived_data, confined=confined, **opts)
     raise FrameworkError(f"unsupported framework: {framework}")
 
 

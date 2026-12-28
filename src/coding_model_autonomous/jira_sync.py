@@ -36,6 +36,7 @@ Design rules:
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import threading
@@ -278,7 +279,6 @@ class JiraSync:
 
     @staticmethod
     def _payload(event: Event) -> dict:
-        import json
         try:
             return json.loads(event.payload_json) if event.payload_json else {}
         except (ValueError, TypeError):
@@ -366,27 +366,8 @@ class JiraSync:
                                "%s on issue %s: %s", gate.id, gate.jira_issue_key, e)
 
     def _handle_planner_ran(self, event: Event) -> None:
-        """Append a comment to the spec's epic with the planner outcome."""
-        if event.spec_id is None:
-            return
-        spec = self.db.get_spec(event.spec_id)
-        if spec is None or not spec.jira_epic_key:
-            return
-        import json
-        try:
-            payload = json.loads(event.payload_json) if event.payload_json else {}
-        except (ValueError, TypeError) as e:
-            # Bad JSON only degrades a cosmetic comment body, so don't fail the
-            # sync — but log it, and keep the clause narrow so a real error in
-            # the surrounding code isn't swallowed as "empty payload".
-            logger.debug("jira-sync: unparseable payload_json for event %s: %s", event.id, e)
-            payload = {}
-        body = "**Planner ran**\n\n```json\n" + str(payload) + "\n```"
-        try:
-            self.client.add_comment(spec.jira_epic_key, body)
-        except Exception as e:
-            logger.warning("jira-sync: failed to comment on epic %s: %s",
-                           spec.jira_epic_key, e)
+        """Comment on the spec epic with the planner outcome."""
+        self._comment_on_epic(event, "Planner ran")
 
     def _handle_agent_ran(self, event: Event) -> None:
         """Comment on the spec epic when an execution agent completes."""
@@ -402,12 +383,7 @@ class JiraSync:
         spec = self.db.get_spec(event.spec_id)
         if spec is None or not spec.jira_epic_key:
             return
-        import json
-        try:
-            payload = json.loads(event.payload_json) if event.payload_json else {}
-        except (ValueError, TypeError) as e:
-            logger.debug("jira-sync: unparseable payload_json for event %s: %s", event.id, e)
-            payload = {}
+        payload = json.dumps(self._payload(event), indent=2, ensure_ascii=False)
         body = f"**{label}**\n\n```json\n{payload}\n```"
         try:
             self.client.add_comment(spec.jira_epic_key, body)

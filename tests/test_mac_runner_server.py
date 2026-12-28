@@ -77,7 +77,7 @@ def test_swift_test_builds_and_launches_the_command(client, monkeypatch):
     assert resp.status_code == 200, resp.text
     assert resp.json()["passed"] is True
     # The framework arg reached build_cmd exactly once, so the command got built.
-    assert seen["cmd"] == ["swift", "test", "--parallel", "--disable-sandbox"]
+    assert seen["cmd"] == ["swift", "test", "--parallel"]
 
 
 def test_filter_is_forwarded_to_swift_test(client, monkeypatch):
@@ -96,8 +96,7 @@ def test_filter_is_forwarded_to_swift_test(client, monkeypatch):
               "filter": "MyTests"},
     )
 
-    assert seen["cmd"] == ["swift", "test", "--parallel", "--disable-sandbox",
-                           "--filter", "MyTests"]
+    assert seen["cmd"] == ["swift", "test", "--parallel", "--filter", "MyTests"]
 
 
 def test_missing_toolchain_reports_cleanly_instead_of_500(client, monkeypatch):
@@ -195,7 +194,7 @@ def test_sandbox_missing_binary_falls_back_unwrapped(client, monkeypatch):
 
     _post_swift_test(client)
 
-    assert seen["cmd"] == ["swift", "test", "--parallel", "--disable-sandbox"]
+    assert seen["cmd"] == ["swift", "test", "--parallel"]
 
 
 def test_sandbox_disabled_runs_unwrapped(client, monkeypatch):
@@ -205,7 +204,7 @@ def test_sandbox_disabled_runs_unwrapped(client, monkeypatch):
 
     _post_swift_test(client)
 
-    assert seen["cmd"] == ["swift", "test", "--parallel", "--disable-sandbox"]
+    assert seen["cmd"] == ["swift", "test", "--parallel"]
 
 
 def test_shipped_profile_denies_credentials_and_home_writes():
@@ -312,15 +311,23 @@ def test_package_resolution_runs_outside_the_sandbox(client, monkeypatch):
     assert "-disableAutomaticPackageResolution" in build, (
         "the build step must not re-resolve — with a sandbox that nests, "
         "and without one it wastes the pre-step")
-    # The toolchain sandboxes itself in TWO places. Macro plugins are the
-    # second: swift-frontend runs them under sandbox-exec, so any dependency
-    # using a macro nests and fails with "swift-plugin-server produced
-    # malformed response". Found only by running a real build (DEV-294).
-    macro_flag = [a for a in build if a.startswith("OTHER_SWIFT_FLAGS=")]
-    assert macro_flag, "macro plugins nest unless swift-frontend is told not to sandbox"
-    assert "-disable-sandbox" in macro_flag[0]
-    assert "$(inherited)" in macro_flag[0], (
-        "must not clobber a project's own OTHER_SWIFT_FLAGS")
+    # On the host nothing wraps this run (DEV-403), so the compiler's own
+    # sandbox around macro plugins is the only one, and stays on (DEV-801).
+    assert not [a for a in build if a.startswith("OTHER_SWIFT_FLAGS=")]
+
+
+def test_macro_plugins_drop_their_sandbox_only_inside_the_vm(tmp_path):
+    """swift-frontend runs macro plugins under its own sandbox, which nests and
+    fails with "swift-plugin-server produced malformed response" (DEV-294)."""
+    from mac_runner.frameworks import build_cmd
+    flags = {
+        confined: [a for a in build_cmd("xcodebuild_test", tmp_path, tmp_path,
+                                        confined=confined, scheme="Demo")
+                   if a.startswith("OTHER_SWIFT_FLAGS=")]
+        for confined in (True, False)}
+    # $(inherited): a project's own OTHER_SWIFT_FLAGS must survive.
+    assert flags[True] == ["OTHER_SWIFT_FLAGS=$(inherited) -disable-sandbox"]
+    assert flags[False] == []
 
 
 def test_swift_test_disables_swiftpms_own_sandbox(client, monkeypatch):
