@@ -442,11 +442,18 @@ def list_directory(path):
         return f"Error listing directory: {str(e)}"
 
 
+def _shown(path):
+    """*path* as the agent should name it next: relative to the workspace, which
+    is where every file tool resolves a relative path, else in full."""
+    rel = os.path.relpath(path, get_workspace())
+    return os.path.abspath(path) if rel.split(os.sep)[0] == os.pardir else rel
+
+
 def glob_files(pattern):
     """Find files matching a glob pattern.
 
     Supports patterns like:
-        *.swift           - Swift files in current dir
+        *.swift           - Swift files in the workspace root
         **/*.swift        - Swift files recursively
         src/**/*.py       - Python files under src/
         /absolute/path/*  - Files in absolute path
@@ -456,13 +463,8 @@ def glob_files(pattern):
         if not pattern:
             return "Error: No glob pattern provided"
 
-        # Unrooted patterns glob the workspace, not the CWD (which is the repo).
-        if not pattern.startswith('/') and not pattern.startswith('.'):
-            if '/' not in pattern or pattern.startswith('**'):
-                pattern = os.path.join(get_workspace(), pattern)
-
-        # Expand user home if present
-        pattern = os.path.expanduser(pattern)
+        # Relative patterns glob the workspace, not the CWD (which is the repo).
+        pattern = resolve_for_read(pattern)
 
         # A pattern rooted in a protected path asks once, like READ_FILE, and
         # an approval covers everything under that root. Otherwise protected
@@ -498,15 +500,7 @@ def glob_files(pattern):
         result_lines.append("")
 
         for match in matches[:max_results]:
-            # Show relative path if possible
-            try:
-                rel_path = os.path.relpath(match)
-                if not rel_path.startswith('..'):
-                    result_lines.append(f"  {rel_path}")
-                else:
-                    result_lines.append(f"  {match}")
-            except ValueError:
-                result_lines.append(f"  {match}")
+            result_lines.append(f"  {_shown(match)}")
 
         if truncated:
             result_lines.append(f"\n... and {len(matches) - max_results} more")
@@ -522,12 +516,12 @@ def grep_search(payload):
     """Search for pattern in files.
 
     Payload format (one of):
-        pattern                     - Search pattern in current directory
+        pattern                     - Search pattern in the workspace
         pattern|path                - Search pattern in specific path
         pattern|path|options        - With options like -i (case insensitive), -n (line numbers)
 
     Examples:
-        TODO                        - Find TODO in current dir
+        TODO                        - Find TODO in the workspace
         def.*init|*.py              - Find 'def.*init' in Python files
         import|src/|i               - Case-insensitive search for 'import' in src/
     """
@@ -540,8 +534,8 @@ def grep_search(payload):
         if not pattern:
             return "Error: No search pattern provided"
 
-        # Expand path
-        search_path = os.path.expanduser(path)
+        # Relative paths search the workspace, not the CWD (which is the repo).
+        search_path = resolve_for_read(path)
         if not os.path.exists(search_path):
             return f"Error: Path not found: {path}"
 
@@ -612,11 +606,7 @@ def grep_search(payload):
                     files_matched += 1
                     lines = content.split('\n')
 
-                    # Get relative path
-                    try:
-                        rel_path = os.path.relpath(filepath)
-                    except ValueError:
-                        rel_path = filepath
+                    rel_path = _shown(filepath)
 
                     # Precompute newline offsets ONCE so per-match line lookup
                     # is O(log lines) via bisect instead of O(file_size) per

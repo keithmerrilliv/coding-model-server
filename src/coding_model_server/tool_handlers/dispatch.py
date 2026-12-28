@@ -99,6 +99,21 @@ def _mask_protected_regions(text: str) -> str:
     return ''.join(chars)
 
 
+_AGENTIC_BLOCK_RE = re.compile(
+    r'<{1,3}(?:SCRATCHPAD|PLAN)>{1,3}\s*.*?(?=<{1,3}\w+>{1,3}|\Z)', re.DOTALL)
+
+
+def _strip_agentic_blocks(text: str) -> str:
+    """Drop SCRATCHPAD and PLAN blocks, which run to the next marker, so they
+    do not leak into file content. One quoted in a fence or in a terminated
+    file payload is content: cutting it took the rest of the file too."""
+    out, last = [], 0
+    for m in _AGENTIC_BLOCK_RE.finditer(_mask_protected_regions(text)):
+        out.append(text[last:m.start()])
+        last = m.end()
+    return ''.join(out) + text[last:]
+
+
 def _normalize_standalone_search_replace(text):
     """Convert standalone git-style SEARCH/REPLACE blocks into <<<EDIT_FILE>>> blocks.
 
@@ -152,12 +167,7 @@ def process_remote_commands(response_text: str) -> Optional[str]:
     # Strip agentic markers (SCRATCHPAD, PLAN, CONFIDENCE) so they don't leak
     # into file content. These aren't tool commands but the command regex doesn't
     # know about them, so <<<CONFIDENCE>>>95 ends up inside WRITE_FILE payloads.
-    response_text = re.sub(
-        r'<{1,3}SCRATCHPAD>{1,3}\s*.*?(?=<{1,3}\w+>{1,3}|\Z)', '', response_text, flags=re.DOTALL
-    )
-    response_text = re.sub(
-        r'<{1,3}PLAN>{1,3}\s*.*?(?=<{1,3}\w+>{1,3}|\Z)', '', response_text, flags=re.DOTALL
-    )
+    response_text = _strip_agentic_blocks(response_text)
     response_text = _strip_confidence_markers(response_text)
 
     # Pre-process: convert standalone git-style SEARCH/REPLACE into EDIT_FILE blocks
