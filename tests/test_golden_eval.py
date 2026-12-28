@@ -522,7 +522,7 @@ def test_a_set_is_frozen_from_a_list_of_kept_cases():
         golden_select.chosen([cand], [{"case": "s1:r0"}] * 2)
 
 
-def test_a_delivered_specs_retries_are_candidates_once_each(tmp_path, monkeypatch):
+def test_a_finished_specs_retries_are_candidates_once_each(tmp_path, monkeypatch):
     import sqlite3
     monkeypatch.setattr(golden_select, "REPO", tmp_path)
     monkeypatch.setattr(golden_select, "ARCHIVE_SPECS", tmp_path / "specs")
@@ -540,5 +540,6 @@ def test_a_delivered_specs_retries_are_candidates_once_each(tmp_path, monkeypatc
         conn.execute("INSERT INTO events VALUES (?,'attempt_planned',?,'t',?)", (
             spec, f"2026-12-0{i + 1}", json.dumps({"role": "implementer", "retry": retry, "agent": "a"})))
     found = golden_select.retries(conn, {("s1", 1)})
-    assert [(c.spec_id, c.retry, c.cutoff, c.excluded) for c in found] == [
-        ("s1", 2, "2026-12-03", None), ("s1", 3, "2026-12-05", "no snapshot retry_2")]
+    assert [(c.spec_id, c.retry, c.cutoff, c.spec_status, c.excluded) for c in found] == [
+        ("s1", 2, "2026-12-03", "done", None), ("s1", 3, "2026-12-05", "done", "no snapshot retry_2"),
+        ("s2", 1, "2026-12-06", "failed", "no snapshot retry_0")]
