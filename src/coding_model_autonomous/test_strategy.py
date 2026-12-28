@@ -16,7 +16,7 @@ import textwrap
 from typing import NamedTuple
 
 from coding_model_autonomous.context import change_surface
-from coding_model_autonomous.test_runner import unsafe_ref_reason
+from coding_model_autonomous.test_runner import SELF_REPO_NAME, unsafe_ref_reason
 
 logger = logging.getLogger("orchestrator.test_strategy")
 
@@ -178,7 +178,28 @@ OPERATOR_STRATEGY_KEYS = ("repo", "protected_paths", "base_ref", "filter",
                            "execution_target", "framework", "skip_filter",
                            "default_actor_isolation",   # DEV-784
                            "device_destination",        # DEV-850
-                           "compile_destination")       # DEV-846
+                           "compile_destination",       # DEV-846
+                           "required")                  # DEV-1052
+
+
+def _add_what_the_plan_left_out(plan: dict, wanted: dict) -> None:
+    """Two keys the spec did not declare and the plan may not decide alone.
+
+    ``repo``: a plan that names this repository as its output location and not
+    in its test strategy got a sandbox without the repository's own packages,
+    so every attempt failed at `import coding_model_autonomous` (spec_fb0facb8,
+    DEV-1130). Only this repository is filled in: another output location is
+    free text ("new project").
+
+    ``required``: only the spec waives its tests (DEV-1052).
+    """
+    strategy = plan["test_strategy"]
+    location = plan.get("output_location")
+    repo = location.get("repo") if isinstance(location, dict) else None
+    if not strategy.get("repo") and "repo" not in wanted and repo == SELF_REPO_NAME:
+        wanted["repo"] = repo
+    if "required" not in wanted and strategy.get("required", True) is not True:
+        wanted["required"] = True
 
 
 def overlay_operator_test_strategy(yaml_text: str, spec_md: str,
@@ -204,13 +225,15 @@ def overlay_operator_test_strategy(yaml_text: str, spec_md: str,
         return yaml_text
     declared = spec_strategy.keys
     wanted = {k: declared[k] for k in OPERATOR_STRATEGY_KEYS if k in declared}
-    if not wanted:
-        return yaml_text
     try:
         plan = _yaml.safe_load(yaml_text)
     except _yaml.YAMLError:
         return yaml_text  # malformed YAML is rejected downstream, not here
     if not isinstance(plan, dict):
+        return yaml_text
+    if isinstance(plan.get("test_strategy"), dict):
+        _add_what_the_plan_left_out(plan, wanted)
+    if not wanted:
         return yaml_text
     strategy = plan.get("test_strategy")
     if not isinstance(strategy, dict):
@@ -228,7 +251,8 @@ def overlay_operator_test_strategy(yaml_text: str, spec_md: str,
     strategy.update({k: wanted[k] for k in changed})
     logger.warning(
         "spec %s: planner dropped or rewrote operator test_strategy key(s) "
-        "%s — restored verbatim from the spec (DEV-573)",
+        "%s — restored from the spec, or from the plan's own output location "
+        "(DEV-573, DEV-1130)",
         spec_id, ", ".join(sorted(changed)))
     return _yaml.safe_dump(plan, sort_keys=False)
 

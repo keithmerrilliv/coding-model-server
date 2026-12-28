@@ -522,6 +522,9 @@ class ImplementerResult:
     # The daemon records it and, when a planned file is missing, says so in the
     # feedback, because a file cut at a marker is not a file the model forgot.
     marker_anomalies: list[str] = field(default_factory=list)
+    # DEV-1200: the response was cut off at the output limit and these edit
+    # blocks were left out. None on every complete response.
+    cut_off_dropped: Optional[list[str]] = None
 
 
 @dataclass

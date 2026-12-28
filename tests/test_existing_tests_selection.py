@@ -316,7 +316,7 @@ def test_selected_existing_tests_are_on_the_pytest_command_line(self_repo, spec_
     # The overlay src first, then the selected file's own directory — what
     # prepend mode would have inserted for a conftest's sibling imports.
     assert captured["extra_env"] == {"PYTHONPATH": os.pathsep.join(
-        [str(overlay_root / "src"), str(overlay_root / "tests")])}
+        [str(overlay_root / "src"), str(overlay_root), str(overlay_root / "tests")])}
     assert passed is True
     header, _, rest = output.partition("\n")
     assert header == (f"{tr.EXISTING_TESTS_MARKER} mode=imports selected=1 "
@@ -459,3 +459,51 @@ class TestInTheRealSandbox:
         assert split.existing_passed > 0 and split.new_passed == 1
         assert f"selected={split.selected}" in output.splitlines()[0]
         assert REAL_TEST in output.splitlines()[0]
+
+    def test_a_new_test_may_use_the_repositorys_shared_fixtures(self, tmp_path, monkeypatch):
+        """spec_cc61481d: a correct attempt failed twelve tests on `fixture 'db'
+        not found`, because tests/conftest.py was protected and so not in the
+        workspace (DEV-1130)."""
+        monkeypatch.delenv(tr.EXISTING_TESTS_MODE_ENV, raising=False)
+        spec_dir = self._spec(tmp_path, _head_file(REAL_MODULE))
+        (spec_dir / "tests" / "test_new.py").write_text(
+            "def test_new(db):\n"
+            "    assert db.create_spec(title='t', source_md_path='spec.md').title == 't'\n")
+        passed, output = tr.run_tests(spec_dir, framework="pytest", timeout=240, repo=SELF)
+        split = tr.parse_test_split(output)
+        assert passed is True, output[-3000:]
+        assert split.new_passed == 1 and split.existing_passed > 0
+
+    def test_a_broken_mac_runner_edit_reds_its_existing_tests(self, tmp_path, monkeypatch):
+        """spec_6b993840: an edit outside src/ selected no existing test, and
+        this very line reached the code-review gate (DEV-1167)."""
+        monkeypatch.delenv(tr.EXISTING_TESTS_MODE_ENV, raising=False)
+        good = _head_file("mac_runner/environment.py")
+        line = 'k, _, v = part.partition("=")'
+        assert line in good
+        spec_dir = tmp_path / "spec_mac"
+        (spec_dir / "mac_runner").mkdir(parents=True)
+        (spec_dir / "tests").mkdir()
+        (spec_dir / "mac_runner" / "environment.py").write_text(
+            good.replace(line, 'k, _, v = destination.partition("=")'))
+        # The repository's test is in the workspace: it is newer than HEAD here.
+        (spec_dir / "tests" / "test_platform_of.py").write_text(
+            Path(__file__).with_name("test_platform_of.py").read_text())
+        passed, output = tr.run_tests(spec_dir, framework="pytest", timeout=240, repo=SELF)
+        split = tr.parse_test_split(output)
+        assert "mac_runner.environment" in output.splitlines()[0]
+        assert "tests/test_mac_runner_device_leg.py" in output.splitlines()[0]
+        assert split.existing_passed > 0, output[-3000:]
+        assert passed is False and split.new_failed == 3
+
+
+def test_edited_modules_include_packages_beside_src(tmp_path, monkeypatch):
+    monkeypatch.setattr(tr, "_SERVER_REPO_ROOT", tmp_path / "repo")
+    for name in ("mac_runner", "tests", "src"):
+        (tmp_path / "repo" / name).mkdir(parents=True)
+        (tmp_path / "repo" / name / "__init__.py").write_text("")
+    ws = tmp_path / "ws"
+    for rel in ("mac_runner/environment.py", "scripts/tool.py", "tests/test_x.py"):
+        (ws / rel).parent.mkdir(parents=True, exist_ok=True)
+        (ws / rel).write_text("")
+    assert tr.edited_modules(ws) == ["mac_runner.environment"]

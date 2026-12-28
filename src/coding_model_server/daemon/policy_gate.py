@@ -24,6 +24,7 @@ from coding_model_autonomous.db import Database, GateAlreadyDecidedError
 from coding_model_autonomous.gate_policy import Policy, PolicyError, Tier
 from coding_model_autonomous.models import ArtifactKind, GateStatus, GateType, Spec
 from coding_model_autonomous.test_runner import _is_self_target_repo
+from coding_model_autonomous.test_strategy import parse_spec_test_strategy
 from coding_model_server.daemon import core
 
 logger = logging.getLogger(__name__)
@@ -131,9 +132,22 @@ def _release_problem(db: Database, spec: Spec, policy: Policy) -> Optional[str]:
     return None
 
 
-def _plan_problem(yaml_text: Optional[str]) -> Optional[str]:
+# What the spec itself must say before a rule may approve its plan. A key the
+# spec leaves out is the planner's choice, and then a person reads the plan.
+_SPEC_MUST_DECLARE = ("repo", "framework", "base_ref", "protected_paths")
+
+
+def _spec_text(db: Database, spec: Spec) -> str:
+    try:
+        return (db.spec_dir(spec.id) / spec.source_md_path).read_text()
+    except OSError:
+        return ""
+
+
+def _plan_problem(yaml_text: Optional[str], spec_md: str) -> Optional[str]:
     """Why this plan is not a rule's to approve, whatever its tier: it waives
-    its tests, or asks for a run on an attached device."""
+    its tests, asks for a run on an attached device, or rests on a target or a
+    protection the planner chose (DEV-1052)."""
     try:
         plan = yaml.safe_load(yaml_text or "")
     except yaml.YAMLError:
@@ -145,6 +159,10 @@ def _plan_problem(yaml_text: Optional[str]) -> Optional[str]:
         return "the plan does not require tests"
     if strategy.get("device_destination"):
         return "the plan asks for a device run"
+    declared = parse_spec_test_strategy(spec_md).keys
+    chosen = [k for k in _SPEC_MUST_DECLARE if k not in declared]
+    if chosen:
+        return "the spec does not declare " + ", ".join(chosen)
     return None
 
 
@@ -195,7 +213,7 @@ def decide(db: Database, spec: Spec, gate) -> "tuple[Optional[gate_policy.Rule],
             return None, problem
         tier = _release_tier(db, spec, policy, tier)
     else:
-        problem = _plan_problem(spec.normalized_yaml)
+        problem = _plan_problem(spec.normalized_yaml, _spec_text(db, spec))
         if problem:
             return None, problem
     rule = gate_policy.rule_for(policy, gate.gate_type, tier.tier)

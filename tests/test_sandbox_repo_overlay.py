@@ -7,6 +7,7 @@ bwrap sandbox binds only the venv and the spec workspace. The fix materializes
 a merged repo+workspace tree inside spec_dir and puts it on PYTHONPATH; the
 workspace copy must shadow the repo copy (tested-vs-shipped in miniature).
 """
+import os
 import subprocess
 from unittest import mock
 
@@ -97,8 +98,11 @@ def test_pytest_self_target_sets_pythonpath_and_ignore(spec_dir):
     captured = {}
     with mock.patch.object(tr, "_run_confined", _capture_confined(captured)):
         tr._run_local_tests(spec_dir, "pytest", 60, repo=SELF)
-    overlay_src = spec_dir / tr._REPO_OVERLAY_DIR / "src"
-    assert captured["kwargs"]["extra_env"] == {"PYTHONPATH": str(overlay_src)}
+    root = spec_dir / tr._REPO_OVERLAY_DIR
+    # src/ first, then the root (mac_runner imports from there), then tests/,
+    # whose conftest is loaded as a plugin (DEV-1130, DEV-1167).
+    assert captured["kwargs"]["extra_env"] == {"PYTHONPATH": os.pathsep.join(
+        [str(root / "src"), str(root), str(root / "tests")])}
     cmd = captured["raw_cmd"]
     assert str(spec_dir / tr._REPO_OVERLAY_DIR) in cmd[cmd.index("--ignore") :]
 

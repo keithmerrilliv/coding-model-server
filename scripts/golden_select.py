@@ -247,13 +247,31 @@ def done_firsts(conn) -> list[Candidate]:
     return out
 
 
+def chosen(kept: list[Candidate], picks: list[dict]) -> list[dict]:
+    """The golden-set rows for *picks*, in their order. A pick no kept
+    candidate matches is an error: its state could not be rebuilt."""
+    by_case = {f"{c.spec_id}:r{c.retry}": c for c in kept}
+    unknown = [p["case"] for p in picks if p["case"] not in by_case]
+    if unknown:
+        raise SystemExit(f"not a kept candidate: {', '.join(unknown)}")
+    if len({p["case"] for p in picks}) != len(picks):
+        raise SystemExit("a case is listed twice")
+    rows = []
+    for p in picks:
+        row = asdict(by_case[p["case"]])
+        row.pop("excluded", None)
+        rows.append({**row, **{k: v for k, v in p.items() if k != "case"}})
+    return rows
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--json", type=Path, help="write every candidate here")
-    ap.add_argument("--write", type=Path,
-                    help="freeze the golden set here: every kept near miss, plus the --done specs")
-    ap.add_argument("--done", nargs="*", default=[],
-                    help="spec ids whose first attempt joins the golden set")
+    ap.add_argument("--write", type=Path, help="freeze the --cases in this file as a golden set")
+    ap.add_argument("--cases", type=Path,
+                    help='JSON list of what to freeze: {"case": "<spec id>:r<retry>", "note": …}')
+    ap.add_argument("--version", type=int, help="the new set's version")
+    ap.add_argument("--ticket", help="the ticket the set is frozen under")
     args = ap.parse_args(argv)
     sys.path.insert(0, str(REPO / "src"))
     conn = sqlite3.connect(f"file:{ARCHIVE_DB}?mode=ro", uri=True)
@@ -269,20 +287,17 @@ def main(argv: list[str] | None = None) -> int:
     if args.json:
         args.json.write_text(json.dumps([asdict(c) for c in cands], indent=1))
     if args.write:
-        done = {c.spec_id: c for c in kept if c.kind == "done_first"}
-        unknown = [s for s in args.done if s not in done]
-        if unknown:
-            raise SystemExit(f"not a kept done-spec candidate: {', '.join(unknown)}")
-        cases = [asdict(c) for c in kept if c.kind == "near_miss"] + \
-                [asdict(done[s]) for s in args.done]
-        for c in cases:
-            c.pop("excluded", None)
+        if not (args.cases and args.version and args.ticket):
+            ap.error("--write needs --cases, --version and --ticket")
+        if args.write.exists():
+            raise SystemExit(f"{args.write} exists; a frozen set is never rewritten")
+        cases = chosen(kept, json.loads(args.cases.read_text()))
         import hashlib
         tasks = REPO / "scripts" / "eval_tasks.json"
         golden = {
-            "version": 1,
+            "version": args.version,
             "frozen_on": __import__("datetime").date.today().isoformat(),
-            "ticket": "DEV-978",
+            "ticket": args.ticket,
             "definition": ("near_miss: the attempt after a 'does not compile' rejection whose build "
                            "output shows 1-2 compiler errors (deduplicated by file, line, message) "
                            "in one file; done_first: retry 0 of a DONE spec, from its approved "

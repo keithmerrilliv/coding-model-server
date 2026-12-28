@@ -63,6 +63,9 @@ rs.load_env()
 
 ARCHIVE_DB = rs.ARCHIVE_DB
 ARCHIVE_SPECS = rs.ARCHIVE_SPECS
+# The check never judged the code: the runner did not answer, or its test VM
+# failed before the tests. eval_repeat runs such a replay again on a resume.
+NO_VERDICT = "the build check never ran the code"
 GOLDEN = REPO / "eval" / "golden_set_v1.json"
 EMPTY_AGENT = "__empty__"
 logger = logging.getLogger("replay_implementer")
@@ -301,7 +304,7 @@ def _replay_once(case: dict, agent: str, scratch: Path, *, archive_db: Path = AR
             # property of the agent, not an attempt: kept out of pass rates.
             return {**row, "status": "ineligible", "reason": row["error"][:200]}
         if build is not None and build["requeued"]:
-            return {**row, "status": "unreproducible", "reason": "runner unreachable"}
+            return {**row, "status": "unreproducible", "reason": NO_VERDICT}
         assists = _assists(db, spec_id, case["cutoff"])
         if assists:
             row["assists"] = assists

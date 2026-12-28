@@ -482,3 +482,33 @@ def test_positive_control_leaves_out_attempts_that_reached_no_gate():
     assert s["x"]["positive_control"] == {"done_cases": 2, "agree_with_archive": 2,
                                           "no_gate_excluded": 2}
     assert "2/2 done-spec runs (2 more left out" in eval_report.markdown(s)
+
+
+def test_a_control_case_runs_as_often_as_it_says():
+    import eval_repeat
+    cases = [{"spec_id": "s1", "retry": 0}, {"spec_id": "s2", "retry": 1, "runs": 1}]
+    todo = [(c["spec_id"], run) for _, c, run in eval_repeat.plan(["a"], cases, 3, set())]
+    assert todo == [("s1", 0), ("s2", 0), ("s1", 1), ("s1", 2)]
+
+
+def test_a_replay_whose_check_never_ran_is_run_again(tmp_path):
+    import eval_repeat
+    import replay_implementer
+    out = tmp_path / "o.jsonl"
+    row = {"agent": "a", "case": "s1:r0", "status": "unreproducible"}
+    out.write_text("".join(json.dumps({**row, "run": i, "reason": why}) + "\n" for i, why in enumerate(
+        (replay_implementer.NO_VERDICT, "runner unreachable", "the archive lacks retry_0"))))
+    assert eval_repeat.done_keys(out) == {("a", "s1:r0", 2)}
+
+
+def test_a_set_is_frozen_from_a_list_of_kept_cases():
+    cand = golden_select.Candidate(
+        kind="done_first", spec_id="s1", retry=0, framework="pytest", repo="r",
+        archived_agent="a", archived_outcome="approved", cutoff="2026-12-01", snapshot=None)
+    [row] = golden_select.chosen([cand], [{"case": "s1:r0", "note": "control", "runs": 1}])
+    assert row["spec_id"] == "s1" and row["note"] == "control" and row["runs"] == 1
+    assert "excluded" not in row and "case" not in row
+    with pytest.raises(SystemExit, match="s2:r0"):
+        golden_select.chosen([cand], [{"case": "s2:r0"}])
+    with pytest.raises(SystemExit, match="twice"):
+        golden_select.chosen([cand], [{"case": "s1:r0"}] * 2)

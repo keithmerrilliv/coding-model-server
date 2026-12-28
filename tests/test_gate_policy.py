@@ -173,8 +173,25 @@ def policy_on(monkeypatch, tmp_path):
     return path
 
 
+DECLARING_SPEC = """# demo
+
+## test_strategy
+
+```yaml
+framework: swift_test
+repo: centipede
+base_ref: main
+protected_paths:
+  - Package.swift
+```
+"""
+
+
 def _spec(db, plan=PLAN, *, tier_existing=None):
     spec = db.create_spec(title="demo", source_md_path="spec.md")
+    spec_dir = db.spec_dir(spec.id)
+    spec_dir.mkdir(parents=True, exist_ok=True)
+    (spec_dir / "spec.md").write_text(DECLARING_SPEC)
     text = yaml.safe_dump(plan, sort_keys=False)
     db.update_spec_status(spec.id, SpecStatus.PLAN_REVIEW, normalized_yaml=text)
     pg.assign_plan_tier(db, db.get_spec(spec.id), text, tier_existing)
