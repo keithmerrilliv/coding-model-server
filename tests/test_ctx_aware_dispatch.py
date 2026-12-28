@@ -26,7 +26,7 @@ from coding_model_autonomous.outcome import (
 
 def test_known_agent_limits_come_from_config():
     assert budgeting._agent_ctx_limit("fast_implementer") == 65536
-    assert budgeting._agent_ctx_limit("deep_implementer") == 262144
+    assert budgeting._agent_ctx_limit("implementer_192k") == 196608
 
 
 def test_alias_resolves_before_lookup(monkeypatch):
@@ -54,9 +54,9 @@ def test_fitting_prompt_keeps_the_chosen_agent():
 
 def test_oversized_prompt_escalates_to_a_window_that_fits():
     """Run 21 v2's shape: ~300K chars (~100K tokens) + 32K completion needs
-    ~132K — implementer and fast (64K) can't, moe (116K) can't, deep can."""
+    ~132K: over 64K and over the 128K tier, inside the 192K one."""
     got = budgeting._ctx_capable_agent("spec_t", "fast_implementer", _messages(300_000), 32_000)
-    assert got == "deep_implementer"
+    assert got == "implementer_192k"
 
 
 def test_moderate_prompt_takes_the_first_fitting_rotation_agent():
@@ -80,7 +80,7 @@ def test_nothing_fits_is_refused_before_the_call():
         budgeting._ctx_capable_agent("spec_t", "fast_implementer",
                              _messages(2_000_000), 32_000)
     # The message has to name the numbers an operator needs to act.
-    assert "262144" in str(exc.value)
+    assert "196608" in str(exc.value)
 
 
 def test_refusal_classifies_as_a_no_verdict_park():

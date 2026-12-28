@@ -230,14 +230,13 @@ for method, prefill figures, and the caveat about raw-vs-proxy numbers).
 | Agent | Role | Model | Active/Total | Context | KV | GPU offload | Decode tok/s |
 |-------|------|-------|--------------|---------|-----|-------------|-----:|
 | `implementer` | Default implementation (Qwen4 since DEV-1033) | Qwen4-35B-A3B UD-Q4_K_M | 3B/35B + 11.5 GB n-gram table | 64K | Q8_0 | ngl 41, n_cpu_moe 26, `--reasoning-budget 8192` (DEV-1040); publisher sampling: temperature 1.0, top_p 0.95, top_k 20 | 43 short, 40 at a 20K-token prompt (v1.1.1, 2026-12-08) |
-| `deep_implementer` | Deep reasoning | Qwen3-Coder-Next Q8_0 | 3B/80B | 256K | Q8_0 | ngl 48, cpu_moe, expert cache 3456 MiB at 0.95 CPU share (DEV-979) | 27.0 ¶ |
 | `fast_implementer` | Fast implementation | Qwen3-Coder-30B Q4_K_M | 3B/30B | 64K | Q8_0 | ngl 49, n_cpu_moe 26 | 58.2 |
 | `deep_reviewer` | Reviewer (DEV-935) | Qwen3.8-Flash-Next UD-Q4_K_XL | 6B/125B + 51B n-gram | 128K | Q8_0 | ngl 49, cpu_moe, expert cache 3456 MiB at 0.95 CPU share (DEV-979), `reasoning_effort=medium` | 25.0 ¶ |
 | `synthesizer` | Synthesis and its repair round | Qwen3.8-Flash-Next UD-Q4_K_XL (shares `deep_reviewer`'s process) | 6B/125B + 51B n-gram | 128K | Q8_0 | ngl 49, cpu_moe, expert cache 3456 MiB at 0.95 CPU share (DEV-979), `reasoning_effort=medium` | 25.0 ¶ |
 | `dense_architect` | Planner | Qwen3.6-27B MTP Q4_K_M (dense) | 27B dense | 64K | Q4_0 | ngl 66, **n_cpu_ffn 33**, MTP speculative decode | 17.4 † |
 | `qwen38_architect` | Architect, the design phase (DEV-928) | Qwen3.8-27B UD-Q4_K_M (dense) | 27B dense | 64K | Q4_0 | ngl 66, n_cpu_ffn 38, MTP speculative decode, `reasoning_effort=medium` | 20.5 ‡ |
 | `qwen38_architect_160k` / `_192k` | Architect window fallback (DEV-1008): only when a design prompt does not fit 64K | Qwen3.8-27B UD-Q4_K_M (same weights) | 27B dense | 160K / 192K | Q4_0 | n_cpu_ffn 60 / 65 | 12.3 / 11.2 at ~97K depth |
-| `implementer_128k` / `_192k`, `ornith_128k` / `_192k` | Eval-only window tiers (DEV-1036): a golden-set replay steps to them when a case does not fit the 64K agent; live routing never does | Same weights as `implementer` (Qwen4) and `ornith` | 3B/35B | 128K / 192K | Q8_0 | n_cpu_moe 30 / 33 (Qwen4), 24 / 26 (Ornith) | Qwen4 29.9 / 24.2, Ornith 40.1 / 32.1 with the window nearly full |
+| `implementer_128k` / `_192k`, `ornith_128k` / `_192k` | Window tiers: where a prompt goes when it does not fit the 64K agent (DEV-1036, DEV-1043) | Same weights as `implementer` (Qwen4) and `ornith` | 3B/35B | 128K / 192K | Q8_0 | n_cpu_moe 30 / 33 (Qwen4), 24 / 26 (Ornith) | Qwen4 29.9 / 24.2, Ornith 40.1 / 32.1 with the window nearly full |
 | `ornith` | Retry-only implementation (DEV-931) | Ornith-1.5-35B-A3B Q4_K_M | 3B/35B | 64K | Q8_0 | ngl 41, n_cpu_moe 20, `--reasoning-budget 4096` (DEV-931); publisher sampling: temperature 0.6, top_p 0.95, top_k 20 (DEV-989) | 72.7 ‡ |
 
 † Measured 2026-09-19 through the managed path on a 53,333-token architect
@@ -249,9 +248,9 @@ comparable to it — re-measuring the roster on one basis is
 
 ¶ Short-prompt decode on llama-server v1.1.1 with the expert cache, 512 tokens
 from a cold cache ([DEV-979](https://keith-merrill4.atlassian.net/browse/DEV-979),
-2026-12-04). The same bench without the cache read 19.5 (`deep_implementer`)
-and 19.9 (`deep_reviewer`). Upstream's `moe-cache-tune.py` measured 40.6 and
-about 25 warm over a few thousand tokens.
+2026-12-04). The same bench without the cache read 19.9
+(`deep_reviewer`). Upstream's `moe-cache-tune.py` measured about 25 warm over a
+few thousand tokens.
 
 ‡ Short-prompt decode on llama-server v0.7.0 (DEV-933 benchmark, 2026-10-21);
 the 122B it replaced read 20.6 on the same bench. Through the chat path the
@@ -280,8 +279,9 @@ largely because it was too slow: on golden set v1 it passed 53% of the common
 cases against the implementer's 56%, at a median 4.5 model minutes a replay,
 and passed no case the implementer fails. Tier `extreme` now starts on
 `implementer`. The rotation is ordered by what an attempt costs: the three
-35B-class decoders, then the `deep_implementer` window fallback (DEV-821),
-which is where a prompt too large for a 64K window goes. `ornith` joined the rotation
+35B-class decoders. A prompt too large for a 64K window goes to the same models
+at 128K or 192K; `deep_implementer` (Qwen3-Coder-Next, 80B at 256K), which took
+those prompts before, was retired on 2026-12-28 (DEV-1043). `ornith` joined the rotation
 (DEV-931) **retry-only**: it is deliberately absent from
 `ALLOWED_IMPLEMENTER_AGENTS` and the complexity-tier map, so neither an
 architect recommendation nor a tier default can put it on attempt 1. Attempt 1

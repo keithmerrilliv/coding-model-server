@@ -13,7 +13,7 @@ from coding_model_autonomous import retry_policy as rp
 from coding_model_autonomous.models import EventKind
 
 WINDOWS = {"implementer": 65536, "ornith": 65536,
-           "fast_implementer": 65536, "deep_implementer": 262144}
+           "fast_implementer": 65536}
 COMPLETION = 16000
 RUN61_CALLS = [9_100, 18_357, 14_600, 14_742, 14_600]      # sums to 71,399
 
@@ -72,7 +72,7 @@ def test_run61_as_it_was_now_picks_the_first_fit_not_the_last(monkeypatch):
     in for it."""
     monkeypatch.setattr(rp, "_IMPLEMENTER_ROTATION", [
         "implementer", "fast_implementer", "ornith", "wide", "deep_implementer"])
-    windows = {**WINDOWS, "wide": 131072}
+    windows = {**WINDOWS, "wide": 131072, "deep_implementer": 262144}
     eligible = rp.eligible_agents(71_399 + COMPLETION, windows.get)
     assert eligible == ["wide", "deep_implementer"]
     assert rp._rotation_pick("fast_implementer", 1, eligible=eligible) == "wide"
@@ -85,8 +85,15 @@ def test_an_eligible_initial_agent_keeps_the_old_offset():
     assert rp._rotation_pick("fast_implementer", 1, eligible=eligible) == "implementer"
 
 
-def test_a_prompt_only_deep_holds_still_reaches_deep():
-    """DEV-821's window fallback is untouched."""
-    eligible = rp.eligible_agents(200_000, WINDOWS.get)
-    assert eligible == ["deep_implementer"]
-    assert rp._rotation_pick("fast_implementer", 1, eligible=eligible) == "deep_implementer"
+def test_a_prompt_past_64k_still_changes_model_on_every_retry():
+    """The 64K agents drop out and their own larger windows take their places,
+    so the walk goes on: Qwen4, Ornith, Qwen4 (DEV-1043)."""
+    windows = {**WINDOWS, "implementer_128k": 131072, "implementer_192k": 196608,
+               "ornith_128k": 131072, "ornith_192k": 196608}
+    assert rp.eligible_agents(90_000, windows.get) == ["implementer_128k", "ornith_128k"]
+    eligible = rp.eligible_agents(150_000, windows.get)
+    assert eligible == ["implementer_192k", "ornith_192k"]
+    assert [rp._rotation_pick("implementer", n, eligible=eligible) for n in (1, 2, 3)] \
+        == ["ornith_192k", "implementer_192k", "ornith_192k"]
+    assert rp._rotation_pick("fast_implementer", 1, eligible=eligible) == "implementer_192k"
+    assert rp.eligible_agents(200_000, windows.get) is None

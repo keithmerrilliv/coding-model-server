@@ -13,7 +13,7 @@ from coding_model_autonomous import (
     settings,
 )
 from coding_model_autonomous.retry_policy import (
-    rotation as _implementer_rotation,
+    dispatch_candidates,
     record_reroute,)
 from coding_model_autonomous import context as _context
 
@@ -119,8 +119,7 @@ def _ctx_capable_agent(spec_id: str, agent: "str | None", messages: list,
     complexity recommendation and the retry rotation are both context-blind:
     run 19 rotated a 152K-token prompt onto a 116K window,
     and run 21 v2's architect recommended fast_implementer (64K) for a 75K
-    prompt. Escalate to the first rotation agent that holds prompt +
-    completion + reasoning; when none does, :class:`PromptTooLarge` reaches
+    prompt. Escalate to the first candidate that holds prompt + completion; when none does, :class:`PromptTooLarge` reaches
     the caller and parks the task, instead of the old "dispatch to the
     largest and let the server answer with a 413" — five wasted round-trips
     to learn what the sum already said.
@@ -128,7 +127,7 @@ def _ctx_capable_agent(spec_id: str, agent: "str | None", messages: list,
     alloc = _prompt_budget(spec_id, "implementer",
                            fixed_chars=_message_chars(messages),
                            completion_tokens=completion_tokens, agent=agent,
-                           candidates=_implementer_rotation())
+                           candidates=dispatch_candidates(agent))
     _note_budget(tally, alloc, completion_tokens)
     return alloc.agent
 

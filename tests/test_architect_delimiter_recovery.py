@@ -33,7 +33,7 @@ Deterministic Swift simulation.
 COMPLEXITY = """\
 <<<COMPLEXITY>>>
 Tier: high
-Recommended agent: deep_implementer
+Recommended agent: implementer
 Justification: many files, subtle invariants.
 <<<END_COMPLEXITY>>>
 """
@@ -56,7 +56,7 @@ def test_the_complexity_block_still_parses_after_recovery():
     """It sits outside the design block and must be unaffected."""
     r = parse_architect_response(_resp("<<<DESINVARIANT>>>"))
     assert r.complexity["tier"] == "high"
-    assert r.complexity["recommended_agent"] == "deep_implementer"
+    assert r.complexity["recommended_agent"] == "implementer"
 
 
 @pytest.mark.parametrize("opening", [

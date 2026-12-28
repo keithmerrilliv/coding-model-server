@@ -318,8 +318,8 @@ to 76 (implementer).
 | `moe_architect` | 2,540 | 304 | **11.2** | MiniMax M2.5 (same model, other role) |
 | `dense_architect` | 2,520 | 829 | **10.8** | Qwen3.6-27B dense, ngl 36 MTP |
 
-`native_implementer`, `brainstorm`, `debugger`, `reviewer` and `moe_architect`
-were retired by DEV-839 on usage telemetry, and `supervisor` was deleted with
+`deep_implementer` was retired by DEV-1043. `native_implementer`, `brainstorm`,
+`debugger`, `reviewer` and `moe_architect` were retired by DEV-839 on usage telemetry, and `supervisor` was deleted with
 the supervisor feature (DEV-839, DEV-895); their rows stay as measured.
 
 `supervisor` and `dense_architect` share one model (Qwen3.6-27B); their 11.4 vs

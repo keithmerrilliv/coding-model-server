@@ -116,6 +116,9 @@ def wiring() -> "dict[str, list[str]]":
         wired[Config.resolve_agent(agent)].append(f"role:{role}")
     for a in retry_policy._IMPLEMENTER_ROTATION:
         wired[a].append("rotation")
+    for tiers in settings.IMPLEMENTER_WINDOW_TIERS.values():
+        for a in tiers:
+            wired[a].append("window tier")
     for tier, a in retry_policy.TIER_TO_IMPLEMENTER.items():
         wired[a].append(f"tier:{tier}")
     for a in retry_policy.ALLOWED_IMPLEMENTER_AGENTS:

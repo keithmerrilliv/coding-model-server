@@ -307,7 +307,7 @@ class TestEditableOutranksProtected:
 
 class TestDaemonWiring:
     def test_windows_come_from_the_agent_config(self):
-        assert budgeting._agent_ctx_limit("deep_implementer") == 262_144
+        assert budgeting._agent_ctx_limit("implementer_192k") == 196_608
         assert budgeting._agent_ctx_limit("no_such_agent") is None
 
     def test_a_thinking_limit_takes_no_room_from_the_prompt(self):
@@ -324,7 +324,7 @@ class TestDaemonWiring:
         alloc = budgeting._prompt_budget(
             "spec_t", "implementer", fixed_chars=(room - 10) * ctx.CHARS_PER_TOKEN,
             completion_tokens=settings.IMPLEMENTER_MAX_TOKENS, agent="implementer",
-            candidates=["deep_implementer"])
+            candidates=["implementer_128k"])
         assert alloc.agent == "implementer"
 
     def test_raising_one_knob_no_longer_raises_the_other_section(self):

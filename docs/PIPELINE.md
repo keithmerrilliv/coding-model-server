@@ -542,14 +542,17 @@ table to read first when a run ends somewhere surprising.
 `MAX_RETRIES` bounds how many implementer attempts there are; the rotation
 decides who makes each one. Attempt 0 goes to the architect's pick. Every
 later attempt walks a fixed chain, `retry_policy._IMPLEMENTER_ROTATION`:
-`implementer`, `fast_implementer`, `ornith`, `deep_implementer`. The chain is ordered by what an
+`implementer`, `fast_implementer`, `ornith`. The chain is ordered by what an
 attempt costs, cheapest first: the walk is failure-triggered, so every slot
 ahead of the one that delivers is paid in full. `implementer` averages 165 s a
 call at 64 tok/s; `ornith` about 250 s at 65 tok/s, because it spends 1.6×
-the tokens (DEV-931). `deep_implementer` is last for a different reason (DEV-821):
-it is the window fallback. Its 256K window is the only one some self-target
-prompts fit, so the fit check still reaches it when nothing else holds the
-prompt.
+the tokens (DEV-931).
+
+None of the three holds more than 64K. A larger prompt goes to the same models
+at a larger window, listed in `settings.IMPLEMENTER_WINDOW_TIERS`:
+`implementer_128k` and `_192k` (Qwen4), `ornith_128k` and `_192k`. Each agent
+takes the smallest of its windows that holds the prompt, so a large prompt's
+retries still change model (DEV-1043).
 
 ```mermaid
 sequenceDiagram
@@ -574,7 +577,7 @@ sequenceDiagram
     D->>RP: plan_attempt, inject_difference
     RP-->>D: the next untried agent, only if every lever repeats an earlier attempt
     D->>EV: attempt_planned, with the assignment
-    D->>CX: the chosen agent, the rotation as candidates
+    D->>CX: the chosen agent, then the rotation and the window tiers
     CX-->>D: the first agent whose window holds the whole prompt
     opt the dispatch moved
         D->>EV: a second attempt_planned, assignment rerouted
@@ -588,20 +591,19 @@ sequenceDiagram
 
 The chain always starts from the attempt-0 agent and continues in chain
 order, so the tier decides the whole sequence. A retry's index is its
-`retry_count` plus `k`; attempt 4 wraps to the attempt-0 agent again.
+`retry_count` plus `k`; attempt 3 wraps to the attempt-0 agent again.
 
 | Attempt-0 agent | How it is chosen | Attempts 1 to 5 |
 |---|---|---|
-| `implementer` | tier `medium`, `high` or `extreme`, or no `complexity.json` | fast, ornith, deep, implementer, fast |
-| `fast_implementer` | tier `low` | implementer, ornith, deep, fast, implementer |
-| `deep_implementer` | only when the architect recommends it by name | implementer, fast, ornith, deep, implementer |
+| `implementer` | tier `medium`, `high` or `extreme`, or no `complexity.json` | fast, ornith, implementer, fast, ornith |
+| `fast_implementer` | tier `low` | implementer, ornith, fast, implementer, ornith |
 
 `ornith` is retry-only: it is in the chain but not in
 `TIER_TO_IMPLEMENTER` or `ALLOWED_IMPLEMENTER_AGENTS`, so it never makes
 attempt 0, and `ornith` is never reached before attempt 2. The three 64K
 agents (`implementer`, `fast_implementer`, `ornith`) hold a prompt of about
 30K tokens once the completion reserve is counted, so a larger prompt's
-retries skip them. When the eligible set drops the attempt-0 agent, the offset counts
+retries use the window tiers instead. When the eligible set drops the attempt-0 agent, the offset counts
 from the first eligible agent instead (DEV-823). With one eligible agent the
 assignment is `sole_fit`, and diagram 6's invariance edge treats a repeat on
 it as final.
@@ -725,7 +727,7 @@ before any render:
    route the prompt to the largest, slowest window for the sake of text nobody
    reads. They stay protected, and the prompt still names them as off-limits.
    A lockfile in the editable section is shown: the spec asked to change it.
-4. If any section would be cut, the rotation is tried first: a bigger window is
+4. If any section would be cut, the rotation and its window tiers are tried first: a bigger window is
    always better than less context, so nothing is dropped while any candidate
    agent can hold the whole prompt. Only the architect and the reviewer are
    exempt — which model judges is an eval decision (DEV-99), not a window
@@ -745,7 +747,7 @@ everything prompt-shaping, a digest of the feedback alone, the temperature and
 a digest of the environment the attempt is judged in. That plan is written as
 an `attempt_planned` event (section 11) with what changed since the previous
 attempt and the rationale in words — "retry 2 after unappliable_edits
-(unappliable_edits|apply|executor.py) by deep_implementer: changed agent". A
+(unappliable_edits|apply|executor.py) by fast_implementer: changed agent". A
 plan identical to an *earlier* attempt's on every lever is a dispatch that
 has already been tried; the loop injects the one difference it owns — the
 first agent along the rotation whose dispatch nobody has tried — and when

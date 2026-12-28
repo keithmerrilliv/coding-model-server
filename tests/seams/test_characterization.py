@@ -123,7 +123,7 @@ class TestHumanGates:
         impl = out.task("implementer")
         assert impl.retry_count == 1
         calls = model.calls_for("implementer")
-        assert [c.model for c in calls] == ["implementer", "deep_implementer"]
+        assert [c.model for c in calls] == ["implementer", "ornith"]
         assert notes in calls[1].messages[-1]["content"]
         assert notes not in calls[0].messages[-1]["content"]
         # Attempt 0 survives the retry cleanup in the history snapshot.

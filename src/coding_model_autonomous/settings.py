@@ -28,6 +28,13 @@ ARCHITECT_WINDOW_FALLBACKS = tuple(
         "AUTONOMOUS_ARCHITECT_WINDOW_FALLBACKS",
         "qwen38_architect_160k,qwen38_architect_192k").split(",") if a.strip())
 IMPLEMENTER_AGENT = os.getenv("AUTONOMOUS_IMPLEMENTER_AGENT", "implementer")
+# The same for the implementers: each agent's own model at larger windows,
+# smallest first. A prompt the 64K agent cannot hold goes to the first that can
+# (DEV-1043), in the pipeline and in the golden-set replay alike.
+IMPLEMENTER_WINDOW_TIERS: dict[str, tuple[str, ...]] = {
+    "implementer": ("implementer_128k", "implementer_192k"),
+    "ornith": ("ornith_128k", "ornith_192k"),
+}
 REVIEWER_AGENT = os.getenv("AUTONOMOUS_REVIEWER_AGENT", "deep_reviewer")
 
 # Design review (#3): a pre-implementation LLM critique of the architect's design.
