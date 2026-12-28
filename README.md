@@ -236,7 +236,7 @@ for method, prefill figures, and the caveat about raw-vs-proxy numbers).
 | `dense_architect` | Planner | Qwen3.6-27B MTP Q4_K_M (dense) | 27B dense | 64K | Q4_0 | ngl 66, **n_cpu_ffn 33**, MTP speculative decode | 17.4 † |
 | `qwen38_architect` | Architect, the design phase (DEV-928) | Qwen3.8-27B UD-Q4_K_M (dense) | 27B dense | 64K | Q4_0 | ngl 66, n_cpu_ffn 38, MTP speculative decode, `reasoning_effort=medium` | 20.5 ‡ |
 | `qwen38_architect_160k` / `_192k` | Architect window fallback (DEV-1008): only when a design prompt does not fit 64K | Qwen3.8-27B UD-Q4_K_M (same weights) | 27B dense | 160K / 192K | Q4_0 | n_cpu_ffn 60 / 65 | 12.3 / 11.2 at ~97K depth |
-| `implementer_128k` / `_192k`, `ornith_128k` / `_192k` | Window tiers: where a prompt goes when it does not fit the 64K agent (DEV-1036, DEV-1043) | Same weights as `implementer` (Qwen4) and `ornith` | 3B/35B | 128K / 192K | Q8_0 | n_cpu_moe 30 / 33 (Qwen4), 24 / 26 (Ornith) | Qwen4 29.9 / 24.2, Ornith 40.1 / 32.1 with the window nearly full |
+| `implementer_128k` / `_192k`, `ornith_128k` / `_192k` | Window tiers: where a prompt goes when it does not fit the 64K agent (DEV-1036, DEV-1043) | Same weights as `implementer` (Qwen4) and `ornith` | 3B/35B | 128K / 192K | Q8_0 | n_cpu_moe 30 / 34 (Qwen4), 24 / 27 (Ornith) | Qwen4 29.9 / 24.2, Ornith 40.1 / 32.1 with the window nearly full |
 | `ornith` | Retry-only implementation (DEV-931) | Ornith-1.5-35B-A3B Q4_K_M | 3B/35B | 64K | Q8_0 | ngl 41, n_cpu_moe 20, `--reasoning-budget 4096` (DEV-931); publisher sampling: temperature 0.6, top_p 0.95, top_k 20 (DEV-989) | 72.7 ‡ |
 
 † Measured 2026-09-19 through the managed path on a 53,333-token architect
