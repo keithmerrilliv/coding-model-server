@@ -89,8 +89,8 @@ $EDITOR ~/.config/coding-model-runner/repos.yml
 venv/bin/pip install -e .
 
 # 5. For xcodebuild_test: tart and the VM base image (tens of GB, once).
-brew trust cirruslabs/cli && brew install cirruslabs/cli/tart
-tart pull ghcr.io/cirruslabs/macos-tahoe-xcode:26.5   # or CODING_MODEL_RUNNER_VM_IMAGE
+brew trust openai/tools && brew install openai/tools/tart
+tart pull ghcr.io/cirruslabs/macos-tahoe-xcode:27.2   # or CODING_MODEL_RUNNER_VM_IMAGE
 
 # 6. The runner and tunnel LaunchAgents (edit their absolute paths first; see below).
 cp mac_runner/com.codingmodel.runner.plist ~/Library/LaunchAgents/

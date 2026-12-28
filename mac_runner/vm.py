@@ -87,8 +87,8 @@ def _push_to_guest(name: str, source: Path,
 def vm_available() -> "str | None":
     """None when VM dispatch can proceed, else a human-actionable reason."""
     if shutil.which("tart") is None:
-        return ("tart is not installed — brew trust cirruslabs/cli && "
-                "brew install cirruslabs/cli/tart")
+        return ("tart is not installed — brew trust openai/tools && "
+                "brew install openai/tools/tart")
     listed = subprocess.run(["tart", "list"], capture_output=True, text=True)
     if listed.returncode != 0:
         return f"tart list failed: {listed.stderr.strip()}"
