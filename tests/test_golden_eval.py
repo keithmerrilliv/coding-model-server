@@ -497,8 +497,16 @@ def test_a_replay_whose_check_never_ran_is_run_again(tmp_path):
     out = tmp_path / "o.jsonl"
     row = {"agent": "a", "case": "s1:r0", "status": "unreproducible"}
     out.write_text("".join(json.dumps({**row, "run": i, "reason": why}) + "\n" for i, why in enumerate(
-        (replay_implementer.NO_VERDICT, "runner unreachable", "the archive lacks retry_0"))))
-    assert eval_repeat.done_keys(out) == {("a", "s1:r0", 2)}
+        (replay_implementer.NO_VERDICT, "runner unreachable", "the archive lacks retry_0",
+         replay_implementer.TESTS_HUNG))))
+    assert eval_repeat.done_keys(out) == {("a", "s1:r0", 2), ("a", "s1:r0", 3)}
+
+
+def test_a_hung_test_run_is_told_from_a_check_that_never_ran():
+    from replay_implementer import NO_VERDICT, TESTS_HUNG, no_verdict_reason
+    assert no_verdict_reason("[vm] phases: boot 26.8s\nTests timed out after 1200s\n") == TESTS_HUNG
+    assert no_verdict_reason("[vm] worktree sync failed: broken pipe") == NO_VERDICT
+    assert no_verdict_reason("") == NO_VERDICT
 
 
 def test_a_set_is_frozen_from_a_list_of_kept_cases():
