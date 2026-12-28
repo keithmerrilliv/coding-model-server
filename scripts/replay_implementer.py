@@ -63,6 +63,12 @@ rs.load_env()
 
 ARCHIVE_DB = rs.ARCHIVE_DB
 ARCHIVE_SPECS = rs.ARCHIVE_SPECS
+# The check never judged the code: the runner did not answer, or its test VM
+# failed before the tests. eval_repeat runs such a replay again on a resume.
+NO_VERDICT = "the build check never ran the code"
+# The code compiled and its tests never ended. No verdict either, but another
+# try costs the full test timeout, so a resume leaves it alone.
+TESTS_HUNG = "the tests ran into the time limit"
 GOLDEN = REPO / "eval" / "golden_set_v1.json"
 EMPTY_AGENT = "__empty__"
 logger = logging.getLogger("replay_implementer")
@@ -157,6 +163,11 @@ def build_db(spec_id: str, retry: int, cutoff: str, dest: Path,
     if n != 1:
         raise rs.Unreproducible(f"{n} implementer tasks before the attempt")
     return dest
+
+
+def no_verdict_reason(output: str) -> str:
+    """Why a build check that was put down had no verdict."""
+    return TESTS_HUNG if re.search(r"^Tests timed out after \d+s", output or "", re.M) else NO_VERDICT
 
 
 def replay(case: dict, agent: str, scratch: Path, *, archive_db: Path = ARCHIVE_DB,
@@ -301,7 +312,8 @@ def _replay_once(case: dict, agent: str, scratch: Path, *, archive_db: Path = AR
             # property of the agent, not an attempt: kept out of pass rates.
             return {**row, "status": "ineligible", "reason": row["error"][:200]}
         if build is not None and build["requeued"]:
-            return {**row, "status": "unreproducible", "reason": "runner unreachable"}
+            return {**row, "status": "unreproducible",
+                    "reason": no_verdict_reason(captured["output"])}
         assists = _assists(db, spec_id, case["cutoff"])
         if assists:
             row["assists"] = assists

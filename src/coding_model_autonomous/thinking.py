@@ -30,6 +30,20 @@ def _is_quoted(text: str, start: int, end: int) -> bool:
     return before in _QUOTES or after in _QUOTES
 
 
+_TOOL_TAG_RE = re.compile('</?' + 'tool_call>')
+
+
+def unwritable_tags(text: str) -> int:
+    """How many tags in *text* no model here can reproduce (DEV-1069): a think
+    tag outside quotes is stripped from every response as reasoning, and the
+    implementers' tool-call tokens are banned (`logit_bias` in the roster), so
+    a model writes something else in their place. A file that holds one cannot
+    be re-emitted whole; an edit that leaves those lines alone is safe."""
+    return (len(_TOOL_TAG_RE.findall(text))
+            + sum(not _is_quoted(text, m.start(), m.end())
+                  for m in _TAG_RE.finditer(text)))
+
+
 def _skip_space(text: str, pos: int) -> int:
     while pos < len(text) and text[pos].isspace():
         pos += 1

@@ -482,3 +482,63 @@ def test_positive_control_leaves_out_attempts_that_reached_no_gate():
     assert s["x"]["positive_control"] == {"done_cases": 2, "agree_with_archive": 2,
                                           "no_gate_excluded": 2}
     assert "2/2 done-spec runs (2 more left out" in eval_report.markdown(s)
+
+
+def test_a_control_case_runs_as_often_as_it_says():
+    import eval_repeat
+    cases = [{"spec_id": "s1", "retry": 0}, {"spec_id": "s2", "retry": 1, "runs": 1}]
+    todo = [(c["spec_id"], run) for _, c, run in eval_repeat.plan(["a"], cases, 3, set())]
+    assert todo == [("s1", 0), ("s2", 0), ("s1", 1), ("s1", 2)]
+
+
+def test_a_replay_whose_check_never_ran_is_run_again(tmp_path):
+    import eval_repeat
+    import replay_implementer
+    out = tmp_path / "o.jsonl"
+    row = {"agent": "a", "case": "s1:r0", "status": "unreproducible"}
+    out.write_text("".join(json.dumps({**row, "run": i, "reason": why}) + "\n" for i, why in enumerate(
+        (replay_implementer.NO_VERDICT, "runner unreachable", "the archive lacks retry_0",
+         replay_implementer.TESTS_HUNG))))
+    assert eval_repeat.done_keys(out) == {("a", "s1:r0", 2), ("a", "s1:r0", 3)}
+
+
+def test_a_hung_test_run_is_told_from_a_check_that_never_ran():
+    from replay_implementer import NO_VERDICT, TESTS_HUNG, no_verdict_reason
+    assert no_verdict_reason("[vm] phases: boot 26.8s\nTests timed out after 1200s\n") == TESTS_HUNG
+    assert no_verdict_reason("[vm] worktree sync failed: broken pipe") == NO_VERDICT
+    assert no_verdict_reason("") == NO_VERDICT
+
+
+def test_a_set_is_frozen_from_a_list_of_kept_cases():
+    cand = golden_select.Candidate(
+        kind="done_first", spec_id="s1", retry=0, framework="pytest", repo="r",
+        archived_agent="a", archived_outcome="approved", cutoff="2026-12-01", snapshot=None)
+    [row] = golden_select.chosen([cand], [{"case": "s1:r0", "note": "control", "runs": 1}])
+    assert row["spec_id"] == "s1" and row["note"] == "control" and row["runs"] == 1
+    assert "excluded" not in row and "case" not in row
+    with pytest.raises(SystemExit, match="s2:r0"):
+        golden_select.chosen([cand], [{"case": "s2:r0"}])
+    with pytest.raises(SystemExit, match="twice"):
+        golden_select.chosen([cand], [{"case": "s1:r0"}] * 2)
+
+
+def test_a_delivered_specs_retries_are_candidates_once_each(tmp_path, monkeypatch):
+    import sqlite3
+    monkeypatch.setattr(golden_select, "REPO", tmp_path)
+    monkeypatch.setattr(golden_select, "ARCHIVE_SPECS", tmp_path / "specs")
+    for r in (0, 1):
+        (tmp_path / "specs" / "s1" / "retry_history" / f"retry_{r}").mkdir(parents=True)
+    (tmp_path / "specs" / "s1" / "plan.yaml").write_text(
+        "test_strategy: {framework: pytest, repo: r}\n")
+    conn = sqlite3.connect(":memory:")
+    conn.execute("CREATE TABLE specs (id, status, created_at)")
+    conn.execute("CREATE TABLE events (spec_id, kind, created_at, task_id, payload_json)")
+    conn.execute("CREATE TABLE review_gates (created_at, status, reviewer_notes, task_id, gate_type)")
+    conn.executemany("INSERT INTO specs VALUES (?,?,'1')", [("s1", "done"), ("s2", "failed")])
+    # Retry 2 was requeued without a verdict and planned twice; s2 never ended well.
+    for i, (spec, retry) in enumerate([("s1", 0), ("s1", 1), ("s1", 2), ("s1", 2), ("s1", 3), ("s2", 1)]):
+        conn.execute("INSERT INTO events VALUES (?,'attempt_planned',?,'t',?)", (
+            spec, f"2026-12-0{i + 1}", json.dumps({"role": "implementer", "retry": retry, "agent": "a"})))
+    found = golden_select.retries(conn, {("s1", 1)})
+    assert [(c.spec_id, c.retry, c.cutoff, c.excluded) for c in found] == [
+        ("s1", 2, "2026-12-03", None), ("s1", 3, "2026-12-05", "no snapshot retry_2")]

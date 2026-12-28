@@ -412,6 +412,34 @@ def _run_implementer(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa:
     build_framework, blocking_warnings = check.framework, check.blocking_warnings
     test_split, ts_for_build = check.split, check.strategy
 
+    cut_off_block = ""
+    if result.cut_off_dropped is not None:
+        # DEV-1200: the answer was cut off, and every planned file is there all
+        # the same. The build check is the only thing that can say it was done, so anything but green is our limit's failure, not the
+        # model's: no verdict, next agent.
+        n_dropped = len(result.cut_off_dropped)
+        accepted = build_passed is True and not blocking_warnings
+        common._anomaly(db, spec, task, "implementer", anomaly="cut_off_answer",
+                        accepted=accepted, dropped=result.cut_off_dropped[:20],
+                        n_dropped=n_dropped, retry=task.retry_count)
+        if not accepted:
+            core._dispose(db, spec, task, Failure(
+                FailureClass.TRUNCATED, "implementer", "model_call",
+                f"finish_reason=length at max_tokens={tally.get('max_tokens', '?')} "
+                f"(agent={tally.get('agent', '?')}); the edits that applied did "
+                f"not pass the build check"
+                + (f": {build_reason}" if build_reason else ""), rotate=True,
+                extra={"agent": tally.get("agent"),
+                       "max_tokens": tally.get("max_tokens")}))
+            return
+        cut_off_block = (
+            "\n\n⚠ **THE ANSWER WAS CUT OFF** at the output limit. The "
+            "suite passes with the edits that applied, but nothing says the "
+            f"model had finished: check the diff against the spec. {n_dropped} edit block(s) "
+            "were left out"
+            + (":\n\n" + "\n".join(f"- {d}" for d in result.cut_off_dropped[:12])
+               if n_dropped else ".") + "\n")
+
     # DEV-675: a repository test that passes at base_ref and fails on this
     # attempt is a verdict on the attempt — it broke behaviour that was
     # working — not a question for a reviewer. Run 32 reverted DEV-672 and
@@ -565,7 +593,7 @@ def _run_implementer(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa:
             f"{reviewer_stage._build_check_line(build_passed, build_output, build_framework)}"
             f"{reviewer_stage._test_delta_line(spec_dir, result.files, build_framework, spec_md)}\n"
             f"The implementer produced the following files:\n\n{file_list}\n"
-            f"{protected_block}{tolerant_block}{ledger_block}{build_excerpt}\n"
+            f"{cut_off_block}{protected_block}{tolerant_block}{ledger_block}{build_excerpt}\n"
             f"Approve to proceed to testing, or reject with notes.\n"
         ),
     )

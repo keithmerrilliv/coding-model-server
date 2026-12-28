@@ -50,6 +50,7 @@ from coding_model_server.daemon import build_feedback
 from coding_model_server.daemon import planning
 from coding_model_server.daemon import reviewer_stage
 from coding_model_server.daemon import build_check
+from coding_model_autonomous.thinking import unwritable_tags
 from coding_model_autonomous.workspace import (
     ArtifactLedger,
     artifact_path, read_bytes_nofollow, symlink_in_path,
@@ -204,11 +205,12 @@ def _generate_implementation(
             tally["max_tokens"] = impl_max_tokens
     if not edit_mode:
         return parse_implementer_response(raw)
-    return _resolve_edit_mode_response(raw, existing_files)
+    return _resolve_edit_mode_response(raw, existing_files,
+                                       cut_off=bool(meta.get("truncated")))
 
 
 def _resolve_edit_mode_response(
-    raw: str, existing_files: "list[tuple[str, str]]"
+    raw: str, existing_files: "list[tuple[str, str]]", *, cut_off: bool = False,
 ) -> "ImplementerResult | ParseError":
     """Turn a diff-based-edit response into write-ready files (DEV-581).
 
@@ -225,7 +227,7 @@ def _resolve_edit_mode_response(
     dup = parsed.duplicate_paths if isinstance(parsed, ImplementerResult) else []
     marker_anomalies = (parsed.marker_anomalies
                         if isinstance(parsed, ImplementerResult) else [])
-    resolved = apply_edits.resolve_edits(whole, raw, dict(existing_files))
+    resolved = apply_edits.resolve_edits(whole, raw, dict(existing_files), cut_off=cut_off)
     if not resolved.files and not resolved.errors:
         # No whole-file blocks and no edit blocks: genuinely unparseable, same as
         # the whole-file path's "no blocks" ParseError (drives rotation-retry).
@@ -236,6 +238,7 @@ def _resolve_edit_mode_response(
         files=resolved.files, raw=raw, duplicate_paths=dup,
         marker_anomalies=marker_anomalies,
         apply_errors=resolved.errors,
+        cut_off_dropped=resolved.dropped if cut_off else None,
         # DEV-637: parallel to apply_errors, with the COMPLETE SEARCH text.
         apply_failures=[dataclasses.asdict(f) for f in resolved.failures],
         # DEV-638: which ladder tier landed each block.
@@ -807,6 +810,14 @@ def _generate_one_file(
             spec.id, entry.path, existing_chars)
         common._anomaly(db, spec, task, "implementer", anomaly="oversized_whole_file_refused",
                  path=entry.path, existing_chars=existing_chars)
+        return None
+    if existing_content is not None and not edit_mode and unwritable_tags(existing_content):
+        logger.error(
+            "spec %s: per-file:%s refused — the file holds think or tool-call "
+            "tags no model can write, so re-emitting it whole would corrupt "
+            "them (DEV-1069)", spec.id, entry.path)
+        common._anomaly(db, spec, task, "implementer", anomaly="unwritable_tags_refused",
+                        path=entry.path, tags=unwritable_tags(existing_content))
         return None
     target_base = os.path.basename(entry.path)
 

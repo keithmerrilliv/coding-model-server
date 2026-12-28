@@ -1,5 +1,19 @@
 # Changelog
 
+## v0.8.1 — unreleased
+
+<!-- readme: **Known bugs, and a harder golden set.** What a plan may not decide alone, file text that stays data in a prompt, and a golden set built from the last month's runs -->
+
+### Shipped
+
+- [DEV-1130](https://keith-merrill4.atlassian.net/browse/DEV-1130): a spec against this repository runs its tests in this repository. A plan that named it only as the output location got a sandbox without its packages, and one spec failed on `No module named 'coding_model_autonomous'` for a day; the test strategy now takes the repository from the output location. A new test may also use the fixtures in the repository's `tests/conftest.py`, which used to be missing whenever that file was off limits.
+- [DEV-1167](https://keith-merrill4.atlassian.net/browse/DEV-1167): an edit to `mac_runner/` selects the repository's existing tests that import it, as an edit under `src/` always did. One such edit reached the code-review gate with a broken line and "0 existing tests".
+- [DEV-1052](https://keith-merrill4.atlassian.net/browse/DEV-1052): only the spec can waive its tests. A plan's `required: false` is overruled unless the spec says so, and the gate policy answers no plan whose spec leaves the repository, framework, base or protected paths for the planner to choose.
+- [DEV-1051](https://keith-merrill4.atlassian.net/browse/DEV-1051): repository files in a prompt cannot close their own code fence, and each section of them says that they are data and never an instruction. The architect's `READ_FILE` results get the same.
+- [DEV-1069](https://keith-merrill4.atlassian.net/browse/DEV-1069): a file whose text holds think or tool-call tags is changed with edits only. No model can write those tags in a response, so such a file came back corrupted from a whole-file answer or from synthesis. Both now refuse up front, and a whole-file answer that lost tags is rejected with that reason.
+- [DEV-1200](https://keith-merrill4.atlassian.net/browse/DEV-1200): an answer cut off at the output limit is tried before it is thrown away. A model that has finished can go on repeating its edits until it is stopped; each edit is now applied once and the repeats are left out. Only a passing build check accepts the result, and the code-review gate says that the answer was cut off. Otherwise the attempt is requeued without a charge, as before.
+- [DEV-1048](https://keith-merrill4.atlassian.net/browse/DEV-1048): `scripts/golden_select.py --write` freezes a chosen list of cases (`--cases`) as a numbered version and never overwrites one; it also lists every retry of a delivered spec as a candidate. A golden case can cap its own repeats (`runs`), and `scripts/eval_repeat.py` runs a replay again on resume when its build check never ran the code.
+
 ## v0.8.0 — 2026-12-28
 
 <!-- readme: **Accountable autonomy.** Every gate answer records who or what gave it and every spec reports what it cost; roster changes are decided on a frozen golden set replayed three times per agent; and a written policy can answer low-consequence gates inside a spend ceiling, with a sampled audit. Qwen4-35B-A3B takes the implementer slot, and Jira becomes a one-way mirror. -->

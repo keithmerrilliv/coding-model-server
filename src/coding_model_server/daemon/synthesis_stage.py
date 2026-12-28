@@ -48,6 +48,7 @@ from coding_model_server.daemon import build_feedback
 from coding_model_server.daemon import planning
 from coding_model_server.daemon import reviewer_stage
 from coding_model_server.daemon import build_check
+from coding_model_autonomous.thinking import unwritable_tags
 from coding_model_autonomous.workspace import (
     ATTEMPT_ROLES, REFUSALS, ArtifactLedger,
     artifact_path, write_text_nofollow,
@@ -737,6 +738,18 @@ def _synthesis_cannot_emit(db: Database, spec: Spec,
     must_emit = [(p, c) for p, c in view.existing_files if p in planned]
     if not must_emit:
         return None
+    tagged = [p for p, c in must_emit if unwritable_tags(c)]
+    if tagged:
+        detail = (
+            f"synthesis cannot emit its own answer: {', '.join(tagged)} hold(s) "
+            f"think or tool-call tags that no model can write, and synthesis "
+            f"re-emits a file whole, so they would come back corrupted "
+            f"(DEV-1069)")
+        logger.error("spec %s: %s", spec.id, detail)
+        common._anomaly(db, spec, None, "synthesizer",
+                        anomaly="unwritable_tags_refused", paths=tagged)
+        return Failure(FailureClass.SYNTHESIS_FAILED, "synthesizer", "daemon",
+                       detail, extra={"paths": tagged})
     needed = whole_file_emission_tokens(must_emit)
     if needed <= allowed:
         return None

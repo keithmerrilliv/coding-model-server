@@ -978,29 +978,39 @@ def existing_tests_mode() -> str:
 
 
 def edited_modules(spec_dir: Path) -> list[str]:
-    """Dotted names of the workspace's non-test modules under src/.
+    """Dotted names of the workspace's non-test modules: under src/, and in
+    this repository's packages beside it (`mac_runner`, DEV-1167).
 
     `src/coding_model_autonomous/outcome.py` → `coding_model_autonomous.outcome`;
     a package `__init__.py` names the package itself. Test files are the
     spec's own suite, not modules anything imports.
     """
     ws = spec_dir / _WORKSPACE_SRC_DIR
-    if not ws.is_dir():
-        return []
+    trees = [(ws, ws)] if ws.is_dir() else []
+    trees += [(spec_dir / name, spec_dir) for name in _root_packages()
+              if (spec_dir / name).is_dir()]
     out: list[str] = []
-    for path in sorted(ws.rglob("*.py")):
-        rel = path.relative_to(ws).as_posix()
-        # Everything under src/ is a module, including one whose name happens
-        # to match `test_*.py` — this repository ships `test_runner.py`
-        # (DEV-688). Only a tests/ subtree inside the package is test code.
-        if "tests/" in rel:
-            continue
-        parts = rel[:-3].split("/")
-        if parts[-1] == "__init__":
-            parts = parts[:-1]
-        if parts:
-            out.append(".".join(parts))
+    for tree, base in trees:
+        for path in sorted(tree.rglob("*.py")):
+            rel = path.relative_to(base).as_posix()
+            # Everything under src/ is a module, including one whose name
+            # happens to match `test_*.py` — this repository ships
+            # `test_runner.py` (DEV-688). Only a tests/ subtree inside the
+            # package is test code.
+            if "tests/" in rel:
+                continue
+            parts = rel[:-3].split("/")
+            if parts[-1] == "__init__":
+                parts = parts[:-1]
+            if parts:
+                out.append(".".join(parts))
     return out
+
+
+def _root_packages() -> list[str]:
+    """This repository's importable packages outside src/."""
+    return sorted(p.parent.name for p in _SERVER_REPO_ROOT.glob("*/__init__.py")
+                  if p.parent.name not in (_WORKSPACE_SRC_DIR, "tests"))
 
 
 def test_imports_module(text: str, module: str) -> bool:
@@ -1518,7 +1528,21 @@ def _run_local_tests(spec_dir: Path, framework: str, timeout: int,
                 overlay_header = ref.header()
             # DEV-675: the repository's own tests for the modules this
             # attempt edited run in the same invocation, as explicit paths.
-            mode, selected = select_existing_tests(spec_dir, overlay_src.parent)
+            overlay_root = overlay_src.parent
+            mode, selected = select_existing_tests(spec_dir, overlay_root)
+            paths = [str(overlay_src)]
+            if (overlay_root / "tests").is_dir():
+                # The committed tree is there. The repository's packages beside
+                # src/ (mac_runner) import from its root, as in a checkout.
+                paths.append(str(overlay_root))
+            shared = overlay_root / "tests" / "conftest.py"
+            if shared.is_file() and not (spec_dir / "tests" / "conftest.py").exists():
+                # The spec's own tests sit outside the repository's tests/, so
+                # pytest never finds its fixtures for them: twelve tests that
+                # used `db` failed on a correct attempt (DEV-1130). Loaded as a
+                # plugin, they are there wherever a test file lives.
+                raw_cmd += ["-p", "conftest"]
+                paths.append(str(shared.parent))
             if selected:
                 # Named beside spec_dir's top-level entries, not beside
                 # spec_dir itself: when the directory is an argument, pytest
@@ -1529,14 +1553,14 @@ def _run_local_tests(spec_dir: Path, framework: str, timeout: int,
                 # node id relative to the workspace, so the overlay prefix
                 # is what tells the two sets apart.
                 targets = _collection_targets(spec_dir) + [
-                    str(overlay_src.parent / p) for p in selected]
+                    str(overlay_root / p) for p in selected]
                 raw_cmd += ["--rootdir", str(spec_dir)]
                 # Each selected file's own directory joins PYTHONPATH: that
                 # is what pytest's default prepend mode does for a conftest's
                 # sibling imports (tests/seams/conftest.py imports seam_fakes)
                 # and importlib mode does not.
-                test_dirs = sorted({str((overlay_src.parent / p).parent) for p in selected})
-                extra_env["PYTHONPATH"] = os.pathsep.join([str(overlay_src), *test_dirs])
+                paths += sorted({str((overlay_root / p).parent) for p in selected})
+            extra_env["PYTHONPATH"] = os.pathsep.join(dict.fromkeys(paths))
             existing_header = existing_tests_header(mode, selected,
                                                     edited_modules(spec_dir))
             logger.info("spec %s: %s (DEV-675)", spec_dir.name, existing_header)

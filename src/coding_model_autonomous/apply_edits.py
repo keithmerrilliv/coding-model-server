@@ -36,6 +36,8 @@ import difflib
 import re
 from dataclasses import dataclass, field
 
+from .thinking import unwritable_tags
+
 # Conflict-style fence markers. Git/aider use exactly seven characters; we
 # accept 5+ to tolerate a model that miscounts, and require the marker to own
 # its whole line (leading whitespace allowed, trailing label optional). The
@@ -169,6 +171,9 @@ class ResolveResult:
     # DEV-638: every block that landed, with its tier — exact applies included,
     # so an event can count tiers and a gate can show the non-exact ones.
     applied: list[EditApplied] = field(default_factory=list)
+    # What a cut-off response's edits lost: one line per block left out
+    # (resolve_edits with ``cut_off``).
+    dropped: list[str] = field(default_factory=list)
 
 
 _CONDITIONAL_LINE_RE = re.compile(r"^\s*#(if|elseif|else)\b(.*)$")
@@ -828,8 +833,15 @@ def resolve_edits(
     whole_files: list[tuple[str, str]],
     edit_text: str,
     existing: dict[str, str],
+    *, cut_off: bool = False,
 ) -> ResolveResult:
     """Combine whole-file (new) blocks with applied SEARCH/REPLACE (existing) edits.
+
+    ``cut_off``: the response stopped at the output limit. A model that has
+    finished can go on to repeat its edits until it is stopped (DEV-1200), and
+    the repeats no longer apply. Each block is then taken or left on its own,
+    the ones left are listed in ``dropped``, and none is an error. The result
+    is a guess at a finished answer: only a green build check may accept it.
 
     * ``whole_files`` — ``(path, content)`` pairs the model emitted as whole
       files (new files; parsed by the normal ``<<<FILE>>>`` path). Passed
@@ -859,8 +871,13 @@ def resolve_edits(
     # parse_edit_blocks picks up below, not content — writing it would put the
     # markers into the file verbatim.
     whole_new: set[str] = set()
+    edited: set[tuple[str, str]] = set()  # (path, SEARCH) already landed; cut_off only
+    corrupted: list[str] = []
     for path, content in whole_files:
         if path in existing and _holds_edit_markers(content):
+            continue
+        if path in existing and unwritable_tags(content) < unwritable_tags(existing[path]):
+            corrupted.append(path)
             continue
         put(path, content)
         if path not in existing:
@@ -869,8 +886,21 @@ def resolve_edits(
     errors: list[str] = []
     failures: list[EditFailure] = []
     applied: list[EditApplied] = []
+    for path in corrupted:
+        detail = (
+            f"`{path}` was re-emitted whole and lost think or tool-call tags "
+            "that its text contains. Those tags cannot be written in a "
+            "response, so this file can only be changed with SEARCH/REPLACE "
+            "edit blocks that do not touch the lines holding them.")
+        errors.append(detail)
+        failures.append(EditFailure(path=path, block=0, reason="unwritable_tags",
+                                    search="", detail=detail))
     parsed = parse_edit_blocks(edit_text, set(existing))
+    dropped: list[str] = []
     for note, mpath in zip(parsed.malformed, parsed.malformed_paths):
+        if cut_off:
+            dropped.append(note)
+            continue
         # DEV-842: a model that starts a NEW file as an edit block, breaks it
         # off, and then emits the file whole has corrected itself. The whole
         # file is the right form for a new path and it is complete, so the
@@ -899,6 +929,10 @@ def resolve_edits(
             # one (DEV-646, DEV-656), so "EMIT WHOLE" would send the model to
             # a door that is closed — the two guards would contradict each
             # other, which is the DEV-677 shape. Say what is actually wrong.
+            if cut_off:
+                dropped.append(f"{len(fe.blocks)} block(s) for `{fe.path}`, "
+                               "which was not shown")
+                continue
             if _is_placeholder_path(fe.path):
                 detail = (
                     f"`{fe.path}` is a PLACEHOLDER path from the edit-block "
@@ -951,6 +985,28 @@ def resolve_edits(
                 path=fe.path, block=0, reason="no_base",
                 search=fe.blocks[0].search if fe.blocks else "", detail=detail))
             continue
+        if cut_off:
+            kept = 0
+            for n, block in enumerate(fe.blocks, start=1):
+                # A repeat can still match: an insertion keeps its anchor. One
+                # place is edited once, or the text would land twice.
+                if (fe.path, block.search) in edited or (
+                        block.search and block.search in block.replace
+                        and block.replace in current):
+                    dropped.append(f"`{fe.path}` block #{n}: repeats an edit "
+                                   "already made")
+                    continue
+                one = apply_search_replace(current, [block])
+                if not one.ok:
+                    dropped.append(f"`{fe.path}` block #{n}: {one.reason}")
+                    continue
+                edited.add((fe.path, block.search))
+                current, kept = one.content or "", kept + 1
+                applied.extend(EditApplied(fe.path, n, a.tier, a.ratio, a.line)
+                               for a in one.applied)
+            if kept:
+                put(fe.path, current)
+            continue
         outcome = apply_search_replace(current, fe.blocks)
         if not outcome.ok:
             detail = f"`{fe.path}`: {outcome.error}"
@@ -967,4 +1023,4 @@ def resolve_edits(
 
     files = [(p, resolved[p]) for p in order]
     return ResolveResult(files=files, errors=errors, failures=failures,
-                         applied=applied)
+                         applied=applied, dropped=dropped)

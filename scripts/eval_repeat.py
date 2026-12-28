@@ -62,7 +62,8 @@ def done_keys(out: Path, tiers: "dict[str, list[str]] | None" = None) -> set[tup
     DEV-1036: an ``ineligible`` row written before its agent had window tiers
     (it has no ``tiers_tried``) is not an answer any more, since a larger
     window may now hold the case, so it is left out and the replay runs again.
-    The report reads the later row for a key.
+    The report reads the later row for a key. A replay whose build check
+    never ran the code is no answer either.
     """
     if tiers is None:
         from coding_model_autonomous.settings import IMPLEMENTER_WINDOW_TIERS as tiers
@@ -78,19 +79,23 @@ def done_keys(out: Path, tiers: "dict[str, list[str]] | None" = None) -> set[tup
                     and "tiers_tried" not in row):
                 keys.discard(key)
                 continue
+            if row.get("reason") in (ri.NO_VERDICT, "runner unreachable"):
+                keys.discard(key)
+                continue
             keys.add(key)
     return keys
 
 
 def plan(agents: list[str], cases: list[dict], runs: int,
          done: set[tuple[str, str, int]]) -> list[tuple[str, dict, int]]:
-    """Every (agent, case, run) still to do, agent by agent."""
+    """Every (agent, case, run) still to do, agent by agent. A case may cap its
+    own repeats (``runs``): a control that never passes says so once."""
     todo = []
     for agent in agents:
         for run in range(runs):
             for case in cases:
                 key = (agent, f"{case['spec_id']}:r{case['retry']}", run)
-                if key not in done:
+                if key not in done and run < case.get("runs", runs):
                     todo.append((agent, case, run))
     return todo
 
@@ -154,7 +159,7 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("-a", "--agent", action="append", required=True)
     ap.add_argument("--runs", type=int, default=3)
-    ap.add_argument("--kind", action="append", choices=("near_miss", "done_first"))
+    ap.add_argument("--kind", action="append", choices=("near_miss", "done_first", "retry"))
     ap.add_argument("--golden", type=Path, default=ri.GOLDEN)
     ap.add_argument("--out", type=Path,
                     default=REPO / "var" / "eval_runs" / "golden_v1.jsonl")
