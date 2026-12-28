@@ -90,7 +90,13 @@ venv/bin/pip install -e .
 
 # 5. For xcodebuild_test: tart and the VM base image (tens of GB, once).
 brew trust openai/tools && brew install openai/tools/tart
-tart pull ghcr.io/cirruslabs/macos-tahoe-xcode:27.2   # or CODING_MODEL_RUNNER_VM_IMAGE
+tart pull ghcr.io/cirruslabs/macos-golden-gate-xcode:27.3   # or CODING_MODEL_RUNNER_VM_IMAGE
+# tart 2.43.0 breaks the runner: `tar | tart exec -i` dies with "Transport
+# became inactive" about 30 MB into the stream, so the package cache arrives
+# truncated and package resolution fails. 2.42.0 works; if brew installed
+# 2.43.0, install 2.42.0 from the tap's earlier formula and `brew pin tart`.
+# Before unpinning, push ~/Library/Caches/coding-model-runner/pkgcache into a
+# probe VM that way and compare sizes.
 
 # 6. The runner and tunnel LaunchAgents (edit their absolute paths first; see below).
 cp mac_runner/com.codingmodel.runner.plist ~/Library/LaunchAgents/
@@ -135,7 +141,7 @@ custom base image must run the Tart Guest Agent.
 To check a host by hand, the way the runner runs:
 
 ```sh
-tart clone ghcr.io/cirruslabs/macos-tahoe-xcode:27.2 probe-vm
+tart clone ghcr.io/cirruslabs/macos-golden-gate-xcode:27.3 probe-vm
 tart run probe-vm --no-graphics &
 launchctl submit -l probe.ex -o /tmp/probe.out -e /tmp/probe.out -- \
   /opt/homebrew/bin/tart exec probe-vm /bin/sh -c 'whoami; xcodebuild -version'
