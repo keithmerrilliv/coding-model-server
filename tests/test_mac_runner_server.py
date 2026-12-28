@@ -481,7 +481,7 @@ def test_vm_unavailable_fails_actionably_instead_of_falling_back(
     monkeypatch.setattr(Config, "VM", True)
     monkeypatch.setattr(
         server.vm, "vm_available",
-        lambda: "tart is not installed — brew install cirruslabs/cli/tart")
+        lambda: "tart is not installed — brew install openai/tools/tart")
     _fake_subprocess(monkeypatch, lambda cmd, **kw: pytest.fail(
         "an unavailable VM must NOT degrade to an unconfined host run"))
 
