@@ -59,34 +59,6 @@ def _agent_ctx_limit(agent: "str | None") -> "int | None":
         return None
 
 
-_REASONING_BUDGET_ARG = "--reasoning-budget"
-
-
-def _agent_reasoning_reserve(agent: "str | None") -> int:
-    """Tokens *agent*'s server spends reasoning BEFORE the completion.
-
-    DEV-616 caps Qwen3.8's reasoning with ``--reasoning-budget``; those
-    tokens live in the same window as the prompt and the completion, so the
-    allocator reserves them alongside max_tokens. An agent without the flag
-    reserves nothing — the same sum as before this existed.
-    """
-    if not agent:
-        return 0
-    cfg = _agent_model_config(agent, "reasoning reserve")
-    if cfg is None:
-        return 0
-    args = list(cfg.get("server_extra_args") or [])
-    if _REASONING_BUDGET_ARG not in args:
-        return 0  # no flag: nothing to reserve, the ordinary case
-    try:
-        return int(args[args.index(_REASONING_BUDGET_ARG) + 1])
-    except Exception as exc:
-        logger.warning("allocator: agent %r carries %s but its value could "
-                       "not be read (%s) — no reasoning reserve is taken "
-                       "(DEV-630)", agent, _REASONING_BUDGET_ARG, exc)
-        return 0
-
-
 def _prompt_budget(spec_id: str, role: str, *, fixed_chars: int,
                    completion_tokens: int, agent: "str | None",
                    sections: "list[_context.Section] | tuple" = (),
@@ -105,8 +77,7 @@ def _prompt_budget(spec_id: str, role: str, *, fixed_chars: int,
     return _context.plan_dispatch(
         spec_id, role=role, sections=sections, fixed_chars=fixed_chars,
         completion_tokens=completion_tokens, agent=agent,
-        candidates=candidates, window_of=_agent_ctx_limit,
-        reserve_of=_agent_reasoning_reserve)
+        candidates=candidates, window_of=_agent_ctx_limit)
 
 
 def _message_chars(messages: list) -> int:

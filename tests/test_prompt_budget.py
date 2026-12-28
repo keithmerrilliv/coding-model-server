@@ -159,11 +159,11 @@ class TestPlanDispatch:
     windows = {"small": 10_000, "big": 200_000, None: None}
 
     def _plan(self, sections, *, agent="small", fixed=0, completion=1_000,
-              candidates=("small", "big"), reserve=None):
+              candidates=("small", "big")):
         return ctx.plan_dispatch(
             "spec_t", role="implementer", sections=sections, fixed_chars=fixed,
             completion_tokens=completion, agent=agent, candidates=candidates,
-            window_of=self.windows.get, reserve_of=reserve)
+            window_of=self.windows.get)
 
     def test_a_prompt_that_fits_stays_on_the_chosen_agent(self):
         """The architect's complexity recommendation picked the agent for a
@@ -221,19 +221,6 @@ class TestPlanDispatch:
         server discovers after the dispatch."""
         with pytest.raises(ctx.PromptTooLarge):
             self._plan([], fixed=3_000_000)
-
-    def test_the_reasoning_budget_is_reserved_like_the_completion(self):
-        """DEV-616's --reasoning-budget is spent in the same window and before
-        the completion, so it comes off the input's share too."""
-        # "small" holds 10_000 tokens: 9_500 after headroom, less a 1_000
-        # completion = 8_500 tokens = 25_500 chars of input. A 4_000-token
-        # reasoning budget takes 12_000 of those chars away.
-        sections = [_section("protected", chars=60_000, knob=60_000, files=60)]
-        without = self._plan(sections, agent="small", candidates=())
-        with_think = self._plan(sections, agent="small", candidates=(),
-                                reserve=lambda a: 4_000)
-        assert without.sections["protected"].chars == 25_000   # 25 × 1_000
-        assert with_think.sections["protected"].chars == 13_000  # 13 × 1_000
 
 
 # ── DEV-927: the modification set outranks references, or the prompt is refused ──
@@ -323,20 +310,22 @@ class TestDaemonWiring:
         assert budgeting._agent_ctx_limit("deep_implementer") == 262_144
         assert budgeting._agent_ctx_limit("no_such_agent") is None
 
-    def test_the_reasoning_reserve_is_read_from_the_server_args(self, monkeypatch):
-        """An agent served with --reasoning-budget reserves it (DEV-616). No
-        agent on today's roster carries the flag, so this registers one."""
-        from coding_model_server.config import Config, _create_agent_config
-        base = Config.AGENTS["dense_architect"]["model_config"]
-        cfg = dict(base, server_extra_args=[
-            *(base.get("server_extra_args") or []), "--reasoning-budget", "4096"])
-        monkeypatch.setitem(Config.AGENTS, "test_budgeted", _create_agent_config(
-            "t", "p", cfg))
-        assert budgeting._agent_reasoning_reserve("test_budgeted") == 4096
-
-    def test_an_agent_without_a_reasoning_budget_reserves_nothing(self):
-        assert budgeting._agent_reasoning_reserve("deep_implementer") == 0
-        assert budgeting._agent_reasoning_reserve(None) == 0
+    def test_a_thinking_limit_takes_no_room_from_the_prompt(self):
+        """Thinking and answer share the output cap, so a prompt that fits an
+        agent's window with that cap reserved fits with or without a
+        --reasoning-budget. Counting the limit again would send prompts of
+        38-46K tokens from `implementer` to a slower agent (DEV-1040)."""
+        from coding_model_server.config import Config
+        args = Config.AGENTS["implementer"]["model_config"]["server_extra_args"]
+        assert "--reasoning-budget" in args
+        limit = int(args[args.index("--reasoning-budget") + 1])
+        assert limit < settings.IMPLEMENTER_MAX_TOKENS
+        room = int(65_536 * ctx.HEADROOM) - settings.IMPLEMENTER_MAX_TOKENS
+        alloc = budgeting._prompt_budget(
+            "spec_t", "implementer", fixed_chars=(room - 10) * ctx.CHARS_PER_TOKEN,
+            completion_tokens=settings.IMPLEMENTER_MAX_TOKENS, agent="implementer",
+            candidates=["deep_implementer"])
+        assert alloc.agent == "implementer"
 
     def test_raising_one_knob_no_longer_raises_the_other_section(self):
         """DEV-627's regression, now structural rather than a second constant:

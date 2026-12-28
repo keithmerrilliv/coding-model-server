@@ -302,7 +302,8 @@ def call_agent(
                 if isinstance(val, int) and val >= 0:
                     meta[key] = val
         # DEV-760: reasoning versus visible output, measured by the server.
-        for key in ("reasoning_chars", "visible_chars"):
+        # thinking_fallback: the answer is the server's second, thinking-off pass.
+        for key in ("reasoning_chars", "visible_chars", "thinking_fallback"):
             val = usage.get(key)
             if isinstance(val, int) and val >= 0:
                 meta[key] = val
@@ -342,7 +343,7 @@ def agent_event_fields(meta: Optional[dict]) -> dict:
         for key in ("agent", "duration_ms", "prompt_tokens",
                     "completion_tokens", "total_tokens", "calls",
                     "max_call_prompt_tokens", "budget_needed_tokens",
-                    "reasoning_chars", "visible_chars")
+                    "reasoning_chars", "visible_chars", "thinking_fallback")
         if meta.get(key) is not None
     }
     # Carried because it changes how an attempt reads: a truncated response is
@@ -381,7 +382,8 @@ def accumulate_agent_fields(tally: dict, meta: Optional[dict]) -> dict:
     if meta.get("agent"):
         tally["agent"] = meta["agent"]
     for key in ("duration_ms", "prompt_tokens", "completion_tokens",
-                "total_tokens"):
+                "total_tokens", "reasoning_chars", "visible_chars",
+                "thinking_fallback"):
         val = meta.get(key)
         if val is not None:
             tally[key] = tally.get(key, 0) + val

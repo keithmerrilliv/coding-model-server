@@ -1294,7 +1294,6 @@ def plan_dispatch(spec_id: str, *, role: str, sections: Iterable[Section],
                   fixed_chars: int, completion_tokens: int,
                   agent: Optional[str], candidates: Iterable[str] = (),
                   window_of: Callable[[Optional[str]], Optional[int]],
-                  reserve_of: Optional[Callable[[Optional[str]], int]] = None,
                   ) -> Allocation:
     """Pick the agent AND the sections together, then say what it cost.
 
@@ -1306,10 +1305,11 @@ def plan_dispatch(spec_id: str, *, role: str, sections: Iterable[Section],
     dropping context (DEV-624). Only when no window can is anything dropped,
     from the largest window available, lowest priority first.
 
-    ``window_of`` and ``reserve_of`` are injected — this module knows
-    nothing about the agent config — and return the candidate's context
-    window and any reasoning budget its server spends ahead of the
-    completion.
+    ``window_of`` is injected, because this module knows nothing about the
+    agent config, and returns the candidate's context window.
+    ``completion_tokens`` covers the model's thinking too: the server counts
+    both against the one output cap, so a --reasoning-budget needs no room of
+    its own (DEV-1040).
 
     Raises :class:`PromptTooLarge` when even that window cannot hold the
     fixed part plus the completion reserve. Nothing has been spent at that
@@ -1321,11 +1321,8 @@ def plan_dispatch(spec_id: str, *, role: str, sections: Iterable[Section],
     best: Optional[Allocation] = None
     for cand in chain:
         window = window_of(cand)
-        # The reasoning budget is spent in the same window as the completion
-        # and before it (DEV-616), so it is reserved the same way.
-        reserved = completion_tokens + (reserve_of(cand) if reserve_of else 0)
         alloc = allocate(sections, fixed_chars=fixed_chars,
-                         window_tokens=window, completion_tokens=reserved,
+                         window_tokens=window, completion_tokens=completion_tokens,
                          agent=cand)
         # An escalation candidate must have a KNOWN window: an agent missing
         # from the config estimates as unbounded, which would make it the

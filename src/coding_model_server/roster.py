@@ -512,11 +512,15 @@ _MOE_ORNITH = _create_model_config(
 # The tokenizer keeps Qwen3.5's ids: <think>/</think> are single tokens
 # (248068/248069), so the DEV-934 escape applies, and the native
 # <tool_call>/</tool_call> (248058/248059) are banned as on the other rungs.
+# --reasoning-budget (DEV-1040): without it the model could think until the
+# output cap, which thinking and answer share. The answer was then cut off, or
+# never started and came from the thinking-off fallback, where this model loops.
 _MOE_QWEN4 = _create_model_config(
     'MODEL_PATH_QWEN4',
     f'{_MODELS_ROOT}/unsloth/Qwen4-35B-A3B-GGUF/UD-Q4_K_M/Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf',
     41, 65536, 4608,
-    server_extra_args=['--jinja', '--reasoning-format', 'none'],
+    server_extra_args=['--jinja', '--reasoning-format', 'none',
+                       '--reasoning-budget', '8192'],
     type_k=8, type_v=8,
     cpu_moe=True, n_cpu_moe=26, n_ubatch=4608,
     repeat_penalty=1.0,

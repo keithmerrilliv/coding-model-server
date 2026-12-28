@@ -130,7 +130,6 @@ class TestAllocatorUnknownAgent:
     def test_an_unknown_agent_warns_once_by_name(self, caplog):
         with caplog.at_level(logging.WARNING):
             assert budgeting._agent_ctx_limit("no_such_agent") is None
-            assert budgeting._agent_reasoning_reserve("no_such_agent") == 0
             assert budgeting._agent_ctx_limit("no_such_agent") is None
         msgs = [r.getMessage() for r in caplog.records if "DEV-630" in r.getMessage()]
         assert len(msgs) == 1
@@ -141,13 +140,11 @@ class TestAllocatorUnknownAgent:
         name = next(iter(Config.AGENTS))
         with caplog.at_level(logging.WARNING):
             assert budgeting._agent_ctx_limit(name) == int(Config.AGENTS[name]["model_config"]["n_ctx"])
-            budgeting._agent_reasoning_reserve(name)
         assert not [r for r in caplog.records if "DEV-630" in r.getMessage()]
 
     def test_no_agent_is_not_unknown(self, caplog):
         with caplog.at_level(logging.WARNING):
             assert budgeting._agent_ctx_limit(None) is None
-            assert budgeting._agent_reasoning_reserve("") == 0
         assert not caplog.records
 
 
