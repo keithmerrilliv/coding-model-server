@@ -370,8 +370,10 @@ async def chat_completions(request: ChatCompletionRequest, raw_request: Request)
             # Append, so the caller's task prompt still leads and the marker
             # formats it depends on (<<<YAML>>>, <<<DESIGN>>>, <<<FILE:>>>)
             # keep their position. Still exactly one system message on the wire.
+            # A null system message is valid, and is not the text "None".
+            caller_system = request.messages[0].content
             request.messages[0].content = (
-                f"{request.messages[0].content}\n{budget_guidance}"
+                f"{caller_system}\n{budget_guidance}" if caller_system else budget_guidance
             )
             augmented_system = system_prompt  # dropped downstream; kept for clarity
         else:

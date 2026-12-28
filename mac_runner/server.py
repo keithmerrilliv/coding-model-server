@@ -83,6 +83,11 @@ def resolve_budget(timeout: int) -> int:
 INFRA_OUTPUT_CHARS = 2000
 
 
+def _wraps(framework: str) -> bool:
+    """Will a host run of *framework* go under our sandbox-exec wrapper?"""
+    return Config.SANDBOX and framework not in VM_REQUIRED and _sandbox_available()
+
+
 def _sandbox_available() -> bool:
     """Separate seam so tests can exercise both paths off-macOS."""
     return os.path.exists(SANDBOX_EXEC)
@@ -717,7 +722,8 @@ def _run_tests(req: RunTestsRequest) -> RunTestsResponse:
                 # where xcodebuild already expects it (DEV-721).
                 opts["cloned_packages"] = vm.GUEST_PKG_CACHE
             try:
-                cmd = build_cmd(req.framework, wt, derived_data, **opts)
+                cmd = build_cmd(req.framework, wt, derived_data,
+                                confined=use_vm or _wraps(req.framework), **opts)
                 resolve_cmd = build_resolve_cmd(
                     req.framework, wt, derived_data, **opts)
             except FrameworkError as e:
@@ -862,7 +868,7 @@ def _run_on_host(req: RunTestsRequest, wt: Path, cmd: list[str],
             "confine LLM-authored code",
             req.framework,
         )
-    elif Config.SANDBOX and _sandbox_available():
+    elif _wraps(req.framework):
         cmd = wrap_sandbox(
             cmd, profile=Config.SANDBOX_PROFILE, worktree=wt,
             derived_data=Config.DERIVED_DATA,

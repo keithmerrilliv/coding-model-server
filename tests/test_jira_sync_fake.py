@@ -4,6 +4,8 @@ These drive tick() directly (no thread) and pin: forward mirroring of specs
 and gates, watermark idempotency, and that nothing done in Jira answers a
 gate (DEV-1049).
 """
+import json
+
 import pytest
 
 from coding_model_autonomous.jira_client import (
@@ -14,7 +16,7 @@ from coding_model_autonomous.jira_client import (
     STATUS_REJECTED,
 )
 from coding_model_autonomous.jira_sync import JiraSync
-from coding_model_autonomous.models import GateStatus, GateType, SpecStatus
+from coding_model_autonomous.models import EventKind, GateStatus, GateType, SpecStatus
 
 
 @pytest.fixture
@@ -167,3 +169,20 @@ def test_a_failed_gate_transition_is_retried_not_lost(db, sync, spec_and_gate):
     sync._forward_sync()
     assert sync.client.get_issue(issue_key).status == STATUS_REJECTED
     assert len(_on(sync, issue_key, "add_comment")) == 1
+
+
+@pytest.mark.parametrize("kind,label", [
+    (EventKind.PLANNER_RAN, "Planner ran"),
+    (EventKind.AGENT_RAN, "Agent ran"),
+    (EventKind.TEST_RAN, "Tests ran"),
+])
+def test_an_epic_comment_holds_real_json(db, sync, spec_and_gate, kind, label):
+    """The block was a Python repr: single quotes, True and None (DEV-801)."""
+    spec, _ = spec_and_gate
+    payload = {"agent": "a", "truncated": True, "exit_code": None, "note": "it's é"}
+    db.record_event(kind, spec_id=spec.id, payload=payload)
+    sync.tick()
+    epic = db.get_spec(spec.id).jira_epic_key
+    (body,) = [c for c in sync.client.get_issue(epic).comments if label in c]
+    fenced = body.split("```json\n")[1].split("\n```")[0]
+    assert json.loads(fenced) == payload
