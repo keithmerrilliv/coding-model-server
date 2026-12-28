@@ -27,6 +27,7 @@ together.
 
 | Release | Date | Theme |
 |---|---|---|
+| **v0.8.0** | 2026-12-28 | **Accountable autonomy.** Every gate answer records who or what gave it and every spec reports what it cost; roster changes are decided on a frozen golden set replayed three times per agent; and a written policy can answer low-consequence gates inside a spend ceiling, with a sampled audit. Qwen4-35B-A3B takes the implementer slot, and Jira becomes a one-way mirror. |
 | **v0.7.1** | 2026-12-06 | **Model refresh.** `llama-server` moves to upstream v1.1.1 with a GPU expert cache on the reviewer and deep-implementer rungs, `moe_implementer` runs Ornith-1.5-122B in place of MiniMax M2.5, and `ornith` gets its publisher's sampling and an edit parser that reads its envelopes; a spec can no longer wedge in EXECUTING, and the waits that had none have a bound. |
 | **v0.7.0** | 2026-10-30 | **Roster and serving.** The reviewer moves to Qwen3.8-Flash-Next, the design phase to Qwen3.8-27B and `llama-server` to upstream v0.7.0, each on a blind eval; `ornith` joins the implementer rotation, and the plan gate refuses acceptance criteria no run can decide. |
 | **v0.6.1** | 2026-10-03 | **Serving and stability.** `llama-server` moves to upstream v0.5.0, the server survives a bad boot, and a VM that never ran the code can no longer reach a review gate. |

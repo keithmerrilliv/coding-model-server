@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.8.0 — unreleased
+## v0.8.0 — 2026-12-28
 
 <!-- readme: **Accountable autonomy.** Every gate answer records who or what gave it and every spec reports what it cost; roster changes are decided on a frozen golden set replayed three times per agent; and a written policy can answer low-consequence gates inside a spend ceiling, with a sampled audit. Qwen4-35B-A3B takes the implementer slot, and Jira becomes a one-way mirror. -->
 
