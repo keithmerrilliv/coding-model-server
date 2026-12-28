@@ -7,7 +7,6 @@ behind two methods:
 - ``process_response(text)`` — extract agentic markers, return cleaned text
 - ``get_pre_completion_injection()`` — build combined injection string
 """
-import re
 from typing import Optional
 
 from coding_model_client.agentic.classifier import classify_query, QUERY_BUDGETS
@@ -15,19 +14,9 @@ from coding_model_client.agentic.budget import RetrievalBudget
 from coding_model_client.agentic.scratchpad import Scratchpad
 from coding_model_client.agentic.planner import RetrievalPlan
 from coding_model_client.agentic.confidence import ConfidenceGate
+from coding_model_server.tool_handlers.dispatch import strip_agentic_blocks, text_outside_quotes
 from coding_model_server.tool_handlers.editing import _strip_confidence_markers
 
-
-# Regex to strip agentic marker blocks from the response text before
-# passing it to process_remote_commands() (prevents false matches).
-_SCRATCHPAD_STRIP_RE = re.compile(
-    r'<{1,3}SCRATCHPAD>{1,3}\s*.*?(?=<{1,3}(?!SCRATCHPAD)\w+>{1,3}|\Z)',
-    re.DOTALL
-)
-_PLAN_STRIP_RE = re.compile(
-    r'<{1,3}PLAN>{1,3}\s*.*?(?=<{1,3}(?!PLAN)\w+>{1,3}|\Z)',
-    re.DOTALL
-)
 
 
 class AgenticContext:
@@ -47,18 +36,15 @@ class AgenticContext:
 
         The cleaned text has ``<<<SCRATCHPAD>>>``, ``<<<PLAN>>>``, and
         ``<<<CONFIDENCE>>>`` blocks removed so they don't interfere with
-        tool marker parsing in ``process_remote_commands()``.
+        tool marker parsing in ``process_remote_commands()``. A marker the
+        response only quotes is neither the agent's state nor removed.
         """
-        self.scratchpad.update_from_response(response_text)
-        self.plan.update_from_response(response_text)
-        self.confidence.update_from_response(response_text)
+        own = text_outside_quotes(response_text)
+        self.scratchpad.update_from_response(own)
+        self.plan.update_from_response(own)
+        self.confidence.update_from_response(own)
 
-        # Strip agentic markers from the text
-        cleaned = _SCRATCHPAD_STRIP_RE.sub('', response_text)
-        cleaned = _PLAN_STRIP_RE.sub('', cleaned)
-        cleaned = _strip_confidence_markers(cleaned)
-
-        return cleaned
+        return _strip_confidence_markers(strip_agentic_blocks(response_text))
 
     def get_pre_completion_injection(self) -> Optional[str]:
         """Build the combined injection string for the next completion.

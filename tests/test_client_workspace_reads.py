@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from coding_model_client.agentic.context import AgenticContext
 from coding_model_server import tool_handlers as th
 from coding_model_server.tool_handlers import dispatch
 from coding_model_server.tool_state import state
@@ -58,17 +59,28 @@ def written(monkeypatch):
     return seen
 
 
+def _turn(response):
+    """What the client does with a response: read its own state, then dispatch."""
+    ctx = AgenticContext("write the notes")
+    th.process_remote_commands(ctx.process_response(response))
+    return ctx
+
+
 @pytest.mark.parametrize("marker", ["PLAN", "SCRATCHPAD"])
-def test_a_quoted_example_and_the_text_after_it_reach_the_file(written, marker):
+@pytest.mark.parametrize("lead", ["", "The file quotes a `<<<{m}>>>` marker, so I end it.\n"],
+                         ids=["bare", "named in prose"])
+@pytest.mark.parametrize("end", ["<<<END_FILE>>>", ""], ids=["terminated", "open"])
+def test_a_quoted_example_and_the_text_after_it_reach_the_file(written, marker, lead, end):
     body = (f"notes.md\n# Format\n```\n<<<{marker}>>>\nGOAL: example\n```\n"
             "Text after the example.\n")
-    th.process_remote_commands(f"<<<WRITE_FILE>>>{body}<<<END_FILE>>>")
-    th.process_remote_commands(f"<<<WRITE_FILE>>>{body}")
-    assert [w.strip() for w in written] == [body.strip()] * 2
+    ctx = _turn(lead.format(m=marker) + f"<<<WRITE_FILE>>>{body}{end}")
+    assert [w.strip() for w in written] == [body.strip()]
+    assert ctx.plan.is_empty and not ctx.scratchpad.facts
 
 
-@pytest.mark.parametrize("marker", ["PLAN", "SCRATCHPAD"])
-def test_a_real_block_is_still_dropped(written, marker):
-    th.process_remote_commands(
-        f"<<<{marker}>>>\nGOAL: mine\n<<<WRITE_FILE>>>a.txt\nhello\n<<<{marker}>>>\nnext step\n")
+def test_a_real_block_is_read_and_dropped(written):
+    ctx = _turn("<<<PLAN>>>\nGOAL: mine\n1. [ ] step\n<<<SCRATCHPAD>>>\nFACTS:\n- one\n"
+                "<<<WRITE_FILE>>>a.txt\nhello\n<<<PLAN>>>\nnext step\n<<<CONFIDENCE>>>80\n")
     assert [w.strip() for w in written] == ["a.txt\nhello"]
+    assert (ctx.plan.goal, ctx.scratchpad.facts, ctx.confidence.current_confidence) \
+        == ("mine", ["one"], 80)

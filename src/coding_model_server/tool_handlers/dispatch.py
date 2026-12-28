@@ -103,12 +103,32 @@ _AGENTIC_BLOCK_RE = re.compile(
     r'<{1,3}(?:SCRATCHPAD|PLAN)>{1,3}\s*.*?(?=<{1,3}\w+>{1,3}|\Z)', re.DOTALL)
 
 
-def _strip_agentic_blocks(text: str) -> str:
+_INLINE_MARKER_RE = re.compile(r'`<{1,3}\w+>{1,3}`')
+
+
+def _mask_quoted(text: str) -> str:
+    """``_mask_protected_regions``, plus markers named in `inline code`. The
+    command scanner does not use this: models do wrap a real call that way."""
+    return _INLINE_MARKER_RE.sub(
+        lambda m: m.group().replace('<', '\x00').replace('>', '\x01'),
+        _mask_protected_regions(text))
+
+
+def text_outside_quotes(text: str) -> str:
+    """*text* with every quoted marker made plain, for reading the agent's own
+    plan, scratchpad and confidence out of a response."""
+    return _mask_quoted(text).translate({0: None, 1: None})
+
+
+def strip_agentic_blocks(text: str) -> str:
     """Drop SCRATCHPAD and PLAN blocks, which run to the next marker, so they
     do not leak into file content. One quoted in a fence or in a terminated
-    file payload is content: cutting it took the rest of the file too."""
+    file payload is content: cutting it took the rest of the file too.
+
+    The client strips a response before it dispatches it, and dispatch strips
+    again for its other callers; both go through here (DEV-1203)."""
     out, last = [], 0
-    for m in _AGENTIC_BLOCK_RE.finditer(_mask_protected_regions(text)):
+    for m in _AGENTIC_BLOCK_RE.finditer(_mask_quoted(text)):
         out.append(text[last:m.start()])
         last = m.end()
     return ''.join(out) + text[last:]
@@ -167,7 +187,7 @@ def process_remote_commands(response_text: str) -> Optional[str]:
     # Strip agentic markers (SCRATCHPAD, PLAN, CONFIDENCE) so they don't leak
     # into file content. These aren't tool commands but the command regex doesn't
     # know about them, so <<<CONFIDENCE>>>95 ends up inside WRITE_FILE payloads.
-    response_text = _strip_agentic_blocks(response_text)
+    response_text = strip_agentic_blocks(response_text)
     response_text = _strip_confidence_markers(response_text)
 
     # Pre-process: convert standalone git-style SEARCH/REPLACE into EDIT_FILE blocks
