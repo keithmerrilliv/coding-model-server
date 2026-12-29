@@ -32,7 +32,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
-DEFAULT = REPO / "var" / "eval_runs" / "golden_v1.jsonl"
+DEFAULT = REPO / "var" / "eval_runs" / "golden_v2.jsonl"
 EMPTY_AGENT = "__empty__"
 
 
