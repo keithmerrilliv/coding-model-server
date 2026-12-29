@@ -1,5 +1,5 @@
-"""DEV-1070: gpt-oss-120b and Gemma 4 31B are eval-only arms under the three
-production prompts.
+"""DEV-1070, DEV-1208: gpt-oss-120b, Gemma 4 31B and Muse Glimmer 1.5 are
+eval-only arms under the three production prompts.
 
 Every production role runs a Qwen-family model, the reviewer included. These
 arms exist so a model from another maker can be scored beside the Qwen model
@@ -19,6 +19,7 @@ from coding_model_server.llama_server import LlamaServerManager
 ARMS = {
     "gptoss": ("gpt-oss-120b", "cpu_moe"),
     "gemma4": ("gemma-4-31B-it", "n_cpu_ffn"),
+    "glimmer": ("Muse-Glimmer-1.5-30B", "n_cpu_ffn"),
 }
 ROLE_OF = {"reviewer": "deep_reviewer", "implementer": "implementer",
            "architect": "qwen38_architect"}
@@ -55,7 +56,7 @@ def test_the_pipeline_can_never_pick_an_arm():
 
 @pytest.mark.parametrize("model", ARMS)
 def test_reasoning_is_split_off_by_the_server_not_by_think_tags(model):
-    """Neither model writes think tags, so the tag stripping the Qwen configs
+    """None of them writes think tags, so the tag stripping the Qwen configs
     rely on would leave the reasoning in the answer."""
     cmd = _argv(Config.AGENTS[f"{model}_reviewer"]["model_config"])
     assert cmd[cmd.index("--reasoning-format") + 1] == "auto"

@@ -130,6 +130,14 @@ MODELS = [
         "local_dir": os.path.join(BASE_DIR, "gemma-4-31B-it-GGUF"),
         "size": "~19 GB",
     },
+    {
+        "id": 14,
+        "name": "Muse Glimmer 1.5 30B UD-Q4_K_XL (30B dense, Apache 2.0; glimmer_* eval arms)",
+        "repo": "unsloth/Muse-Glimmer-1.5-30B-GGUF",
+        "files": ["Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf"],
+        "local_dir": os.path.join(BASE_DIR, "Muse-Glimmer-1.5-30B-GGUF"),
+        "size": "~15.7 GB",
+    },
 ]
 
 
