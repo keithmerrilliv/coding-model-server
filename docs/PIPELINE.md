@@ -542,13 +542,12 @@ table to read first when a run ends somewhere surprising.
 `MAX_RETRIES` bounds how many implementer attempts there are; the rotation
 decides who makes each one. Attempt 0 goes to the architect's pick. Every
 later attempt walks a fixed chain, `retry_policy._IMPLEMENTER_ROTATION`:
-`implementer`, `fast_implementer`, `ornith`. The chain is ordered by what an
-attempt costs, cheapest first: the walk is failure-triggered, so every slot
+`implementer`, `ornith`. The chain is ordered by what an attempt costs, cheapest first: the walk is failure-triggered, so every slot
 ahead of the one that delivers is paid in full. `implementer` averages 165 s a
 call at 64 tok/s; `ornith` about 250 s at 65 tok/s, because it spends 1.6×
 the tokens (DEV-931).
 
-None of the three holds more than 64K. A larger prompt goes to the same models
+Neither holds more than 64K. A larger prompt goes to the same models
 at a larger window, listed in `settings.IMPLEMENTER_WINDOW_TIERS`:
 `implementer_128k` and `_192k` (Qwen4), `ornith_128k` and `_192k`. Each agent
 takes the smallest of its windows that holds the prompt, so a large prompt's
@@ -591,17 +590,16 @@ sequenceDiagram
 
 The chain always starts from the attempt-0 agent and continues in chain
 order, so the tier decides the whole sequence. A retry's index is its
-`retry_count` plus `k`; attempt 3 wraps to the attempt-0 agent again.
+`retry_count` plus `k`; attempt 2 wraps to the attempt-0 agent again.
 
 | Attempt-0 agent | How it is chosen | Attempts 1 to 5 |
 |---|---|---|
-| `implementer` | tier `medium`, `high` or `extreme`, or no `complexity.json` | fast, ornith, implementer, fast, ornith |
-| `fast_implementer` | tier `low` | implementer, ornith, fast, implementer, ornith |
+| `implementer` | every tier, or no `complexity.json` | ornith, implementer, ornith, implementer, ornith |
 
 `ornith` is retry-only: it is in the chain but not in
 `TIER_TO_IMPLEMENTER` or `ALLOWED_IMPLEMENTER_AGENTS`, so it never makes
-attempt 0, and `ornith` is never reached before attempt 2. The three 64K
-agents (`implementer`, `fast_implementer`, `ornith`) hold a prompt of about
+attempt 0. `fast_implementer` left the chain and the `low` tier in DEV-1211 and
+is served for evaluation only. The two 64K agents (`implementer`, `ornith`) hold a prompt of about
 30K tokens once the completion reserve is counted, so a larger prompt's
 retries use the window tiers instead. When the eligible set drops the attempt-0 agent, the offset counts
 from the first eligible agent instead (DEV-823). With one eligible agent the

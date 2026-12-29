@@ -62,8 +62,8 @@ def test_a_single_call_event_is_unchanged(db):
 
 def test_run61_retry_now_fits_every_agent_and_rotates_normally():
     eligible = rp.eligible_agents(18_357 + COMPLETION, WINDOWS.get)
-    assert set(eligible) == set(WINDOWS)
-    assert rp._rotation_pick("fast_implementer", 1, eligible=eligible) == "implementer"
+    assert eligible == rp._IMPLEMENTER_ROTATION
+    assert rp._rotation_pick("implementer", 1, eligible=eligible) == "ornith"
 
 
 def test_run61_as_it_was_now_picks_the_first_fit_not_the_last(monkeypatch):
@@ -78,8 +78,9 @@ def test_run61_as_it_was_now_picks_the_first_fit_not_the_last(monkeypatch):
     assert rp._rotation_pick("fast_implementer", 1, eligible=eligible) == "wide"
 
 
-def test_an_eligible_initial_agent_keeps_the_old_offset():
+def test_an_eligible_initial_agent_keeps_the_old_offset(monkeypatch):
     """Control: when attempt 0's agent still fits, retry 1 is the next one."""
+    monkeypatch.setattr(rp, "_IMPLEMENTER_ROTATION", ["implementer", "fast_implementer", "ornith"])
     eligible = list(WINDOWS)
     assert rp._rotation_pick("implementer", 1, eligible=eligible) == "fast_implementer"
     assert rp._rotation_pick("fast_implementer", 1, eligible=eligible) == "implementer"
@@ -95,5 +96,4 @@ def test_a_prompt_past_64k_still_changes_model_on_every_retry():
     assert eligible == ["implementer_192k", "ornith_192k"]
     assert [rp._rotation_pick("implementer", n, eligible=eligible) for n in (1, 2, 3)] \
         == ["ornith_192k", "implementer_192k", "ornith_192k"]
-    assert rp._rotation_pick("fast_implementer", 1, eligible=eligible) == "implementer_192k"
     assert rp.eligible_agents(200_000, windows.get) is None

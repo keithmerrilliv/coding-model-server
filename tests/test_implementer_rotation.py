@@ -17,7 +17,7 @@ from coding_model_autonomous.retry_policy import _IMPLEMENTER_ROTATION
 def test_the_rotation_is_ordered_by_what_an_attempt_costs():
     """The walk is failure-triggered, so every slot ahead of the one that
     delivers is paid in full."""
-    assert _IMPLEMENTER_ROTATION == ["implementer", "fast_implementer", "ornith"]
+    assert _IMPLEMENTER_ROTATION == ["implementer", "ornith"]
 
 
 def test_every_rotation_agent_is_registered_with_a_readable_window():
@@ -27,11 +27,16 @@ def test_every_rotation_agent_is_registered_with_a_readable_window():
         assert int(Config.AGENTS[agent]["model_config"]["n_ctx"]) > 0
 
 
-def test_a_failed_first_attempt_is_retried_on_the_cheap_agents_first():
+def test_every_retry_changes_model():
     assert [rp._rotation_pick("implementer", n) for n in (1, 2, 3)] == [
-        "fast_implementer", "ornith", "implementer"]
-    assert [rp._rotation_pick("fast_implementer", n) for n in (1, 2, 3)] == [
-        "implementer", "ornith", "fast_implementer"]
+        "ornith", "implementer", "ornith"]
+
+
+def test_every_tier_starts_on_the_implementer():
+    """DEV-1211: fast_implementer started the low tier, and delivered 30 of 38
+    live specs on that attempt against the implementer's 25 of 27."""
+    assert set(TIER_TO_IMPLEMENTER) == {"low", "medium", "high", "extreme"}
+    assert set(TIER_TO_IMPLEMENTER.values()) == {"implementer"}
 
 
 @pytest.mark.parametrize("tokens,agent,goes_to", [
@@ -106,15 +111,15 @@ def test_retired_arms_are_gone():
 
 def test_the_eval_only_arms_can_be_named_but_never_picked():
     """DEV-1033: qwen36 (the implementer's model until Qwen4 took the slot) is
-    served by name and reachable by no tier, recommendation or retry."""
-    for arm in ("qwen36",):
+    served by name and reachable by no tier, recommendation or retry. So is
+    fast_implementer since DEV-1211."""
+    for arm in ("qwen36", "fast_implementer"):
         assert arm in Config.AGENTS
         assert arm not in _IMPLEMENTER_ROTATION
         assert arm not in ALLOWED_IMPLEMENTER_AGENTS
         assert arm not in TIER_TO_IMPLEMENTER.values()
         cfg = Config.AGENTS[arm]["model_config"]
-        # qwen36 keeps the incumbent's window, so the same golden cases are
-        # eligible.
+        # Both keep the incumbent's window, so the same golden cases are eligible.
         assert cfg["n_ctx"] == Config.AGENTS["implementer"]["model_config"]["n_ctx"]
         assert Config.AGENTS[arm]["system_prompt"] == Config.AGENTS["implementer"]["system_prompt"]
         assert "chat_template_kwargs" not in Config.AGENTS[arm]

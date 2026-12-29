@@ -244,10 +244,8 @@ class TestRotateAmongFits:
         assert picks == ["wide", "deep_implementer", "wide", "deep_implementer"]
 
     def test_without_eligibility_the_rotation_is_unchanged(self):
-        # The chain is cheapest-first: retry 1 after `implementer` is the
-        # other fast decoder, not Glimmer (1,041 s a call) and not deep.
-        assert rp._rotation_pick("implementer", 1) == "fast_implementer"
-        assert rp._rotation_pick("implementer", 1, eligible=None) == "fast_implementer"
+        assert rp._rotation_pick("implementer", 1) == "ornith"
+        assert rp._rotation_pick("implementer", 1, eligible=None) == "ornith"
 
     def test_previous_prompt_tokens_reads_the_newest_implementer_generation(self, db, spec_task):
         spec, task = spec_task

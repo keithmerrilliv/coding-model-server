@@ -65,8 +65,8 @@ def test_pinned_every_attempt_goes_to_the_pin(attempt, monkeypatch):
 def test_the_pin_beats_the_architects_recommendation(attempt, monkeypatch):
     db, spec, spec_dir, at_retry = attempt
     (spec_dir / "complexity.json").write_text(
-        json.dumps({"tier": "low", "recommended_agent": "fast_implementer"}))
-    assert _choose(db, spec, spec_dir, at_retry(0)).agent == "fast_implementer"
+        json.dumps({"tier": "low", "recommended_agent": "implementer"}))
+    assert _choose(db, spec, spec_dir, at_retry(0)).agent == "implementer"
     monkeypatch.setattr(rp, "IMPLEMENTER_PIN", "ornith")
     assert _choose(db, spec, spec_dir, at_retry(0)).agent == "ornith"
 
