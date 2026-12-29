@@ -231,7 +231,7 @@ for method, prefill figures, and the caveat about raw-vs-proxy numbers).
 | Agent | Role | Model | Active/Total | Context | KV | GPU offload | Decode tok/s |
 |-------|------|-------|--------------|---------|-----|-------------|-----:|
 | `implementer` | Default implementation (Qwen4 since DEV-1033) | Qwen4-35B-A3B UD-Q4_K_M | 3B/35B + 11.5 GB n-gram table | 64K | Q8_0 | ngl 41, n_cpu_moe 26, `--reasoning-budget 8192` (DEV-1040); publisher sampling: temperature 1.0, top_p 0.95, top_k 20 | 43 short, 40 at a 20K-token prompt (v1.1.1, 2026-12-08) |
-| `fast_implementer` | Fast implementation | Qwen3-Coder-30B Q4_K_M | 3B/30B | 64K | Q8_0 | ngl 49, n_cpu_moe 26 | 58.2 |
+| `fast_implementer` | Evaluation only since DEV-1211 | Qwen3-Coder-30B Q4_K_M | 3B/30B | 64K | Q8_0 | ngl 49, n_cpu_moe 26 | 58.2 |
 | `deep_reviewer` | Reviewer (DEV-935) | Qwen3.8-Flash-Next UD-Q4_K_XL | 6B/125B + 51B n-gram | 128K | Q8_0 | ngl 49, cpu_moe, expert cache 3456 MiB at 0.95 CPU share (DEV-979), `reasoning_effort=medium` | 25.0 ¶ |
 | `synthesizer` | Synthesis and its repair round | Qwen3.8-Flash-Next UD-Q4_K_XL (shares `deep_reviewer`'s process) | 6B/125B + 51B n-gram | 128K | Q8_0 | ngl 49, cpu_moe, expert cache 3456 MiB at 0.95 CPU share (DEV-979), `reasoning_effort=medium` | 25.0 ¶ |
 | `dense_architect` | Planner | Qwen3.6-27B MTP Q4_K_M (dense) | 27B dense | 64K | Q4_0 | ngl 66, **n_cpu_ffn 33**, MTP speculative decode | 17.4 † |

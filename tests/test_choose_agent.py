@@ -55,11 +55,12 @@ def test_attempt_zero_takes_the_architects_recommendation(attempt):
 
 
 def test_a_recommendation_of_a_retired_agent_falls_back_to_the_tier(attempt):
-    """An archived complexity.json may still name one (DEV-1043)."""
+    """An archived complexity.json may still name one (DEV-1043, DEV-1211)."""
     db, spec, spec_dir, at_retry = attempt
-    (spec_dir / "complexity.json").write_text(
-        json.dumps({"tier": "low", "recommended_agent": "deep_implementer"}))
-    assert _choose(db, spec, spec_dir, at_retry(0)).agent == "fast_implementer"
+    for retired in ("deep_implementer", "fast_implementer"):
+        (spec_dir / "complexity.json").write_text(
+            json.dumps({"tier": "low", "recommended_agent": retired}))
+        assert _choose(db, spec, spec_dir, at_retry(0)).agent == "implementer"
 
 
 def test_without_a_recommendation_the_anchor_is_the_role_default_not_the_task(

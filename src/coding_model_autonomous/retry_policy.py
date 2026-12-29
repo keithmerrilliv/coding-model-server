@@ -170,8 +170,13 @@ def _clean_spec_dir_for_retry(spec_dir: Path, retry_count: int) -> None:
 
 
 # The architect's COMPLEXITY block names a tier and may recommend an agent.
+# Every tier starts on `implementer`. `fast_implementer` had the low one until
+# DEV-1211: there it delivered 30 of 38 live specs on the first attempt, where
+# `implementer` delivered 25 of 27 of the specs it started, and it passed 18 of
+# 24 first-attempt cases of golden set v2 against 27 of 27. It saved under a
+# minute of model time an attempt.
 TIER_TO_IMPLEMENTER = {
-    "low": "fast_implementer",
+    "low": "implementer",
     "medium": "implementer",
     "high": "implementer",
     # No agent on the roster passes a golden-set case `implementer` fails
@@ -180,7 +185,7 @@ TIER_TO_IMPLEMENTER = {
 }
 
 ALLOWED_IMPLEMENTER_AGENTS = {
-    "fast_implementer", "implementer",
+    "implementer",
 }
 
 
@@ -209,23 +214,22 @@ def _select_implementer_agent(spec_dir) -> "str | None":
 
 # Rotation chain for implementer retries, ORDERED BY WHAT AN ATTEMPT COSTS:
 # cheapest first, so the retries most specs need are the ones that take
-# minutes, and the slow models are reached only after the fast ones have
-# failed. A retry is far more often a second look with feedback than a problem
+# minutes, and a slow model is reached only after a fast one has failed. A retry is far more often a second look with feedback than a problem
 # only one model can solve, and the walk is failure-triggered, so every slot
 # ahead of the one that delivers is paid in full. Measured from 2026-09-20:
 #
 #   implementer          165 s per call, 64 tok/s decode
-#   fast_implementer     the roster's other fast decoder, same 64K window
 #   ornith               65 tok/s decode but ~1.6x the implementer's tokens
 #                        per task (DEV-931), so ~250 s per call: a second
 #                        training lineage on the same 35B-A3B shape, served
 #                        with a 4096-token reasoning budget
 #
-# The chain spans three model families (Qwen4, Qwen3-Coder, Ornith), which
-# is what gets a spec out of one model's blind spot; the order only decides
-# which of them is tried while a failure is still cheap.
+# Two training lineages (Qwen4, Ornith) are what gets a spec out of one model's
+# blind spot. `fast_implementer` sat between them until DEV-1211: on golden set
+# v2 it passed 30 of 82 retries against `implementer`'s 63 of 91, and none that
+# `implementer` never passes. A third model has to bring some of those.
 #
-# None of the three holds more than 64K. A larger prompt goes to the same
+# Neither holds more than 64K. A larger prompt goes to the same
 # models at a larger window (settings.IMPLEMENTER_WINDOW_TIERS), so its
 # retries still change model: Qwen4, then Ornith (DEV-1043). What no window
 # holds is cut to the largest one, lowest-priority sections first, or refused.
@@ -245,7 +249,7 @@ def _select_implementer_agent(spec_dir) -> "str | None":
 # 57% token premium: evidence for a retry slot, not for attempt 1.
 #
 _IMPLEMENTER_ROTATION = [
-    "implementer", "fast_implementer", "ornith",
+    "implementer", "ornith",
 ]
 
 # DEV-989: one agent for every implementer attempt, for measuring that agent.
