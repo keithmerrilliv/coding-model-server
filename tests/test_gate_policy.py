@@ -440,7 +440,7 @@ class TestTierRoutes:
     def _raise(self, routes, spec_id, tier, kind="human"):
         from coding_model_autonomous.models import RaiseTierRequest, Responder
         return routes.raise_spec_tier(spec_id, RaiseTierRequest(
-            tier=tier, reason="because", responded_by=Responder(kind=kind, name="keith")))
+            tier=tier, reason="because", responded_by=Responder(kind=kind, name="keith")), "person")
 
     def test_show_then_raise(self, db, policy_on, routes):
         spec = _spec(db)
@@ -464,7 +464,7 @@ class TestTierRoutes:
         gate = db.create_gate(spec_id=spec.id, gate_type=GateType.RELEASE_APPROVAL, prompt_md="x")
         with pytest.raises(HTTPException) as e:
             routes.respond_to_gate(gate.id, GateRespondRequest(
-                decision="approved", responded_by=Responder(kind="policy", name="x@1")))
+                decision="approved", responded_by=Responder(kind="policy", name="x@1")), "person")
         assert e.value.status_code == 400
         assert db.get_gate(gate.id).status is GateStatus.PENDING
 
@@ -498,9 +498,9 @@ class TestAuditListAndRoutes:
         from coding_model_autonomous.models import AuditGateRequest, Responder
         first, second = self._answered(db, 2)
         keith = Responder(kind="human", name="keith")
-        routes.audit_gate(first.id, AuditGateRequest(verdict="agree", responded_by=keith))
+        routes.audit_gate(first.id, AuditGateRequest(verdict="agree", responded_by=keith), "person")
         out = routes.audit_gate(second.id, AuditGateRequest(
-            verdict="disagree", notes="plan dropped a criterion", responded_by=keith))
+            verdict="disagree", notes="plan dropped a criterion", responded_by=keith), "person")
         assert out["suspended_tiers"] == [gp.LOW]
         listed = routes.list_policy_answers()
         assert [a["verdict"] for a in listed["answers"]] == ["agree", "disagree"]
@@ -517,12 +517,12 @@ class TestAuditListAndRoutes:
         db.respond_to_gate(human_gate.id, "approved", responded_by=("human", "keith"))
         with pytest.raises(HTTPException) as e:
             routes.audit_gate(human_gate.id, AuditGateRequest(
-                verdict="agree", responded_by=Responder(kind="human", name="keith")))
+                verdict="agree", responded_by=Responder(kind="human", name="keith")), "person")
         assert e.value.status_code == 409
         (policy_gate_,) = self._answered(db, 1)
         with pytest.raises(HTTPException) as e:
             routes.audit_gate(policy_gate_.id, AuditGateRequest(
-                verdict="agree", responded_by=Responder(kind="script", name="x")))
+                verdict="agree", responded_by=Responder(kind="script", name="x")), "person")
         assert e.value.status_code == 400
 
     def test_the_policy_view_says_what_would_happen_and_answers_nothing(self, db, policy_on, routes):

@@ -70,7 +70,7 @@ def test_route_returns_409_on_lost_race(db, pending_gate):
         with pytest.raises(HTTPException) as exc:
             routes.respond_to_gate(
                 gate.id, GateRespondRequest(decision="rejected", notes="too late",
-                                   responded_by={"kind": "human", "name": "test"}))
+                                   responded_by={"kind": "human", "name": "test"}), "person")
 
     assert exc.value.status_code == 409
     assert "already approved" in exc.value.detail

@@ -99,6 +99,12 @@ can opt out with `CODING_MODEL_ALLOW_UNAUTH=1`; the opt-out is loopback-only
 (startup refuses it on a non-loopback `HOST`, and key-less requests from
 non-loopback clients are rejected per-request as defense in depth).
 
+Scripts sign in with a key of their own, `SCRIPT_API_KEY` (DEV-1052), so that
+who answered a gate follows from the key. `bash scripts/add_script_key.sh <.env>`
+writes one without printing it. A script running under your own account can still
+read both keys: this prevents mistakes and false records, not a script that goes
+looking for the other key.
+
 For LAN access the supported pattern is loopback + SSH tunnel
 (`ssh -L 5000:localhost:5000 user@server`), or a strong key with the port
 firewalled to your subnet — never a non-loopback bind without a key.

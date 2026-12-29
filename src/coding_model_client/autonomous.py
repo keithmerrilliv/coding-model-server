@@ -200,7 +200,8 @@ def cmd_review(args: argparse.Namespace) -> int:
         _die("must specify --approve or --reject")
     decision = "approved" if args.approve else "rejected"
     # Who answered (DEV-977): a person at the CLI unless told otherwise; a
-    # coding-agent session or a script passes --as session / --as script.
+    # coding-agent session passes --as session. A script signs in with a key of
+    # its own and does not come through here (DEV-1052).
     by_name = args.by_name or f"{getpass.getuser()}@{socket.gethostname()}"
     body = {"decision": decision,
             "responded_by": {"kind": args.by_kind, "name": by_name}}
@@ -402,7 +403,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--reject", action="store_true")
     p.add_argument("--notes", help="markdown notes to attach")
     p.add_argument("--as", dest="by_kind", default="human",
-                   choices=["human", "session", "script"],
+                   choices=["human", "session"],
                    help="who is answering (recorded on the gate; default human)")
     p.add_argument("--by", dest="by_name",
                    help="name within that kind (default: user@host)")
@@ -414,7 +415,7 @@ def _build_parser() -> argparse.ArgumentParser:
                    help="the tier to raise it to (it cannot be lowered)")
     p.add_argument("--reason", help="why, recorded with the tier")
     p.add_argument("--as", dest="by_kind", default="human",
-                   choices=["human", "session", "script"])
+                   choices=["human", "session"])
     p.add_argument("--by", dest="by_name", help="name within that kind (default: user@host)")
     p.set_defaults(func=cmd_tier)
 
@@ -435,7 +436,7 @@ def _build_parser() -> argparse.ArgumentParser:
     p.add_argument("--minutes", type=float, help="model-minute ceiling")
     p.add_argument("--reason", help="why, recorded with the ceiling")
     p.add_argument("--as", dest="by_kind", default="human",
-                   choices=["human", "session", "script"])
+                   choices=["human", "session"])
     p.add_argument("--by", dest="by_name", help="name within that kind (default: user@host)")
     p.set_defaults(func=cmd_ceiling)
 

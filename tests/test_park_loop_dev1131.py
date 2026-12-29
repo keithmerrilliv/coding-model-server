@@ -112,6 +112,7 @@ def test_an_approved_park_gets_its_one_retry_again(db, spec_impl):
 @pytest.fixture
 def approver(monkeypatch):
     monkeypatch.setenv("CODING_MODEL_ALLOW_AUTO_APPROVE", "1")
+    monkeypatch.setenv("SCRIPT_API_KEY", "a-script-key")
     spec = importlib.util.spec_from_file_location("auto_approve_gates_dev1131", SCRIPT)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)

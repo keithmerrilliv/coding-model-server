@@ -14,6 +14,7 @@ whatever `.env.example` happens to ship.
 | `PORT` | `5000` | Server listen port |
 | `HOST` | `127.0.0.1` | Server bind address. Set to `0.0.0.0` only if you need LAN access **and** have a strong `ADMIN_API_KEY`. |
 | `ADMIN_API_KEY` | *(required)* | API key for authentication. The server refuses to start without it unless `CODING_MODEL_ALLOW_UNAUTH=1` is set. Accepted as `X-Admin-Key: <key>` or `Authorization: Bearer <key>`. |
+| `SCRIPT_API_KEY` | *(unset)* | The key scripts sign in with (DEV-1052). It may read, chat, submit specs and answer gates as `script`; every other change is refused with 403, and so is answering as `human` or `session`. The admin key may no longer answer as `script`. The server refuses to start if the two are equal. Without it `scripts/auto_approve_gates.py` stops. Write one with `scripts/add_script_key.sh`. |
 | `CODING_MODEL_ALLOW_UNAUTH` | *(unset)* | Set to `1` to permit unauthenticated operation (local dev only — never on a LAN-exposed instance). |
 | `CODING_MODEL_ENV_FILE` | *(unset)* | Override the .env path loaded by `bin/start.sh` / `bin/start-client.sh`. |
 | `CODING_MODEL_ALLOW_UNSANDBOXED_TESTS` | *(unset)* | Set to `1` to run LLM-generated tests without the bubblewrap+seccomp sandbox. Not recommended — tests then execute with the orchestrator's own privileges. Install `bubblewrap` (`apt install bubblewrap`) instead. |

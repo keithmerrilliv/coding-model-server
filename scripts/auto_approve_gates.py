@@ -32,7 +32,9 @@ load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
 HOST = os.getenv("CODING_MODEL_SERVER_IP", "127.0.0.1")
 PORT = int(os.getenv("CODING_MODEL_SERVER_PORT", "5000"))
-KEY = os.getenv("ADMIN_API_KEY", "")
+# The script key, never the admin key: the server takes a script's answer only
+# from a caller that signs in as one (DEV-1052).
+KEY = os.getenv("SCRIPT_API_KEY", "")
 
 TERMINAL_STATES = {"done", "failed", "cancelled"}
 
@@ -114,6 +116,12 @@ def main() -> int:
         print("[auto-approve] REFUSED: this approves every gate without a human. "
               "Set CODING_MODEL_ALLOW_AUTO_APPROVE=1 for this invocation if that "
               "is really what you want.", file=sys.stderr)
+        return 2
+
+    if not KEY and os.getenv("CODING_MODEL_ALLOW_UNAUTH", "").lower() not in ("1", "true", "yes"):
+        print("[auto-approve] SCRIPT_API_KEY is not set. Write one with "
+              "scripts/add_script_key.sh and restart the server; the admin key "
+              "is not used instead.", file=sys.stderr)
         return 2
 
     deadline = time.time() + args.max_minutes * 60

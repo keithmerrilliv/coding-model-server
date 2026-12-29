@@ -63,7 +63,7 @@ def test_the_api_refuses_the_server_only_kinds(db, gate, kind):
                              responded_by={"kind": kind, "name": "me"})
     with mock.patch.object(routes, "get_autonomous_db", return_value=db):
         with pytest.raises(HTTPException) as exc:
-            routes.respond_to_gate(gate.id, req)
+            routes.respond_to_gate(gate.id, req, "person")
     assert exc.value.status_code == 400
     assert db.get_gate(gate.id).reviewer_decision is None
 
@@ -72,7 +72,7 @@ def test_the_api_records_a_script_answer(db, gate):
     req = GateRespondRequest(decision="approved",
                              responded_by={"kind": "script", "name": "auto_approve_gates.py"})
     with mock.patch.object(routes, "get_autonomous_db", return_value=db):
-        out = routes.respond_to_gate(gate.id, req)
+        out = routes.respond_to_gate(gate.id, req, "script")
     assert (out["responded_by_kind"], out["responded_by_name"]) == ("script", "auto_approve_gates.py")
 
 
