@@ -735,7 +735,8 @@ _DENSE_GEMMA4 = _create_model_config(
 # a 64K window, free MiB after load / decode after a 27K-token prompt:
 #   n_cpu_ffn 20   3,173 / 11.7      n_cpu_ffn 12   1,461 / 16.7
 #   n_cpu_ffn 16   2,317 / 14.0      n_cpu_ffn  8     605 / 20.5
-# 14 with a 128K window sits between 12 and 16 and clears the 1,400 MiB floor.
+# At 128K, 14 left 1,161 free while answering, under the 1,400 MiB floor, so
+# 16. (Reviewer eval of 2026-12-29 ran at 14.)
 # Sampling and effort are the card's; its default effort is xhigh, and `high`
 # is the lower of the two it recommends for code. Version 1.0 failed with 502s
 # when it wrote our markers as tool calls (DEV-727, DEV-747). The 1.5 template
@@ -745,7 +746,7 @@ _DENSE_GLIMMER = _create_model_config(
     'MODEL_PATH_GLIMMER15',
     f'{_MODELS_ROOT}/unsloth/Muse-Glimmer-1.5-30B-GGUF/Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf',
     99, 131072, 2048,
-    n_cpu_ffn=14,
+    n_cpu_ffn=16,
     server_extra_args=['--jinja', '--reasoning-format', 'auto',
                        '--reasoning-budget', '8192'],
     n_ubatch=2048,
@@ -935,21 +936,21 @@ AGENTS = {
         executor=True
     ),
     'glimmer_reviewer': _create_agent_config(
-        'Reviewer — Muse Glimmer 1.5 30B UD-Q4_K_XL (30B dense, 128K ctx Q8_0, n_cpu_ffn=14, reasoning_effort=high), eval-only (DEV-1208)',
+        'Reviewer — Muse Glimmer 1.5 30B UD-Q4_K_XL (30B dense, 128K ctx Q8_0, n_cpu_ffn=16, reasoning_effort=high), eval-only (DEV-1208)',
         _REVIEWER_SYSTEM_PROMPT,
         _DENSE_GLIMMER,
         executor=True,
         chat_template_kwargs={'reasoning_effort': 'high'},
     ),
     'glimmer_implementer': _create_agent_config(
-        'Implementer — Muse Glimmer 1.5 30B UD-Q4_K_XL (30B dense, 128K ctx Q8_0, n_cpu_ffn=14, reasoning_effort=high), eval-only (DEV-1208)',
+        'Implementer — Muse Glimmer 1.5 30B UD-Q4_K_XL (30B dense, 128K ctx Q8_0, n_cpu_ffn=16, reasoning_effort=high), eval-only (DEV-1208)',
         _IMPLEMENTER_SYSTEM_PROMPT,
         _DENSE_GLIMMER,
         executor=True,
         chat_template_kwargs={'reasoning_effort': 'high'},
     ),
     'glimmer_architect': _create_agent_config(
-        'Architect — Muse Glimmer 1.5 30B UD-Q4_K_XL (30B dense, 128K ctx Q8_0, n_cpu_ffn=14, reasoning_effort=high), eval-only (DEV-1208)',
+        'Architect — Muse Glimmer 1.5 30B UD-Q4_K_XL (30B dense, 128K ctx Q8_0, n_cpu_ffn=16, reasoning_effort=high), eval-only (DEV-1208)',
         _ARCHITECT_SYSTEM_PROMPT,
         _DENSE_GLIMMER,
         executor=True,

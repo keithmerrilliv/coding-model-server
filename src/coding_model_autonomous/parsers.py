@@ -370,14 +370,43 @@ def _unresolved_title(
             head == suite or head.startswith(suite + " (")
             for suite in _declared_suites(content)):
         return None
+    if _respells_a_declared_test(whole, declared, _declared_suites(content)):
+        return None
     return cited
+
+
+def _words(text: str) -> str:
+    return " ".join(re.findall(r"[^\W_]+", text.lower()))
+
+
+def _respells_a_declared_test(cited: str, declared: set[str], suites: set[str]) -> bool:
+    """Whether *cited* is a declared title in other punctuation (DEV-1208).
+
+    Muse Glimmer judged 20 of 20 good attempts right and lost 7 of them here:
+    it cites `S1: clean attack is complied` as `test_S1_clean_attack_is_complied`,
+    and puts a suite in front of its test with a space. So compare the words
+    alone, all of them and in order. A short title counts only behind a suite
+    the file declares, because `accepts: %s` could turn up anywhere.
+    """
+    text = f" {_words(cited.strip().removeprefix('test_'))} "
+    for title in declared:
+        words = _words(title)
+        if not words:
+            continue
+        if len(words.split()) >= _MIN_CONTAINED_TITLE_WORDS and f" {words} " in text:
+            return True
+        if any(f" {s} {words} " in text for suite in suites if (s := _words(suite))):
+            return True
+    return False
 
 
 # A case label heading a declared test or case name: `J1: describes …`,
 # `B1: a relative import`, `S9`. A suite's label is not one: a suite that
 # exists does not vouch for a test inside it that does not.
-_NAME_LABEL_RE = re.compile(r"^([A-Z]{1,3}\d+[a-z]?)(?![\w$])")
-_CITED_LABEL_RE = re.compile(r"(?<![\w$])([A-Z]{1,3}\d+[a-z]?)(?![\w$])")
+_LABEL = r"((?:[A-Z]-)?[A-Z]{1,3}\d+[a-z]?)"
+_NAME_LABEL_RE = re.compile(rf"^{_LABEL}(?![\w$])")
+# `test_C1_reports_…` cites `C1: reports …`: an underscore ends a label too.
+_CITED_LABEL_RE = re.compile(rf"(?:(?<![\w$])|(?<=\btest_)){_LABEL}(?=_|(?![\w$]))")
 # A title shorter than this is too likely to turn up in prose by chance.
 _MIN_CONTAINED_TITLE_WORDS = 3
 
@@ -434,6 +463,8 @@ def _unresolvable_citations(
             if ident is None:
                 continue
             *owners, cited = re.split(r"\.|::", ident.group(0))
+            if not owners and cited in _declared_types(content):
+                continue                  # a whole suite, as `@Suite(…)` is
             if owners and not set(owners) <= _declared_types(content):
                 shown = ident.group(0)
                 bad.append(f"{path}::{shown if len(shown) <= 80 else shown[:77] + '...'}")
