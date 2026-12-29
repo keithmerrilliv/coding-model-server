@@ -154,10 +154,13 @@ def test_a_short_title_inside_prose_is_not_a_citation():
     assert _unresolved(f"- C1 → {PATH}::it works on every input", PATH, short) != []
 
 
-def test_a_snake_cased_title_is_not_resolved():
+def test_a_snake_cased_title_resolves_when_every_word_matches():
     """spec_cc903a48-r1 cited `test_1_Core_loads_pure` for `1. Core loads
-    pure`. The test exists, but the citation names nothing the file
-    declares, and this guard does not guess at renamings."""
+    pure`. DEV-1087 refused it, as a renaming. DEV-1208 reversed that: Muse
+    Glimmer cites this way as a rule, and lost 7 of 20 correct PASSes to it
+    and its like. The words must all be there, in order."""
     node = "test('1. Core loads pure', () => {});"
-    assert _unresolved("- C1 → test/core.test.js::test_1_Core_loads_pure",
-                       "test/core.test.js", node) != []
+    path = "test/core.test.js"
+    assert _unresolved(f"- C1 → {path}::test_1_Core_loads_pure", path, node) == []
+    assert _unresolved(f"- C1 → {path}::test_2_Core_loads_pure", path, node) != []
+    assert _unresolved(f"- C1 → {path}::test_1_Core_runs_pure", path, node) != []
