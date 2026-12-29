@@ -39,6 +39,22 @@ _LOOPBACK_BIND_HOSTS = frozenset({'127.0.0.1', '::1', 'localhost'})
 _LOOPBACK_CLIENT_HOSTS = frozenset({'127.0.0.1', '::1', 'testclient'})
 
 
+# Who a request comes from, by the key it carries (DEV-1052). PERSON is Keith or
+# a session working for him: both hold the admin key, and say which they are.
+# KEYLESS is a loopback dev server without keys, where nothing can be told.
+PERSON, SCRIPT, KEYLESS = "person", "script", "keyless"
+
+# Everything a script may change. Reading is open to it; a route that is not
+# here is refused, so a new one starts closed.
+SCRIPT_MAY_POST = frozenset({
+    "/v1/chat/completions",
+    "/v1/tools/search",
+    "/v1/tools/apple_deep_docs",
+    "/v1/autonomous/specs",
+    "/v1/autonomous/gates/{gate_id}/respond",
+})
+
+
 def _unauth_explicitly_allowed() -> bool:
     return os.getenv('CODING_MODEL_ALLOW_UNAUTH', '').lower() in ('1', 'true', 'yes')
 
@@ -59,6 +75,13 @@ def enforce_admin_key_config() -> None:
     a strong key), never 0.0.0.0 unauthenticated.
     """
     key = Config.ADMIN_API_KEY
+    if Config.SCRIPT_API_KEY and Config.SCRIPT_API_KEY in {key, *_PLACEHOLDER_ADMIN_KEYS}:
+        raise RuntimeError(
+            "SCRIPT_API_KEY must be a key of its own: it is what tells a script "
+            "from a person. bash scripts/add_script_key.sh writes one.")
+    if Config.SCRIPT_API_KEY and not key:
+        raise RuntimeError("SCRIPT_API_KEY is set without ADMIN_API_KEY, so nobody "
+                           "but a script could sign in. Set ADMIN_API_KEY too.")
     if key in _PLACEHOLDER_ADMIN_KEYS:
         raise RuntimeError(
             "ADMIN_API_KEY is the well-known .env.example placeholder, which is "
@@ -90,8 +113,10 @@ async def verify_admin_key(
     request: Request,
     x_admin_key: Optional[str] = Header(None),
     authorization: Optional[str] = Header(None),
-):
-    """Verify admin API key if ADMIN_API_KEY is configured.
+) -> str:
+    """Verify the caller's key and say who it belongs to: PERSON or SCRIPT.
+
+    A script's key is refused (403) on every change not in SCRIPT_MAY_POST.
 
     Accepts either the legacy `X-Admin-Key` header (used by the bundled
     `coding_model_client`) or the OpenAI-standard `Authorization: Bearer <key>`
@@ -113,7 +138,7 @@ async def verify_admin_key(
                 status_code=401,
                 detail="Server runs without an admin key; only loopback clients are accepted.",
             )
-        return
+        return KEYLESS
     candidate = x_admin_key
     if not candidate and authorization:
         scheme, _, token = authorization.partition(' ')
@@ -121,10 +146,32 @@ async def verify_admin_key(
             candidate = token.strip()
     # Bytes, not str: compare_digest raises TypeError on a non-ASCII str, which
     # would turn a bad key into a 500.
-    if not candidate or not hmac.compare_digest(
-        candidate.encode("utf-8"), Config.ADMIN_API_KEY.encode("utf-8")
-    ):
+    given = (candidate or "").encode("utf-8")
+    if given and hmac.compare_digest(given, Config.ADMIN_API_KEY.encode("utf-8")):
+        return PERSON
+    if not (given and Config.SCRIPT_API_KEY
+            and hmac.compare_digest(given, Config.SCRIPT_API_KEY.encode("utf-8"))):
         raise HTTPException(status_code=401, detail="Invalid or missing admin API key")
+    route = getattr(request.scope.get("route"), "path", request.url.path)
+    if request.method not in ("GET", "HEAD") and not (
+            request.method == "POST" and route in SCRIPT_MAY_POST):
+        raise HTTPException(
+            status_code=403,
+            detail=f"a script's key may not {request.method} {route}; that takes the admin key")
+    return SCRIPT
+
+
+def require_own_kind(caller: str, kind: str) -> None:
+    """Refuse a responder kind the caller's key does not carry (DEV-1052)."""
+    if caller == SCRIPT and kind != "script":
+        raise HTTPException(
+            status_code=403,
+            detail=f"signed in with the script key, which cannot answer as {kind!r}")
+    if caller == PERSON and kind == "script":
+        raise HTTPException(
+            status_code=403,
+            detail="signed in with the admin key, which cannot answer as 'script'; "
+                   "a script signs in with SCRIPT_API_KEY")
 
 
 # ── Inference subprocess manager (long-lived singleton) ──────────────────────

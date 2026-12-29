@@ -10,7 +10,7 @@ from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
 
-from coding_model_server.runtime import get_autonomous_db, verify_admin_key
+from coding_model_server.runtime import get_autonomous_db, require_own_kind, verify_admin_key
 from coding_model_autonomous import delivery, gate_policy, spend
 from coding_model_autonomous.db import GateAlreadyDecidedError, SpecAlreadyTerminal
 from coding_model_autonomous.models import SpecStatus
@@ -128,9 +128,9 @@ def get_spec_tier(spec_id: str) -> dict:
             "computed": gate_policy.computed_tier(db, spec_id)}
 
 
-@router.post("/v1/autonomous/specs/{spec_id}/tier",
-             dependencies=[Depends(verify_admin_key)])
-def raise_spec_tier(spec_id: str, request: RaiseTierRequest) -> dict:
+@router.post("/v1/autonomous/specs/{spec_id}/tier")
+def raise_spec_tier(spec_id: str, request: RaiseTierRequest,
+                    caller: str = Depends(verify_admin_key)) -> dict:
     """Raise a spec's consequence tier (DEV-980). A tier is never lowered: a
     request below the current one is refused with 409."""
     by = request.responded_by
@@ -138,6 +138,7 @@ def raise_spec_tier(spec_id: str, request: RaiseTierRequest) -> dict:
         raise HTTPException(
             status_code=400,
             detail=f"responded_by.kind must be one of {list(CALLER_RESPONDER_KINDS)}")
+    require_own_kind(caller, by.kind)
     db = get_autonomous_db()
     if db.get_spec(spec_id) is None:
         raise HTTPException(status_code=404, detail=f"spec {spec_id} not found")
@@ -176,9 +177,9 @@ def get_spec_ceiling(spec_id: str) -> dict:
     return _spend_view(db, spec_id)
 
 
-@router.post("/v1/autonomous/specs/{spec_id}/ceiling",
-             dependencies=[Depends(verify_admin_key)])
-def set_spec_ceiling(spec_id: str, request: SetCeilingRequest) -> dict:
+@router.post("/v1/autonomous/specs/{spec_id}/ceiling")
+def set_spec_ceiling(spec_id: str, request: SetCeilingRequest,
+                     caller: str = Depends(verify_admin_key)) -> dict:
     """Set a spec's spend ceiling (DEV-973). It replaces any earlier one and
     takes effect before the next task starts."""
     by = request.responded_by
@@ -188,6 +189,7 @@ def set_spec_ceiling(spec_id: str, request: SetCeilingRequest) -> dict:
             detail=f"responded_by.kind must be one of {list(CALLER_RESPONDER_KINDS)}")
     if request.tokens is None and request.model_minutes is None:
         raise HTTPException(status_code=400, detail="give tokens, model_minutes or both")
+    require_own_kind(caller, by.kind)
     db = get_autonomous_db()
     if db.get_spec(spec_id) is None:
         raise HTTPException(status_code=404, detail=f"spec {spec_id} not found")
@@ -218,9 +220,9 @@ def list_policy_answers() -> dict:
             "summary": gate_policy.audit_summary(answers), "answers": answers}
 
 
-@router.post("/v1/autonomous/gates/{gate_id}/audit",
-             dependencies=[Depends(verify_admin_key)])
-def audit_gate(gate_id: str, request: AuditGateRequest) -> dict:
+@router.post("/v1/autonomous/gates/{gate_id}/audit")
+def audit_gate(gate_id: str, request: AuditGateRequest,
+               caller: str = Depends(verify_admin_key)) -> dict:
     """Record an after-the-fact review of one policy answer (DEV-980). A
     `disagree` sends that tier back to human answers until the policy file's
     version changes. It does not undo the approval it reviews."""
@@ -228,6 +230,7 @@ def audit_gate(gate_id: str, request: AuditGateRequest) -> dict:
     if by.kind not in ("human", "session"):
         raise HTTPException(status_code=400,
                             detail="an audit review is a person's: kind must be human or session")
+    require_own_kind(caller, by.kind)
     db = get_autonomous_db()
     gate = db.get_gate(gate_id)
     if gate is None:
@@ -305,9 +308,9 @@ def get_gate(gate_id: str) -> dict:
     return gate.model_dump(mode="json")
 
 
-@router.post("/v1/autonomous/gates/{gate_id}/respond",
-             dependencies=[Depends(verify_admin_key)])
-def respond_to_gate(gate_id: str, request: GateRespondRequest) -> dict:
+@router.post("/v1/autonomous/gates/{gate_id}/respond")
+def respond_to_gate(gate_id: str, request: GateRespondRequest,
+                    caller: str = Depends(verify_admin_key)) -> dict:
     """Approve or reject a review gate. The orchestrator daemon picks up the
     state change on its next tick and proceeds (or rolls back).
     """
@@ -323,6 +326,7 @@ def respond_to_gate(gate_id: str, request: GateRespondRequest) -> dict:
             detail=(f"responded_by.kind must be one of {list(CALLER_RESPONDER_KINDS)}; "
                     f"{by.kind!r} is recorded by the server itself"),
         )
+    require_own_kind(caller, by.kind)
     db = get_autonomous_db()
     if db.get_gate(gate_id) is None:
         raise HTTPException(status_code=404, detail=f"gate {gate_id} not found")

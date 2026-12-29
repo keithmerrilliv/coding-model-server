@@ -18,6 +18,8 @@ class Config:
     PORT = int(os.getenv('PORT', 5000))
     HOST = os.getenv('HOST', '127.0.0.1')
     ADMIN_API_KEY = os.getenv('ADMIN_API_KEY', '')
+    # What scripts sign in with (DEV-1052). Empty: no script can answer a gate.
+    SCRIPT_API_KEY = os.getenv('SCRIPT_API_KEY', '')
     
     # llama-server thread split. 24 = physical core count (8 P-cores + 16
     # E-cores); hyperthreads hurt decode. Prefill (batch) benefits from

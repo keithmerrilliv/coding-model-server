@@ -695,7 +695,7 @@ coding-model-autonomous events <spec_id>         # event log (alias: logs)
 
 Every answer records who gave it: `--as` (default `human`) and `--by` (default
 `user@host`). A coding-agent session answering on your behalf passes
-`--as session`, and `scripts/auto_approve_gates.py` records itself as `script`.
+`--as session`. `scripts/auto_approve_gates.py` signs in with `SCRIPT_API_KEY` and is recorded as `script`.
 A gate the gate policy approved is recorded as `policy:<rule>@<version>`; only
 the daemon writes that kind, and `coding-model-autonomous audit` lists them.
 Over HTTP the respond body must carry `"responded_by": {"kind": ..., "name": ...}`.
