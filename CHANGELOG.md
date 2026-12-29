@@ -6,7 +6,7 @@
 
 ### Shipped
 
-- [DEV-1208](https://keith-merrill4.atlassian.net/browse/DEV-1208): Muse Glimmer 1.5 30B (Meta) joins as an eval-only arm in three roles: `glimmer_reviewer`, `glimmer_implementer` and `glimmer_architect`. No rotation, tier or fallback names it, so the pipeline never picks it.
+- [DEV-1208](https://keith-merrill4.atlassian.net/browse/DEV-1208): Muse Glimmer 1.5 30B (Meta) and Nemotron Cascade 3 30B-A3B (NVIDIA) join as eval-only arms, each as reviewer, implementer and architect (`glimmer_*`, `cascade_*`). No rotation, tier or fallback names them, so the pipeline never picks one.
 - [DEV-1130](https://keith-merrill4.atlassian.net/browse/DEV-1130): a spec against this repository runs its tests in this repository. A plan that named it only as the output location got a sandbox without its packages, and one spec failed on `No module named 'coding_model_autonomous'` for a day; the test strategy now takes the repository from the output location. A new test may also use the fixtures in the repository's `tests/conftest.py`, which used to be missing whenever that file was off limits.
 - [DEV-1167](https://keith-merrill4.atlassian.net/browse/DEV-1167): an edit to `mac_runner/` selects the repository's existing tests that import it, as an edit under `src/` always did. One such edit reached the code-review gate with a broken line and "0 existing tests".
 - [DEV-1052](https://keith-merrill4.atlassian.net/browse/DEV-1052): only the spec can waive its tests. A plan's `required: false` is overruled unless the spec says so, and the gate policy answers no plan whose spec leaves the repository, framework, base or protected paths for the planner to choose.

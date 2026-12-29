@@ -753,6 +753,30 @@ _DENSE_GLIMMER = _create_model_config(
     sampling={'temperature': 1.0, 'top_p': 0.95, 'top_k': 64, 'min_p': 0.0},
 )
 
+# Nemotron-Labs Cascade 3 30B-A3B Q4_K_M (NVIDIA, OpenMDW 1.1): 32B MoE, 3B
+# active, 24.7 GB, Mamba hybrid. Eval-only (DEV-1208). Measured 2026-12-29 on
+# v1.1.1 at 64K, free MiB after load / decode after a 29K-token prompt:
+#   n_cpu_moe 36   3,089 / 38.0      n_cpu_moe 28     351 / 46.1
+#   n_cpu_moe 32   2,253 / 40.1      n_cpu_moe 24   does not load
+# Reasoning budget: it used all of 8,192 tokens on each of three production
+# prompts. Cut off there without a message it once gave no answer at all, and
+# an answer of 8,000 tokens then ran into the 16,000 cap. So the budget is
+# half that, with a message that says to write the answer. The message also
+# made the difference on an edit; with thinking off, that edit came as 17
+# rambling blocks. Sampling is the card's.
+_MOE_CASCADE = _create_model_config(
+    'MODEL_PATH_CASCADE3',
+    f'{_MODELS_ROOT}/bartowski/Nemotron-Labs-Cascade-3-30B-A3B-GGUF/Nemotron-Labs-Cascade-3-30B-A3B-Q4_K_M.gguf',
+    99, 65536, 4096,
+    server_extra_args=['--jinja', '--reasoning-format', 'auto',
+                       '--reasoning-budget', '4096', '--reasoning-budget-message',
+                       '\n\nI have thought about this enough. I will now write the '
+                       'complete final answer in the required format.\n'],
+    cpu_moe=True, n_cpu_moe=32, n_ubatch=4096,
+    repeat_penalty=1.0,
+    sampling={'temperature': 1.0, 'top_p': 0.95, 'min_p': 0.0},
+)
+
 # Implementer window tiers (DEV-1036): the same model, prompt, sampling and
 # reasoning budget as the 64K agent, with a larger window paid for by keeping
 # more expert layers on the CPU. A prompt too large for the 64K agent goes to
@@ -930,6 +954,24 @@ AGENTS = {
         _DENSE_GLIMMER,
         executor=True,
         chat_template_kwargs={'reasoning_effort': 'high'},
+    ),
+    'cascade_reviewer': _create_agent_config(
+        'Reviewer — Nemotron Cascade 3 30B-A3B Q4_K_M (3B/32B MoE, 64K ctx Q8_0, n_cpu_moe=32), eval-only (DEV-1208)',
+        _REVIEWER_SYSTEM_PROMPT,
+        _MOE_CASCADE,
+        executor=True
+    ),
+    'cascade_implementer': _create_agent_config(
+        'Implementer — Nemotron Cascade 3 30B-A3B Q4_K_M (3B/32B MoE, 64K ctx Q8_0, n_cpu_moe=32), eval-only (DEV-1208)',
+        _IMPLEMENTER_SYSTEM_PROMPT,
+        _MOE_CASCADE,
+        executor=True
+    ),
+    'cascade_architect': _create_agent_config(
+        'Architect — Nemotron Cascade 3 30B-A3B Q4_K_M (3B/32B MoE, 64K ctx Q8_0, n_cpu_moe=32), eval-only (DEV-1208)',
+        _ARCHITECT_SYSTEM_PROMPT,
+        _MOE_CASCADE,
+        executor=True
     ),
     # ── Qwen3.6 agents (replaced retired Qwen3.5 architect tier) ──
     'dense_architect': _create_agent_config(

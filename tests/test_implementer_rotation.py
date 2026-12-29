@@ -94,13 +94,14 @@ def test_the_hardest_tier_starts_on_the_implementer():
 def test_retired_arms_are_gone():
     """DEV-979 retired MiniMax M2.5, its eval-only arms and Muse-Glimmer; their
     GGUFs were deleted, so a name that survived would fail at load. (Qwen4
-    returned in DEV-1033 with a fresh download and took the implementer slot.)"""
-    for gone in ("ornith122", "ornith122_card", "glimmer_implementer"):
+    returned in DEV-1033 with a fresh download and took the implementer slot;
+    Glimmer returned as version 1.5, eval-only, in DEV-1208.)"""
+    for gone in ("ornith122", "ornith122_card"):
         assert gone not in Config.AGENTS
         assert gone not in _IMPLEMENTER_ROTATION
     for cfg in (a["model_config"] for a in Config.AGENTS.values()):
         assert "MiniMax" not in cfg["path"]
-        assert "Glimmer" not in cfg["path"]
+        assert "Muse-Glimmer-30B" not in cfg["path"]
 
 
 def test_the_eval_only_arms_can_be_named_but_never_picked():
