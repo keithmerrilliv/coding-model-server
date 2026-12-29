@@ -728,6 +728,55 @@ _DENSE_GEMMA4 = _create_model_config(
     n_ubatch=2048,
 )
 
+# Muse Glimmer 1.5 30B UD-Q4_K_XL (Meta, Apache 2.0): 30B dense, 15.7 GB, 52
+# blocks of which 13 keep a full KV cache (2 KV heads) and 39 a 2,048-token
+# window, so a 128K context costs little. Eval-only (DEV-1208). Every block on
+# the GPU, --n-cpu-ffn carrying the offload. Measured 2026-12-29 on v1.1.1 at
+# a 64K window, free MiB after load / decode after a 27K-token prompt:
+#   n_cpu_ffn 20   3,173 / 11.7      n_cpu_ffn 12   1,461 / 16.7
+#   n_cpu_ffn 16   2,317 / 14.0      n_cpu_ffn  8     605 / 20.5
+# 14 with a 128K window sits between 12 and 16 and clears the 1,400 MiB floor.
+# Sampling and effort are the card's; its default effort is xhigh, and `high`
+# is the lower of the two it recommends for code. Version 1.0 failed with 502s
+# when it wrote our markers as tool calls (DEV-727, DEV-747). The 1.5 template
+# breaks up control sequences in the prompt; three production prompts parsed.
+# The DFlash draft file is not wired: llama.cpp has open crashes with it.
+_DENSE_GLIMMER = _create_model_config(
+    'MODEL_PATH_GLIMMER15',
+    f'{_MODELS_ROOT}/unsloth/Muse-Glimmer-1.5-30B-GGUF/Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf',
+    99, 131072, 2048,
+    n_cpu_ffn=14,
+    server_extra_args=['--jinja', '--reasoning-format', 'auto',
+                       '--reasoning-budget', '8192'],
+    n_ubatch=2048,
+    repeat_penalty=1.0,
+    sampling={'temperature': 1.0, 'top_p': 0.95, 'top_k': 64, 'min_p': 0.0},
+)
+
+# Nemotron-Labs Cascade 3 30B-A3B Q4_K_M (NVIDIA, OpenMDW 1.1): 32B MoE, 3B
+# active, 24.7 GB, Mamba hybrid. Eval-only (DEV-1208). Measured 2026-12-29 on
+# v1.1.1 at 64K, free MiB after load / decode after a 29K-token prompt:
+#   n_cpu_moe 36   3,089 / 38.0      n_cpu_moe 28     351 / 46.1
+#   n_cpu_moe 32   2,253 / 40.1      n_cpu_moe 24   does not load
+# Reasoning budget: it used all of 8,192 tokens on each of three production
+# prompts. Cut off there without a message it once gave no answer at all, and
+# an answer of 8,000 tokens then ran into the 16,000 cap. So the budget is
+# half that, with a message that says to write the answer. The message also
+# made the difference on an edit; with thinking off, that edit came as 17
+# rambling blocks. Sampling is the card's.
+_MOE_CASCADE = _create_model_config(
+    'MODEL_PATH_CASCADE3',
+    f'{_MODELS_ROOT}/bartowski/Nemotron-Labs-Cascade-3-30B-A3B-GGUF/Nemotron-Labs-Cascade-3-30B-A3B-Q4_K_M.gguf',
+    99, 65536, 4096,
+    server_extra_args=['--jinja', '--reasoning-format', 'auto',
+                       '--reasoning-budget', '4096', '--reasoning-budget-message',
+                       '\n\nI have thought about this enough. I will now write the '
+                       'complete final answer in the required format.\n'],
+    cpu_moe=True, n_cpu_moe=32, n_ubatch=4096,
+    repeat_penalty=1.0,
+    sampling={'temperature': 1.0, 'top_p': 0.95, 'min_p': 0.0},
+)
+
 # Implementer window tiers (DEV-1036): the same model, prompt, sampling and
 # reasoning budget as the 64K agent, with a larger window paid for by keeping
 # more expert layers on the CPU. A prompt too large for the 64K agent goes to
@@ -883,6 +932,45 @@ AGENTS = {
         'Architect — Gemma 4 31B UD-Q4_K_XL (31B dense + MTP draft, 64K Q4_0 ctx, n_cpu_ffn=50), eval-only (DEV-1070)',
         _ARCHITECT_SYSTEM_PROMPT,
         _DENSE_GEMMA4,
+        executor=True
+    ),
+    'glimmer_reviewer': _create_agent_config(
+        'Reviewer — Muse Glimmer 1.5 30B UD-Q4_K_XL (30B dense, 128K ctx Q8_0, n_cpu_ffn=14, reasoning_effort=high), eval-only (DEV-1208)',
+        _REVIEWER_SYSTEM_PROMPT,
+        _DENSE_GLIMMER,
+        executor=True,
+        chat_template_kwargs={'reasoning_effort': 'high'},
+    ),
+    'glimmer_implementer': _create_agent_config(
+        'Implementer — Muse Glimmer 1.5 30B UD-Q4_K_XL (30B dense, 128K ctx Q8_0, n_cpu_ffn=14, reasoning_effort=high), eval-only (DEV-1208)',
+        _IMPLEMENTER_SYSTEM_PROMPT,
+        _DENSE_GLIMMER,
+        executor=True,
+        chat_template_kwargs={'reasoning_effort': 'high'},
+    ),
+    'glimmer_architect': _create_agent_config(
+        'Architect — Muse Glimmer 1.5 30B UD-Q4_K_XL (30B dense, 128K ctx Q8_0, n_cpu_ffn=14, reasoning_effort=high), eval-only (DEV-1208)',
+        _ARCHITECT_SYSTEM_PROMPT,
+        _DENSE_GLIMMER,
+        executor=True,
+        chat_template_kwargs={'reasoning_effort': 'high'},
+    ),
+    'cascade_reviewer': _create_agent_config(
+        'Reviewer — Nemotron Cascade 3 30B-A3B Q4_K_M (3B/32B MoE, 64K ctx Q8_0, n_cpu_moe=32), eval-only (DEV-1208)',
+        _REVIEWER_SYSTEM_PROMPT,
+        _MOE_CASCADE,
+        executor=True
+    ),
+    'cascade_implementer': _create_agent_config(
+        'Implementer — Nemotron Cascade 3 30B-A3B Q4_K_M (3B/32B MoE, 64K ctx Q8_0, n_cpu_moe=32), eval-only (DEV-1208)',
+        _IMPLEMENTER_SYSTEM_PROMPT,
+        _MOE_CASCADE,
+        executor=True
+    ),
+    'cascade_architect': _create_agent_config(
+        'Architect — Nemotron Cascade 3 30B-A3B Q4_K_M (3B/32B MoE, 64K ctx Q8_0, n_cpu_moe=32), eval-only (DEV-1208)',
+        _ARCHITECT_SYSTEM_PROMPT,
+        _MOE_CASCADE,
         executor=True
     ),
     # ── Qwen3.6 agents (replaced retired Qwen3.5 architect tier) ──
