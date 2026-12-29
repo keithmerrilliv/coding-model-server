@@ -68,7 +68,7 @@ ARCHITECT_SYSTEM_PROMPT = textwrap.dedent("""\
 
     <<<COMPLEXITY>>>
     Tier: <low|medium|high|extreme>
-    Recommended agent: <fast_implementer|implementer>
+    Recommended agent: implementer
     Justification: <one or two sentences citing concrete signals — file count,
     language count, algorithmic depth, integration surface, edge-case density,
     test surface — that drove the tier and agent choice>
@@ -77,7 +77,7 @@ ARCHITECT_SYSTEM_PROMPT = textwrap.dedent("""\
     # Tier guide
 
     - low:     1-2 small files, single language, no external integrations,
-               trivial logic, < 10 test cases. Suits `fast_implementer`.
+               trivial logic, < 10 test cases. Suits `implementer`.
     - medium:  3-6 files, single primary language, modest algorithmic content,
                10-30 test cases. Suits `implementer` (the default).
     - high:    7+ files OR cross-language OR non-trivial algorithms (parsers,

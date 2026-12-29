@@ -817,7 +817,7 @@ AGENTS = {
     ),
     # Same prompt and executor wiring as `implementer`, deliberately, so the
     # model was the only variable in DEV-929's eval (Ornith-1.0 lost DEV-90's).
-    # Retry-only (DEV-931): in _IMPLEMENTER_ROTATION after fast_implementer,
+    # Retry-only (DEV-931): in _IMPLEMENTER_ROTATION after implementer,
     # not in ALLOWED_IMPLEMENTER_AGENTS or TIER_TO_IMPLEMENTER; retry_policy
     # says why. Being in AGENTS arms the DEV-676 window fit check for it.
     'ornith': _create_agent_config(
@@ -826,8 +826,10 @@ AGENTS = {
         _MOE_ORNITH,
         executor=True
     ),
+    # Eval-only since DEV-1211 (retry_policy says why). Served by name; no tier,
+    # recommendation or retry reaches it.
     'fast_implementer': _create_agent_config(
-        'Implementer — Coder-30B Q4_K_M (3B/30B MoE, 64K ctx Q8_0, ngl=49 n_cpu_moe=26, fast)',
+        'Implementer — Coder-30B Q4_K_M (3B/30B MoE, 64K ctx Q8_0, ngl=49 n_cpu_moe=26), eval-only since DEV-1211',
         _IMPLEMENTER_SYSTEM_PROMPT,
         _MOE_30B_FAST,
         executor=True
