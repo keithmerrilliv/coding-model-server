@@ -7,7 +7,7 @@ that differs does.
 """
 import pytest
 
-from coding_model_autonomous.models import GateType
+from coding_model_autonomous.models import EventKind, GateType
 
 from seam_fakes import Reply
 from seam_harness import (
@@ -37,8 +37,12 @@ def _release_gate(db, model, runner, reviewer_tests):
 def test_a_reviewer_that_changed_nothing_leaves_no_caveat(db, model, runner, reviewer_tests):
     gate, basis = _release_gate(db, model, runner, reviewer_tests)
     assert basis == {"kind": "tests_and_review_passed", "caveats": []}
-    if TEST_PATH in reviewer_tests:
-        assert "byte-identical" in gate.prompt_md   # still shown to a reader
+    # A copy of what was there is kept in the event and not shown: a warning
+    # on nearly every gate stops being read (DEV-1119).
+    assert "REDIRECTED OR REFUSED" not in gate.prompt_md
+    refused = [r for e in db.list_events_by_kind(spec_id=gate.spec_id, kind=EventKind.AGENT_RAN)
+               for r in (e.payload.get("refused") or [])]
+    assert bool(refused) == (TEST_PATH in reviewer_tests)
 
 
 def test_a_reviewer_version_that_differs_is_a_caveat(db, model, runner):

@@ -25,6 +25,7 @@ from coding_model_autonomous.parsers import (
     ParseError,
 )
 from coding_model_autonomous.messages import (
+    TEST_PATH_RE,
     build_reviewer_message,
     reviewer_change_summary,
 )
@@ -309,14 +310,6 @@ def _extract_actionable_test_output(output: str, framework: str, max_chars: int 
     return "[... output truncated ...]\n\n" + output[-max_chars:]
 
 
-# Paths that carry tests, across the frameworks this pipeline dispatches:
-# a tests/ or Tests/ directory component, pytest's test_*.py, Swift's
-# *Tests.swift, and the JS *.test.* / *.spec.* conventions.
-_TEST_PATH_RE = re.compile(
-    r"(^|/)[Tt]ests?/|(^|/)test_[^/]+\.py$|[Tt]ests\.swift$|\.(test|spec)\.[jt]sx?$"
-)
-
-
 def _workspace_has_test_files(
     code_files: "list[tuple[str, str]]",
     reviewer_test_files: "list[tuple[str, str]]",
@@ -338,7 +331,7 @@ def _workspace_has_test_files(
     """
     if reviewer_test_files:
         return True
-    return any(_TEST_PATH_RE.search(path) for path, _ in code_files)
+    return any(TEST_PATH_RE.search(path) for path, _ in code_files)
 
 
 def _collect_reviewer_code_files(db: Database, spec_id: str,
@@ -477,7 +470,7 @@ def _arbitrate_reviewer_only_failures(spec, spec_dir, framework,
     reviewer_paths = {p for p, _ in reviewer_files}
     base_suite_exists = any(
         f.is_file() and f not in reviewer_paths
-        and _TEST_PATH_RE.search(str(f.relative_to(spec_dir)))
+        and TEST_PATH_RE.search(str(f.relative_to(spec_dir)))
         for f in spec_dir.rglob("*")
     )
     if not base_suite_exists:
