@@ -1,4 +1,7 @@
-"""One NVML session per process for code that just needs a VRAM number.
+"""How much graphics memory is free, for code that just needs the number.
+
+An AMD card answers from sysfs (coding_model_server.amdgpu). Otherwise this is
+one NVML session per process.
 
 NVML reads replace ``nvidia-smi`` subprocesses: a fork per reading is a
 fresh driver session each time, and one of those sessions panicked the
@@ -24,6 +27,8 @@ try:
     import pynvml
 except ImportError:  # pragma: no cover - the tests patch this instead
     pynvml = None  # type: ignore[assignment]
+
+from coding_model_server import amdgpu
 
 logger = logging.getLogger(__name__)
 
@@ -71,7 +76,8 @@ _stuck_logged = False
 
 
 def memory_mib(timeout: float = READ_TIMEOUT_S) -> Optional[Tuple[int, int]]:
-    """``(free, total)`` MiB for device 0, or None when the GPU can't be read.
+    """``(free, total)`` MiB for the card, or None when the GPU can't be read.
+    An AMD card comes first; with none, it is NVML's device 0.
 
     ``free`` is what a new CUDA context can actually allocate, so reserved
     memory is excluded; this matches what ``nvidia-smi --query-gpu=memory.free``
@@ -83,6 +89,9 @@ def memory_mib(timeout: float = READ_TIMEOUT_S) -> Optional[Tuple[int, int]]:
     thread keeps the lock, so later calls give up waiting for the lock after
     the same *timeout* and at most one thread is ever lost.
     """
+    amd = amdgpu.memory_mib()
+    if amd is not None:
+        return amd
     global _stuck_logged
     box: list[Optional[Tuple[int, int]]] = []
     reader = threading.Thread(target=lambda: box.append(_read_memory(timeout)),

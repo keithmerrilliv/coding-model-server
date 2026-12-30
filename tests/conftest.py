@@ -170,6 +170,14 @@ def _no_live_services():
 
 
 @pytest.fixture(autouse=True)
+def _no_amd_card(monkeypatch, tmp_path_factory):
+    """An AMD card is read before NVML, so on a host that has one every test
+    with a fake NVML would see the real card. Tests start without one."""
+    from coding_model_server import amdgpu
+    monkeypatch.setattr(amdgpu, "_DRM", tmp_path_factory.getbasetemp() / "no-drm")
+
+
+@pytest.fixture(autouse=True)
 def _no_implementer_pin(monkeypatch):
     """AUTONOMOUS_IMPLEMENTER_PIN is a measurement setting an operator puts in
     the live .env for one trial (DEV-989). It is read at import, so a run of
