@@ -731,7 +731,8 @@ _DENSE_GEMMA4 = _create_model_config(
 # Muse Glimmer 1.5 30B UD-Q4_K_XL (Meta, Apache 2.0): 30B dense, 15.7 GB, 52
 # blocks of which 13 keep a full KV cache (2 KV heads) and 39 a 2,048-token
 # window, so a 128K context costs little. `glimmer_implementer` writes retries
-# (DEV-1211); the other two roles are eval-only (DEV-1208). Every block on
+# (DEV-1211) and `glimmer_reviewer` reviews (DEV-1208); the architect role is
+# eval-only. Every block on
 # the GPU, --n-cpu-ffn carrying the offload. Measured 2026-12-29 on v1.1.1 at
 # a 64K window, free MiB after load / decode after a 27K-token prompt:
 #   n_cpu_ffn 20   3,173 / 11.7      n_cpu_ffn 12   1,461 / 16.7
@@ -835,10 +836,11 @@ AGENTS = {
         _MOE_30B_FAST,
         executor=True
     ),
-    # Reviewer rung (DEV-935). reasoning_effort=medium as in DEV-928 and the
+    # The reviewer from DEV-935 to DEV-1208; no role uses it now. Its model still
+    # serves the synthesizer below. reasoning_effort=medium as in DEV-928 and the
     # DEV-930/934 eval arm: the 3.8 line overthinks at the template default.
     'deep_reviewer': _create_agent_config(
-        'Reviewer — Qwen3.8-Flash-Next UD-Q4_K_XL (6B/125B+51B MoE, 128K ctx Q8_0, ngl=49 cpu_moe, expert cache 3456 MiB at 0.95 CPU share, reasoning_effort=medium, deep judgment)',
+        'Reviewer — Qwen3.8-Flash-Next UD-Q4_K_XL (6B/125B+51B MoE, 128K ctx Q8_0, ngl=49 cpu_moe, expert cache 3456 MiB at 0.95 CPU share, reasoning_effort=medium), the reviewer until DEV-1208, eval-only',
         _REVIEWER_SYSTEM_PROMPT,
         _MOE_FLASHNEXT,
         executor=True,
@@ -939,7 +941,7 @@ AGENTS = {
         executor=True
     ),
     'glimmer_reviewer': _create_agent_config(
-        'Reviewer — Muse Glimmer 1.5 30B UD-Q4_K_XL (30B dense, 128K ctx Q8_0, n_cpu_ffn=16, reasoning_effort=high), eval-only (DEV-1208)',
+        'Reviewer — Muse Glimmer 1.5 30B UD-Q4_K_XL (30B dense, 128K ctx Q8_0, n_cpu_ffn=16, reasoning_effort=high), the reviewer since DEV-1208',
         _REVIEWER_SYSTEM_PROMPT,
         _DENSE_GLIMMER,
         executor=True,
