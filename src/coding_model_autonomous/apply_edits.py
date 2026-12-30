@@ -48,6 +48,10 @@ _REPLACE_RE = re.compile(r"^[ \t]*>{5,}[ \t]*(?:REPLACE)?[ \t]*$")
 # A file header: `### path`. Only recognised OUTSIDE a SEARCH/REPLACE body, so a
 # `###` heading inside replacement content is treated as content, not a header.
 _HEADER_RE = re.compile(r"^[ \t]*#{2,4}[ \t]+(.+?)[ \t]*$")
+# A header joined to the end of the sentence before it. Muse Glimmer 1.5 opens
+# with a one-line note in a message of its own, and llama.cpp puts the next
+# message straight after it: "...and the test file.### Sources/A.swift".
+_JOINED_HEADER_RE = re.compile(r"^.*[^\s#](#{2,4}[ \t]+[^#]+?)[ \t]*$")
 # DEV-770: a whole-file marker used as the header of an edit set. Runs 48 and
 # 49 (deep_implementer, retry 0 both times) wrapped the one Package.swift
 # SEARCH/REPLACE block in `<<<FILE: Package.swift>>> ... <<<END_FILE>>>` and
@@ -376,6 +380,9 @@ def parse_edit_blocks(text: str,
       a divider.
 
     Anything else without a divider stays malformed.
+
+    A header joined to the end of a sentence counts, and is noted there too,
+    when it names a file that exists and a SEARCH line follows it (DEV-1208).
     """
     lines = text.splitlines()
     parsed = ParsedEdits()
@@ -467,6 +474,14 @@ def parse_edit_blocks(text: str,
             continue
 
         m = _HEADER_RE.match(line)
+        if m is None and i + 1 < n and _SEARCH_RE.match(lines[i + 1]):
+            joined = _JOINED_HEADER_RE.match(line)
+            header = _HEADER_RE.match(joined.group(1)) if joined else None
+            if header and _known_path(header.group(1).strip().strip("`"),
+                                      known_paths) in (known_paths or ()):
+                m = header
+                parsed.repaired.append(
+                    f"{header.group(1)}: header joined to the sentence before it")
         if m:
             current_path = _known_path(
                 m.group(1).strip().strip("`").lstrip("/").strip(), known_paths)
