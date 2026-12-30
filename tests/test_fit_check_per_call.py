@@ -13,7 +13,7 @@ from coding_model_autonomous import retry_policy as rp
 from coding_model_autonomous.models import EventKind
 
 WINDOWS = {"implementer": 65536, "ornith": 65536,
-           "fast_implementer": 65536}
+           "fast_implementer": 65536, "glimmer_implementer": 131072}
 COMPLETION = 16000
 RUN61_CALLS = [9_100, 18_357, 14_600, 14_742, 14_600]      # sums to 71,399
 
@@ -63,7 +63,7 @@ def test_a_single_call_event_is_unchanged(db):
 def test_run61_retry_now_fits_every_agent_and_rotates_normally():
     eligible = rp.eligible_agents(18_357 + COMPLETION, WINDOWS.get)
     assert eligible == rp._IMPLEMENTER_ROTATION
-    assert rp._rotation_pick("implementer", 1, eligible=eligible) == "ornith"
+    assert rp._rotation_pick("implementer", 1, eligible=eligible) == "glimmer_implementer"
 
 
 def test_run61_as_it_was_now_picks_the_first_fit_not_the_last(monkeypatch):
@@ -88,10 +88,12 @@ def test_an_eligible_initial_agent_keeps_the_old_offset(monkeypatch):
 
 def test_a_prompt_past_64k_still_changes_model_on_every_retry():
     """The 64K agents drop out and their own larger windows take their places,
-    so the walk goes on: Qwen4, Ornith, Qwen4 (DEV-1043)."""
+    so the walk goes on: Qwen4, Muse Glimmer, Ornith, and past 128K Qwen4 and
+    Ornith (DEV-1043)."""
     windows = {**WINDOWS, "implementer_128k": 131072, "implementer_192k": 196608,
                "ornith_128k": 131072, "ornith_192k": 196608}
-    assert rp.eligible_agents(90_000, windows.get) == ["implementer_128k", "ornith_128k"]
+    assert rp.eligible_agents(90_000, windows.get) == [
+        "implementer_128k", "glimmer_implementer", "ornith_128k"]
     eligible = rp.eligible_agents(150_000, windows.get)
     assert eligible == ["implementer_192k", "ornith_192k"]
     assert [rp._rotation_pick("implementer", n, eligible=eligible) for n in (1, 2, 3)] \

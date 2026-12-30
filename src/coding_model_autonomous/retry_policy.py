@@ -212,44 +212,40 @@ def _select_implementer_agent(spec_dir) -> "str | None":
     return TIER_TO_IMPLEMENTER.get(tier)
 
 
-# Rotation chain for implementer retries, ORDERED BY WHAT AN ATTEMPT COSTS:
-# cheapest first, so the retries most specs need are the ones that take
-# minutes, and a slow model is reached only after a fast one has failed. A retry is far more often a second look with feedback than a problem
-# only one model can solve, and the walk is failure-triggered, so every slot
-# ahead of the one that delivers is paid in full. Measured from 2026-09-20:
+# Rotation chain for implementer retries, ordered by how likely each is to pass
+# where the ones before it failed. The walk is failure-triggered, so every slot
+# ahead of the one that delivers is paid in full. On golden set v2 (2026-12-30),
+# weighting each case by how often `implementer` fails it, the next attempt passes:
 #
-#   implementer          165 s per call, 64 tok/s decode
-#   ornith               65 tok/s decode but ~1.6x the implementer's tokens
-#                        per task (DEV-931), so ~250 s per call: a second
-#                        training lineage on the same 35B-A3B shape, served
-#                        with a 4096-token reasoning budget
+#   glimmer_implementer  0.55   240 s of model time an Xcode replay
+#   implementer again    0.24   141 s
+#   ornith               0.18   230 s
+#   fast_implementer     0.02   left the chain in DEV-1211
 #
-# Two training lineages (Qwen4, Ornith) are what gets a spec out of one model's
-# blind spot. `fast_implementer` sat between them until DEV-1211: on golden set
-# v2 it passed 30 of 82 retries against `implementer`'s 63 of 91, and none that
-# `implementer` never passes. A third model has to bring some of those.
+# Three training lineages (Qwen4, Muse Glimmer, Ornith) are what gets a spec out
+# of one model's blind spot.
 #
-# Neither holds more than 64K. A larger prompt goes to the same
-# models at a larger window (settings.IMPLEMENTER_WINDOW_TIERS), so its
-# retries still change model: Qwen4, then Ornith (DEV-1043). What no window
-# holds is cut to the largest one, lowest-priority sections first, or refused.
+# `glimmer_implementer` holds 128K, the other two 64K. A larger prompt goes to
+# the same model at a larger window (settings.IMPLEMENTER_WINDOW_TIERS), so its
+# retries still change model (DEV-1043). What no window holds is cut to the
+# largest one, lowest-priority sections first, or refused.
 #
 # GLM (Zhipu) is absent on purpose: as a reasoning model it burns the
 # per-file/manifest budget on reasoning (even with --reasoning-budget 0, which
 # it ignores) and truncates without emitting usable code.
 #
-# ORNITH IS RETRY-ONLY, and deliberately so. It is in this list but NOT in
-# ALLOWED_IMPLEMENTER_AGENTS or TIER_TO_IMPLEMENTER, so no architect
-# recommendation and no complexity tier can put it on attempt 1.
+# MUSE GLIMMER AND ORNITH ARE RETRY-ONLY, and deliberately so. They are in this
+# list but NOT in ALLOWED_IMPLEMENTER_AGENTS or TIER_TO_IMPLEMENTER, so no
+# architect recommendation and no complexity tier can put them on attempt 1.
 # Attempt 1 is the only attempt whose agent is chosen rather than rotated
 # into, so it is the only one comparable across runs (DEV-431); keeping it
-# off it leaves that comparison intact while the model earns its record on
+# them off it leaves that comparison intact while they earn their record on
 # retries. Ornith entered 2026-10-21 on DEV-931's 4-3-1 over the incumbent
 # with 8/8 answered, a margin inside the judge's noise on an 8-task set and a
 # 57% token premium: evidence for a retry slot, not for attempt 1.
 #
 _IMPLEMENTER_ROTATION = [
-    "implementer", "ornith",
+    "implementer", "glimmer_implementer", "ornith",
 ]
 
 # DEV-989: one agent for every implementer attempt, for measuring that agent.
@@ -278,20 +274,20 @@ def base_agent(agent: str) -> str:
 
 def dispatch_candidates(agent: "str | None") -> "list[str]":
     """Where a prompt may go when *agent*'s window cannot hold it, in order:
-    the rotation, the same model at a larger window, then the other models'.
+    the same model at a larger window, the other models', then the rotation.
     A pinned run stays on its agent; the replay steps its window itself."""
     if IMPLEMENTER_PIN:
         return rotation()
     tiers = settings.IMPLEMENTER_WINDOW_TIERS
     own = tiers.get(base_agent(agent or ""), ())
     by_window = [t for level in zip_longest(*tiers.values()) for t in level if t]
-    return [*rotation(), *own, *(t for t in by_window if t not in own)]
+    return [*own, *(t for t in by_window if t not in own), *rotation()]
 
 
 def _same_window(agent: "str | None") -> "list[str] | None":
     """Every model's tier at *agent*'s window, or None for a rotation agent."""
-    for tiers in settings.IMPLEMENTER_WINDOW_TIERS.values():
-        if agent in tiers:
+    for base, tiers in settings.IMPLEMENTER_WINDOW_TIERS.items():
+        if agent in tiers and agent != base:
             level = tiers.index(agent)
             return [t[level] for t in settings.IMPLEMENTER_WINDOW_TIERS.values()
                     if len(t) > level]
