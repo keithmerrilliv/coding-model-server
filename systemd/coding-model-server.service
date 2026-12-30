@@ -14,6 +14,8 @@ StartLimitBurst=5
 Type=simple
 User=youruser
 Group=youruser
+# An AMD card is opened through /dev/dri/renderD*, which belongs to this group.
+SupplementaryGroups=render
 WorkingDirectory=/home/youruser/Dev/coding-model-server
 ExecStart=/home/youruser/Dev/coding-model-server/venv/bin/python -m coding_model_server.server
 Restart=always

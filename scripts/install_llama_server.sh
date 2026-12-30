@@ -18,10 +18,14 @@ set -euo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 TOOLS="$REPO/tools"
 PY="$REPO/venv/bin/python"
-FAMILIES=(libggml libggml-base libggml-cpu libggml-cuda libllama libllama-common libmtmd)
 fail() { echo "REFUSED: $*" >&2; exit 1; }
 
-gpu_used() { nvidia-smi --query-gpu=memory.used --format=csv,noheader,nounits | head -1; }
+# The server's own reading, so this works for whichever card is fitted.
+gpu_used() {
+  PYTHONPATH="$REPO/src" "$PY" -c 'from coding_model_server import nvml
+m = nvml.memory_mib()
+print(m[1] - m[0] if m else "unreadable")'
+}
 
 restore() {
   local dir="$1"
@@ -46,8 +50,16 @@ BUILD="${1:-}"; MODE="${2:-dry-run}"
 [[ -n "$BUILD" && -x "$BUILD/llama-server" ]] || { echo "usage: $0 <build/bin> [--execute] | --rollback [dir]" >&2; exit 2; }
 BUILD="$(cd "$BUILD" && pwd)"
 
+# The engine the build was made for. Its library is linked by libggml, so the other
+# engine's copy may stay in tools/: nothing loads it.
+ENGINE=""
+for e in cuda vulkan; do [[ -e "$BUILD/libggml-$e.so" ]] && ENGINE="libggml-$e"; done
+[[ -n "$ENGINE" ]] || fail "build has neither libggml-cuda nor libggml-vulkan"
+FAMILIES=(libggml libggml-base libggml-cpu "$ENGINE" libllama libllama-common libmtmd)
+
 # --- preconditions -----------------------------------------------------------
 used="$(gpu_used)"
+[[ "$used" =~ ^[0-9]+$ ]] || fail "cannot read the GPU memory ($used)"
 [[ "$used" -lt 1500 ]] || fail "the GPU holds ${used} MiB: a model is loaded. Unload it (idle server, nothing in flight)."
 live="$("$PY" - <<'PYEOF'
 import sqlite3
@@ -76,7 +88,7 @@ echo "== libraries that will be installed and repointed:"
 for fam in "${FAMILIES[@]}"; do
   echo "   $fam.so.0 -> $(basename "${NEWFILE[$fam]}")   (now -> $(readlink "$TOOLS/$fam.so.0" || echo none))"
 done
-echo "   sha256 libggml-cuda: $(sha256sum "${NEWFILE[libggml-cuda]}" | cut -c1-16)"
+echo "   sha256 $ENGINE: $(sha256sum "${NEWFILE[$ENGINE]}" | cut -c1-16)"
 [[ "$MODE" == "--execute" ]] || { echo "== DRY RUN. Re-run with --execute."; exit 0; }
 
 # --- back up what is about to change ----------------------------------------
@@ -85,7 +97,8 @@ BK="$TOOLS/.rollback-$STAMP"
 mkdir -p "$BK"
 cp -a "$TOOLS/llama-server" "$TOOLS/libllama-server-impl.so" "$BK/"
 for fam in "${FAMILIES[@]}"; do
-  cur="$(readlink "$TOOLS/$fam.so.0")"
+  cur="$(readlink "$TOOLS/$fam.so.0" || true)"
+  [[ -n "$cur" ]] || continue     # the first build for this engine: nothing to back up
   cp -a "$TOOLS/$fam.so" "$TOOLS/$fam.so.0" "$TOOLS/$cur" "$BK/"
 done
 [[ -e "$TOOLS/libggml-cuda.so.0.24.0.pre-dev852" ]] && cp -a "$TOOLS/libggml-cuda.so.0.24.0.pre-dev852" "$BK/"
@@ -112,7 +125,7 @@ for fam in "${FAMILIES[@]}"; do
   [[ "$(readlink -f "$got")" == "$want" && "$want" == "$(readlink -f "$TOOLS/$(basename "${NEWFILE[$fam]}")")" ]] \
     || { echo "   MISMATCH $fam: ldd -> $got"; bad=1; }
 done
-[[ "$(sha256sum "$(readlink -f "$TOOLS/libggml-cuda.so.0")" | cut -c1-16)" == "$(sha256sum "${NEWFILE[libggml-cuda]}" | cut -c1-16)" ]] || { echo "   MISMATCH libggml-cuda sha"; bad=1; }
+[[ "$(sha256sum "$(readlink -f "$TOOLS/$ENGINE.so.0")" | cut -c1-16)" == "$(sha256sum "${NEWFILE[$ENGINE]}" | cut -c1-16)" ]] || { echo "   MISMATCH $ENGINE sha"; bad=1; }
 if [[ "$bad" -ne 0 ]]; then
   echo "== verification FAILED; rolling back"; restore "$BK"; exit 1
 fi

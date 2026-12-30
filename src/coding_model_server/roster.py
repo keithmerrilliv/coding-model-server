@@ -1019,3 +1019,50 @@ AGENTS = {
 # play that role (dense_architect plans, qwen38_architect designs), so a bare
 # `architect` would pick one of them silently.
 AGENT_ALIASES: dict[str, str] = {}
+
+
+# ── Settings for the Radeon AI PRO R9700 ──
+# Every figure above is for the RTX 5080 (16 GB, CUDA). These replace a few of
+# them when MODEL_CARD=r9700 (32 GB, Vulkan). Measured 2026-12-30 (DEV-1209) on
+# llama.cpp 2bbde6cd1 (Mesa 26.2.4), with the desktop holding 733 MiB. Decode
+# tok/s on a short prompt / after 27K tokens, prefill tok/s there, then the most
+# memory used of 32,624 MiB:
+#   implementer            53.7 / 45.3   3,540   24,518
+#   implementer_192k       52.3 / 49.2   3,534   27,049
+#   glimmer_implementer    35.8 / 35.0   1,172   17,133
+#   ornith                 60.3 / 63.2   4,234   22,352
+#   ornith_192k            62.4 / 61.7   4,065   24,652
+#   qwen38_architect       68.4 / 63.3   1,039   19,202
+#   qwen38_architect_192k  68.1 / 63.0   1,037   24,599
+#   dense_architect        67.9 / 69.2   1,006   19,812
+#   deep_reviewer          16.1 / 15.5     335   29,284
+# All but the reviewer are whole on the card, and the architects' KV cache is
+# Q8_0 instead of Q4_0. The reviewer keeps 36 of its 48 layers' experts on the
+# CPU and no expert cache: Vulkan holds no single buffer of 4 GiB, which caps
+# that cache at about 11.5 GiB, and the largest that loads read a long prompt
+# at 254 tok/s and decoded at 15.9 / 14.0.
+_REVIEWER_ARGS_WITHOUT_CACHE = ['--jinja', '--reasoning-format', 'none']
+_FOR_R9700 = (
+    (_MOE_QWEN4, {'n_cpu_moe': 0}),
+    (_MOE_QWEN4_128K, {'n_cpu_moe': 0}),
+    (_MOE_QWEN4_192K, {'n_cpu_moe': 0}),
+    (_MOE_ORNITH, {'n_cpu_moe': 0}),
+    (_MOE_ORNITH_128K, {'n_cpu_moe': 0}),
+    (_MOE_ORNITH_192K, {'n_cpu_moe': 0}),
+    (_DENSE_GLIMMER, {'n_cpu_ffn': 0}),
+    (_DENSE_27B, {'n_cpu_ffn': 0, 'type_k': 8, 'type_v': 8}),
+    (_DENSE_27B_38, {'n_cpu_ffn': 0, 'type_k': 8, 'type_v': 8}),
+    (_DENSE_27B_38_160K, {'n_cpu_ffn': 0, 'type_k': 8, 'type_v': 8}),
+    (_DENSE_27B_38_192K, {'n_cpu_ffn': 0, 'type_k': 8, 'type_v': 8}),
+    (_MOE_FLASHNEXT, {'cpu_moe': False, 'n_cpu_moe': 36,
+                      'server_extra_args': _REVIEWER_ARGS_WITHOUT_CACHE}),
+)
+
+MODEL_CARD = os.getenv('MODEL_CARD', 'rtx5080')
+if MODEL_CARD == 'r9700':
+    # In place: agents that share a config share one llama-server process, and
+    # that is decided by the config being the same object.
+    for _config, _changes in _FOR_R9700:
+        _config.update(_changes)
+elif MODEL_CARD != 'rtx5080':
+    raise ValueError(f"MODEL_CARD={MODEL_CARD!r}: known cards are rtx5080 and r9700")

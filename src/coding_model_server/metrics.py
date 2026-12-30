@@ -32,6 +32,8 @@ try:
 except ImportError:  # pragma: no cover - the test suite patches this instead
     pynvml = None  # type: ignore[assignment]
 
+from coding_model_server import amdgpu
+
 logger = logging.getLogger(__name__)
 
 # Per-endpoint ring of (monotonic_ts, duration_ms, status_code).
@@ -302,7 +304,8 @@ def _pstate_label(state: int) -> Optional[str]:
 
 
 class GpuSampler:
-    """1-Hz NVML sampler with a ring-buffered history.
+    """1-Hz GPU sampler with a ring-buffered history. An AMD card is read from
+    sysfs (coding_model_server.amdgpu), an NVIDIA one through NVML.
 
     Reads go through nvidia-ml-py in-process, never a ``nvidia-smi``
     subprocess. At 1 Hz a subprocess is ~86k fork+exec+driver sessions a
@@ -363,7 +366,7 @@ class GpuSampler:
                 with self._lock:
                     self._ring.append(sample)
                 if not self._available:
-                    logger.info("GpuSampler: NVML responding, GPU stats enabled")
+                    logger.info("GpuSampler: GPU responding, GPU stats enabled")
                     self._available = True
                 wait = self._interval
             else:
@@ -409,14 +412,24 @@ class GpuSampler:
             pass
 
     def _sample_once(self) -> Optional[dict]:
+        reading = amdgpu.sample() or self._nvml_sample()
+        if reading is None:
+            return None
+        sample = {"t": datetime.now(timezone.utc).isoformat(), **reading}
+        if self._static_power_limit is None and sample["power_limit_w"]:
+            self._static_power_limit = sample["power_limit_w"]
+        if self._static_vram_total is None and sample["vram_total_mib"]:
+            self._static_vram_total = sample["vram_total_mib"]
+        return sample
+
+    def _nvml_sample(self) -> Optional[dict]:
         if self._handle is None and not self._attach():
             return None
         h = self._handle
         try:
             util = pynvml.nvmlDeviceGetUtilizationRates(h)
             mem = pynvml.nvmlDeviceGetMemoryInfo(h)
-            sample = {
-                "t": datetime.now(timezone.utc).isoformat(),
+            return {
                 "util_gpu": float(util.gpu),
                 "util_mem": float(util.memory),
                 "vram_used_mib": float(mem.used // _MIB),
@@ -441,11 +454,6 @@ class GpuSampler:
             logger.debug("NVML sample failed: %s", e)
             self._detach()
             return None
-        if self._static_power_limit is None and sample["power_limit_w"]:
-            self._static_power_limit = sample["power_limit_w"]
-        if self._static_vram_total is None and sample["vram_total_mib"]:
-            self._static_vram_total = sample["vram_total_mib"]
-        return sample
 
     def snapshot(self, since: "str | None" = None,
                  limit: "int | None" = None) -> dict:
