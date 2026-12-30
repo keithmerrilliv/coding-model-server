@@ -7,7 +7,7 @@
 #
 # tools/ is what production loads: llama_server.py puts it first on LD_LIBRARY_PATH, which
 # beats the binary's RUNPATH. So installing here IS the deploy. The libraries are versioned
-# files reached through .so.0 symlinks; a build with new version numbers only takes effect
+# files reached through .so.N symlinks; a build with new version numbers only takes effect
 # once every symlink is repointed, and one left behind loads the OLD library beside the new
 # binary. This script repoints all of them and then checks what actually gets loaded.
 #
@@ -74,11 +74,13 @@ PYEOF
 [[ -z "$live" ]] || fail "spec(s) mid-generation, not at a human gate: $live"
 
 # Every library family in the build must exist as one versioned file.
-declare -A NEWFILE
+declare -A NEWFILE SONAME
 for fam in "${FAMILIES[@]}"; do
   f="$(ls "$BUILD/$fam.so".[0-9]*.[0-9]*.[0-9]* 2>/dev/null | head -1 || true)"
   [[ -n "$f" ]] || fail "build has no versioned $fam.so.X.Y.Z"
   NEWFILE[$fam]="$f"
+  # The name the loader asks for (libggml.so.1); its number moves with the project's major version.
+  SONAME[$fam]="$(basename "$(ls -d "$BUILD/$fam.so".[0-9]* | grep -E '\.so\.[0-9]+$' | head -1)")"
 done
 [[ -e "$BUILD/libllama-server-impl.so" ]] || fail "build has no libllama-server-impl.so"
 
@@ -86,7 +88,7 @@ echo "== build: $BUILD"
 LD_LIBRARY_PATH="$BUILD" "$BUILD/llama-server" --version 2>&1 | tail -2
 echo "== libraries that will be installed and repointed:"
 for fam in "${FAMILIES[@]}"; do
-  echo "   $fam.so.0 -> $(basename "${NEWFILE[$fam]}")   (now -> $(readlink "$TOOLS/$fam.so.0" || echo none))"
+  echo "   ${SONAME[$fam]} -> $(basename "${NEWFILE[$fam]}")   (now -> $(readlink "$TOOLS/${SONAME[$fam]}" || echo none))"
 done
 echo "   sha256 $ENGINE: $(sha256sum "${NEWFILE[$ENGINE]}" | cut -c1-16)"
 [[ "$MODE" == "--execute" ]] || { echo "== DRY RUN. Re-run with --execute."; exit 0; }
@@ -97,9 +99,9 @@ BK="$TOOLS/.rollback-$STAMP"
 mkdir -p "$BK"
 cp -a "$TOOLS/llama-server" "$TOOLS/libllama-server-impl.so" "$BK/"
 for fam in "${FAMILIES[@]}"; do
-  cur="$(readlink "$TOOLS/$fam.so.0" || true)"
-  [[ -n "$cur" ]] || continue     # the first build for this engine: nothing to back up
-  cp -a "$TOOLS/$fam.so" "$TOOLS/$fam.so.0" "$TOOLS/$cur" "$BK/"
+  link="$(readlink "$TOOLS/$fam.so" || true)"
+  [[ -n "$link" ]] || continue     # the first build for this engine: nothing to back up
+  cp -a "$TOOLS/$fam.so" "$TOOLS/$link" "$TOOLS/$(readlink "$TOOLS/$link")" "$BK/"
 done
 [[ -e "$TOOLS/libggml-cuda.so.0.24.0.pre-dev852" ]] && cp -a "$TOOLS/libggml-cuda.so.0.24.0.pre-dev852" "$BK/"
 echo "== rollback copy: $BK"
@@ -108,8 +110,8 @@ echo "== rollback copy: $BK"
 for fam in "${FAMILIES[@]}"; do
   new="${NEWFILE[$fam]}"; base="$(basename "$new")"
   cp -a "$new" "$TOOLS/$base.new" && mv -f "$TOOLS/$base.new" "$TOOLS/$base"
-  ln -sfn "$base" "$TOOLS/$fam.so.0"
-  ln -sfn "$fam.so.0" "$TOOLS/$fam.so"
+  ln -sfn "$base" "$TOOLS/${SONAME[$fam]}"
+  ln -sfn "${SONAME[$fam]}" "$TOOLS/$fam.so"
 done
 cp -a "$BUILD/libllama-server-impl.so" "$TOOLS/libllama-server-impl.so.new" && mv -f "$TOOLS/libllama-server-impl.so.new" "$TOOLS/libllama-server-impl.so"
 cp -a "$BUILD/llama-server" "$TOOLS/llama-server.new" && mv -f "$TOOLS/llama-server.new" "$TOOLS/llama-server"
@@ -119,13 +121,13 @@ echo "== verify"
 LD_LIBRARY_PATH="$TOOLS" "$TOOLS/llama-server" --version 2>&1 | tail -1
 bad=0
 for fam in "${FAMILIES[@]}"; do
-  got="$(LD_LIBRARY_PATH="$TOOLS" ldd "$TOOLS/llama-server" 2>/dev/null | awk -v f="$fam.so.0" '$1==f {print $3}' | head -1)"
+  got="$(LD_LIBRARY_PATH="$TOOLS" ldd "$TOOLS/llama-server" 2>/dev/null | awk -v f="${SONAME[$fam]}" '$1==f {print $3}' | head -1)"
   [[ -z "$got" ]] && continue      # not every family is linked directly by the launcher
-  want="$(readlink -f "$TOOLS/$fam.so.0")"
+  want="$(readlink -f "$TOOLS/${SONAME[$fam]}")"
   [[ "$(readlink -f "$got")" == "$want" && "$want" == "$(readlink -f "$TOOLS/$(basename "${NEWFILE[$fam]}")")" ]] \
     || { echo "   MISMATCH $fam: ldd -> $got"; bad=1; }
 done
-[[ "$(sha256sum "$(readlink -f "$TOOLS/$ENGINE.so.0")" | cut -c1-16)" == "$(sha256sum "${NEWFILE[$ENGINE]}" | cut -c1-16)" ]] || { echo "   MISMATCH $ENGINE sha"; bad=1; }
+[[ "$(sha256sum "$(readlink -f "$TOOLS/${SONAME[$ENGINE]}")" | cut -c1-16)" == "$(sha256sum "${NEWFILE[$ENGINE]}" | cut -c1-16)" ]] || { echo "   MISMATCH $ENGINE sha"; bad=1; }
 if [[ "$bad" -ne 0 ]]; then
   echo "== verification FAILED; rolling back"; restore "$BK"; exit 1
 fi
