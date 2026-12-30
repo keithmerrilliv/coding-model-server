@@ -33,6 +33,8 @@ IMPLEMENTER_AGENT = os.getenv("AUTONOMOUS_IMPLEMENTER_AGENT", "implementer")
 # (DEV-1043), in the pipeline and in the golden-set replay alike.
 IMPLEMENTER_WINDOW_TIERS: dict[str, tuple[str, ...]] = {
     "implementer": ("implementer_128k", "implementer_192k"),
+    # Holds 128K as it is, so it is its own first tier.
+    "glimmer_implementer": ("glimmer_implementer",),
     "ornith": ("ornith_128k", "ornith_192k"),
 }
 REVIEWER_AGENT = os.getenv("AUTONOMOUS_REVIEWER_AGENT", "deep_reviewer")

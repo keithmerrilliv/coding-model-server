@@ -542,14 +542,16 @@ table to read first when a run ends somewhere surprising.
 `MAX_RETRIES` bounds how many implementer attempts there are; the rotation
 decides who makes each one. Attempt 0 goes to the architect's pick. Every
 later attempt walks a fixed chain, `retry_policy._IMPLEMENTER_ROTATION`:
-`implementer`, `ornith`. The chain is ordered by what an attempt costs, cheapest first: the walk is failure-triggered, so every slot
-ahead of the one that delivers is paid in full. `implementer` averages 165 s a
-call at 64 tok/s; `ornith` about 250 s at 65 tok/s, because it spends 1.6×
-the tokens (DEV-931).
+`implementer`, `glimmer_implementer` (Muse Glimmer 1.5), `ornith`. The walk is
+failure-triggered, so every slot ahead of the one that delivers is paid in full,
+and the chain is ordered by how likely each is to pass where `implementer`
+failed: on golden set v2, 0.55 for `glimmer_implementer`, 0.24 for `implementer`
+again and 0.18 for `ornith` (DEV-1211).
 
-Neither holds more than 64K. A larger prompt goes to the same models
+`glimmer_implementer` holds 128K, the other two 64K. A larger prompt goes to the same models
 at a larger window, listed in `settings.IMPLEMENTER_WINDOW_TIERS`:
-`implementer_128k` and `_192k` (Qwen4), `ornith_128k` and `_192k`. Each agent
+`implementer_128k` and `_192k` (Qwen4), `ornith_128k` and `_192k`. Past 128K only
+those two models are left. Each agent
 takes the smallest of its windows that holds the prompt, so a large prompt's
 retries still change model (DEV-1043).
 
@@ -576,7 +578,7 @@ sequenceDiagram
     D->>RP: plan_attempt, inject_difference
     RP-->>D: the next untried agent, only if every lever repeats an earlier attempt
     D->>EV: attempt_planned, with the assignment
-    D->>CX: the chosen agent, then the rotation and the window tiers
+    D->>CX: the chosen agent, then its window tiers and the other models
     CX-->>D: the first agent whose window holds the whole prompt
     opt the dispatch moved
         D->>EV: a second attempt_planned, assignment rerouted
@@ -590,14 +592,14 @@ sequenceDiagram
 
 The chain always starts from the attempt-0 agent and continues in chain
 order, so the tier decides the whole sequence. A retry's index is its
-`retry_count` plus `k`; attempt 2 wraps to the attempt-0 agent again.
+`retry_count` plus `k`; attempt 3 wraps to the attempt-0 agent again.
 
 | Attempt-0 agent | How it is chosen | Attempts 1 to 5 |
 |---|---|---|
-| `implementer` | every tier, or no `complexity.json` | ornith, implementer, ornith, implementer, ornith |
+| `implementer` | every tier, or no `complexity.json` | glimmer, ornith, implementer, glimmer, ornith |
 
-`ornith` is retry-only: it is in the chain but not in
-`TIER_TO_IMPLEMENTER` or `ALLOWED_IMPLEMENTER_AGENTS`, so it never makes
+`glimmer_implementer` and `ornith` are retry-only: they are in the chain but not in
+`TIER_TO_IMPLEMENTER` or `ALLOWED_IMPLEMENTER_AGENTS`, so they never make
 attempt 0. `fast_implementer` left the chain and the `low` tier in DEV-1211 and
 is served for evaluation only. The two 64K agents (`implementer`, `ornith`) hold a prompt of about
 30K tokens once the completion reserve is counted, so a larger prompt's

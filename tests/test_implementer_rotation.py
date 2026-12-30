@@ -14,10 +14,10 @@ from coding_model_autonomous.executor import (
 from coding_model_autonomous.retry_policy import _IMPLEMENTER_ROTATION
 
 
-def test_the_rotation_is_ordered_by_what_an_attempt_costs():
+def test_the_rotation_is_ordered_by_what_the_next_attempt_would_pass():
     """The walk is failure-triggered, so every slot ahead of the one that
     delivers is paid in full."""
-    assert _IMPLEMENTER_ROTATION == ["implementer", "ornith"]
+    assert _IMPLEMENTER_ROTATION == ["implementer", "glimmer_implementer", "ornith"]
 
 
 def test_every_rotation_agent_is_registered_with_a_readable_window():
@@ -28,8 +28,8 @@ def test_every_rotation_agent_is_registered_with_a_readable_window():
 
 
 def test_every_retry_changes_model():
-    assert [rp._rotation_pick("implementer", n) for n in (1, 2, 3)] == [
-        "ornith", "implementer", "ornith"]
+    assert [rp._rotation_pick("implementer", n) for n in range(6)] == [
+        "implementer", "glimmer_implementer", "ornith"] * 2
 
 
 def test_every_tier_starts_on_the_implementer():
@@ -44,6 +44,8 @@ def test_every_tier_starts_on_the_implementer():
     (80_000, "implementer", "implementer_128k"),
     (80_000, "fast_implementer", "implementer_128k"),   # no larger window of its own
     (80_000, "ornith", "ornith_128k"),
+    (80_000, "glimmer_implementer", "glimmer_implementer"),     # holds 128K itself
+    (150_000, "glimmer_implementer", "implementer_192k"),
     (150_000, "implementer", "implementer_192k"),
     (150_000, "ornith_128k", "ornith_192k"),
 ])
@@ -162,9 +164,13 @@ def test_the_window_tiers_are_the_same_model_at_a_larger_window():
     is still that agent's answer."""
     assert settings.IMPLEMENTER_WINDOW_TIERS == {
         "implementer": ("implementer_128k", "implementer_192k"),
+        "glimmer_implementer": ("glimmer_implementer",),
         "ornith": ("ornith_128k", "ornith_192k"),
     }
+    assert Config.AGENTS["glimmer_implementer"]["model_config"]["n_ctx"] == 131072
     for base_name, tiers in settings.IMPLEMENTER_WINDOW_TIERS.items():
+        if tiers == (base_name,):
+            continue
         base = Config.AGENTS[base_name]
         windows = [base["model_config"]["n_ctx"]]
         for name in tiers:
@@ -184,7 +190,8 @@ def test_the_window_tiers_are_the_same_model_at_a_larger_window():
 def test_the_window_tiers_are_reached_only_by_size():
     """Never a first pick, a recommendation or a slot in the walk: a prompt that
     fits 64K is answered faster there."""
-    for name in (t for tiers in settings.IMPLEMENTER_WINDOW_TIERS.values() for t in tiers):
+    for name in (t for base, tiers in settings.IMPLEMENTER_WINDOW_TIERS.items()
+                 for t in tiers if t != base):
         assert name in Config.AGENTS
         assert name not in _IMPLEMENTER_ROTATION
         assert name not in ALLOWED_IMPLEMENTER_AGENTS

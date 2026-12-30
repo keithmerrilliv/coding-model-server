@@ -174,7 +174,18 @@ class TestIdenticalDispatch:
         task = _at_retry(db, task, 1)
         plan = _plan(db, spec, task, "implementer_128k", feedback=FEEDBACK)
         prior = rp.previous_plans(db, spec.id, task.id)
-        assert rp.inject_difference(plan, prior).agent == "ornith_128k"
+        assert rp.inject_difference(plan, prior).agent == "glimmer_implementer"
+
+    def test_a_small_prompt_after_glimmer_is_injected_a_64k_agent(self, db, spec_task):
+        """Its own 128K window must not send the next attempt to a 128K tier,
+        which is slower for a prompt that does not need one."""
+        spec, task = spec_task
+        rp.record_attempt_plan(db, spec.id, task, _plan(
+            db, spec, task, "glimmer_implementer", feedback=FEEDBACK))
+        task = _at_retry(db, task, 1)
+        plan = _plan(db, spec, task, "glimmer_implementer", feedback=FEEDBACK)
+        prior = rp.previous_plans(db, spec.id, task.id)
+        assert rp.inject_difference(plan, prior).agent == "implementer"
 
     def test_different_feedback_is_a_different_dispatch(self, db, spec_task):
         spec, task = spec_task
@@ -244,8 +255,8 @@ class TestRotateAmongFits:
         assert picks == ["wide", "deep_implementer", "wide", "deep_implementer"]
 
     def test_without_eligibility_the_rotation_is_unchanged(self):
-        assert rp._rotation_pick("implementer", 1) == "ornith"
-        assert rp._rotation_pick("implementer", 1, eligible=None) == "ornith"
+        assert rp._rotation_pick("implementer", 1) == "glimmer_implementer"
+        assert rp._rotation_pick("implementer", 1, eligible=None) == "glimmer_implementer"
 
     def test_previous_prompt_tokens_reads_the_newest_implementer_generation(self, db, spec_task):
         spec, task = spec_task

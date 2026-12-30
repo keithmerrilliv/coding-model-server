@@ -730,7 +730,8 @@ _DENSE_GEMMA4 = _create_model_config(
 
 # Muse Glimmer 1.5 30B UD-Q4_K_XL (Meta, Apache 2.0): 30B dense, 15.7 GB, 52
 # blocks of which 13 keep a full KV cache (2 KV heads) and 39 a 2,048-token
-# window, so a 128K context costs little. Eval-only (DEV-1208). Every block on
+# window, so a 128K context costs little. `glimmer_implementer` writes retries
+# (DEV-1211); the other two roles are eval-only (DEV-1208). Every block on
 # the GPU, --n-cpu-ffn carrying the offload. Measured 2026-12-29 on v1.1.1 at
 # a 64K window, free MiB after load / decode after a 27K-token prompt:
 #   n_cpu_ffn 20   3,173 / 11.7      n_cpu_ffn 12   1,461 / 16.7
@@ -945,7 +946,7 @@ AGENTS = {
         chat_template_kwargs={'reasoning_effort': 'high'},
     ),
     'glimmer_implementer': _create_agent_config(
-        'Implementer — Muse Glimmer 1.5 30B UD-Q4_K_XL (30B dense, 128K ctx Q8_0, n_cpu_ffn=16, reasoning_effort=high), eval-only (DEV-1208)',
+        'Implementer — Muse Glimmer 1.5 30B UD-Q4_K_XL (30B dense, 128K ctx Q8_0, n_cpu_ffn=16, reasoning_effort=high), retries only (DEV-1211)',
         _IMPLEMENTER_SYSTEM_PROMPT,
         _DENSE_GLIMMER,
         executor=True,

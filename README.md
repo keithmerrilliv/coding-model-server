@@ -238,6 +238,7 @@ for method, prefill figures, and the caveat about raw-vs-proxy numbers).
 | `qwen38_architect` | Architect, the design phase (DEV-928) | Qwen3.8-27B UD-Q4_K_M (dense) | 27B dense | 64K | Q4_0 | ngl 66, n_cpu_ffn 38, MTP speculative decode, `reasoning_effort=medium` | 20.5 ‡ |
 | `qwen38_architect_160k` / `_192k` | Architect window fallback (DEV-1008): only when a design prompt does not fit 64K | Qwen3.8-27B UD-Q4_K_M (same weights) | 27B dense | 160K / 192K | Q4_0 | n_cpu_ffn 60 / 65 | 12.3 / 11.2 at ~97K depth |
 | `implementer_128k` / `_192k`, `ornith_128k` / `_192k` | Window tiers: where a prompt goes when it does not fit the 64K agent (DEV-1036, DEV-1043) | Same weights as `implementer` (Qwen4) and `ornith` | 3B/35B | 128K / 192K | Q8_0 | n_cpu_moe 30 / 34 (Qwen4), 24 / 27 (Ornith) | Qwen4 29.9 / 24.2, Ornith 40.1 / 32.1 with the window nearly full |
+| `glimmer_implementer` | Retry-only implementation, first in line after `implementer` (DEV-1211) | Muse Glimmer 1.5 30B UD-Q4_K_XL (dense) | 30B dense | 128K | Q8_0 | ngl 99, n_cpu_ffn 16, `--reasoning-budget 8192`, `reasoning_effort=high`; publisher sampling: temperature 1.0, top_p 0.95, top_k 64 | 14.9 short, 13.9 at a 26K-token prompt (v1.1.1, 2026-12-30) |
 | `ornith` | Retry-only implementation (DEV-931) | Ornith-1.5-35B-A3B Q4_K_M | 3B/35B | 64K | Q8_0 | ngl 41, n_cpu_moe 20, `--reasoning-budget 4096` (DEV-931); publisher sampling: temperature 0.6, top_p 0.95, top_k 20 (DEV-989) | 72.7 ‡ |
 
 † Measured 2026-09-19 through the managed path on a 53,333-token architect
@@ -279,8 +280,8 @@ in no rotation, tier or allowed list. Flint 1.1 was measured in the same run
 largely because it was too slow: on golden set v1 it passed 53% of the common
 cases against the implementer's 56%, at a median 4.5 model minutes a replay,
 and passed no case the implementer fails. Tier `extreme` now starts on
-`implementer`. The rotation is ordered by what an attempt costs: the three
-35B-class decoders. A prompt too large for a 64K window goes to the same models
+`implementer`. The rotation is `implementer`, `glimmer_implementer`, `ornith`,
+ordered by how likely each is to pass where `implementer` failed (DEV-1211). A prompt too large for a 64K window goes to the same models
 at 128K or 192K; `deep_implementer` (Qwen3-Coder-Next, 80B at 256K), which took
 those prompts before, was retired on 2026-12-28 (DEV-1043). `ornith` joined the rotation
 (DEV-931) **retry-only**: it is deliberately absent from

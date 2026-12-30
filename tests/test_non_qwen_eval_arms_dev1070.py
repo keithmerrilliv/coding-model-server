@@ -22,6 +22,8 @@ ARMS = {
     "glimmer": ("Muse-Glimmer-1.5-30B", "n_cpu_ffn"),
     "cascade": ("Nemotron-Labs-Cascade-3-30B-A3B", "n_cpu_moe"),
 }
+# Arms the pipeline does use, on their result: Muse Glimmer writes retries.
+PROMOTED = {"glimmer_implementer"}     # DEV-1211
 ROLE_OF = {"reviewer": "deep_reviewer", "implementer": "implementer",
            "architect": "qwen38_architect"}
 
@@ -36,7 +38,7 @@ def test_each_arm_carries_the_production_prompt_of_its_role(model, role):
     arm = Config.AGENTS[f"{model}_{role}"]
     assert arm["system_prompt"] == Config.AGENTS[ROLE_OF[role]]["system_prompt"]
     assert ARMS[model][0] in arm["model_config"]["path"]
-    assert "eval-only" in arm["description"]
+    assert ("eval-only" in arm["description"]) == (f"{model}_{role}" not in PROMOTED)
 
 
 @pytest.mark.parametrize("model", ARMS)
@@ -52,7 +54,9 @@ def test_the_pipeline_can_never_pick_an_arm():
               | set(Config.AGENT_ALIASES) | set(Config.AGENT_ALIASES.values()))
     for model in ARMS:
         for role in ROLE_OF:
-            assert f"{model}_{role}" not in picked
+            assert (f"{model}_{role}" in picked) == (f"{model}_{role}" in PROMOTED)
+    first = set(ALLOWED_IMPLEMENTER_AGENTS) | set(TIER_TO_IMPLEMENTER.values())
+    assert not PROMOTED & first        # retries only
 
 
 @pytest.mark.parametrize("model", ARMS)
