@@ -136,6 +136,37 @@ def _create_model_config(path_env, path_default, n_gpu_layers, n_ctx=32768, n_ba
 
 
 
+_KV_NAMES = {2: 'Q4_0', 8: 'Q8_0', 1: 'F16'}
+
+
+def settings_in_force(agent) -> str:
+    """How *agent*'s model runs, read from its settings, for people to read.
+
+    The card in use replaces some of them (``_FOR_R9700``), so written into a
+    description by hand they are wrong on one of the two cards.
+    """
+    model = agent['model_config']
+    window = f"{model['n_ctx'] // 1024}K window"
+    keys, values = (_KV_NAMES.get(model[t], str(model[t])) for t in ('type_k', 'type_v'))
+    cache = f"KV {keys}" if keys == values else f"KV {keys}/{values}"
+    # --n-cpu-moe replaces --cpu-moe when it is set, 0 included.
+    if model['n_cpu_moe'] is None and model['cpu_moe']:
+        where = 'all experts on the CPU'
+    elif model['n_cpu_moe']:
+        where = f"experts of {model['n_cpu_moe']} layers on the CPU"
+    elif model['n_cpu_ffn']:
+        where = f"feed-forward of {model['n_cpu_ffn']} layers on the CPU"
+    else:
+        where = 'whole on the card'
+    parts = [window, cache, where]
+    if '--spec-type' in model.get('server_extra_args', ()) or model.get('draft'):
+        parts.append('speculative decoding')
+    effort = agent.get('chat_template_kwargs', {}).get('reasoning_effort')
+    if effort:
+        parts.append(f'reasoning effort {effort}')
+    return ', '.join(parts)
+
+
 def _create_agent_config(description, system_prompt, model_config, executor=False,
                          system_prompt_native_tools=None,
                          chat_template_kwargs=None):
@@ -790,7 +821,7 @@ _MOE_ORNITH_192K = {**_MOE_ORNITH, 'n_ctx': 196608, 'n_cpu_moe': 27}
 # 'executor': True means few-shot + fallback extraction are enabled.
 AGENTS = {
     'implementer': _create_agent_config(
-        'Implementer — Qwen4-35B-A3B UD-Q4_K_M (3B/35B MoE, 64K ctx Q8_0, ngl=41 n_cpu_moe=26 ~40 tok/s, publisher sampling temp 1.0 top_k 20, default since DEV-1033)',
+        'Implementer — Qwen4-35B-A3B UD-Q4_K_M, 3B/35B MoE, writes first attempts',
         _IMPLEMENTER_SYSTEM_PROMPT,
         _MOE_QWEN4,
         executor=True
@@ -801,7 +832,7 @@ AGENTS = {
     # not in ALLOWED_IMPLEMENTER_AGENTS or TIER_TO_IMPLEMENTER; retry_policy
     # says why. Being in AGENTS arms the DEV-676 window fit check for it.
     'ornith': _create_agent_config(
-        'Implementer — Ornith-1.5-35B-A3B Q4_K_M (3B/35B MoE, 64K ctx Q8_0, ngl=41 n_cpu_moe=20, --reasoning-budget 4096, publisher sampling temp 0.6 top_k 20, retry-only since DEV-931)',
+        'Implementer — Ornith-1.5-35B-A3B Q4_K_M, 3B/35B MoE, retries only',
         _IMPLEMENTER_SYSTEM_PROMPT,
         _MOE_ORNITH,
         executor=True
@@ -810,7 +841,7 @@ AGENTS = {
     # serves the synthesizer below. reasoning_effort=medium as in DEV-928 and the
     # DEV-930/934 eval arm: the 3.8 line overthinks at the template default.
     'deep_reviewer': _create_agent_config(
-        'Reviewer — Qwen3.8-Flash-Next UD-Q4_K_XL (6B/125B+51B MoE, 128K ctx Q8_0, ngl=49 cpu_moe, expert cache 3456 MiB at 0.95 CPU share, reasoning_effort=medium), the reviewer until DEV-1208, eval-only',
+        'Reviewer — Qwen3.8-Flash-Next UD-Q4_K_XL, 6B/125B+51B MoE, reviews what glimmer_implementer wrote',
         _REVIEWER_SYSTEM_PROMPT,
         _MOE_FLASHNEXT,
         executor=True,
@@ -824,7 +855,7 @@ AGENTS = {
     # (DEV-935) on a synthesis-shaped parse check, not a replay eval;
     # DEV-902's replay eval still decides the slot on its own merits.
     'synthesizer': _create_agent_config(
-        'Synthesizer — Qwen3.8-Flash-Next UD-Q4_K_XL (6B/125B+51B MoE, 128K ctx Q8_0, ngl=49 cpu_moe, expert cache 3456 MiB at 0.95 CPU share, reasoning_effort=medium, same model as deep_reviewer)',
+        'Synthesizer — Qwen3.8-Flash-Next UD-Q4_K_XL, 6B/125B+51B MoE, same model as deep_reviewer',
         _SYNTHESIZER_SYSTEM_PROMPT,
         _MOE_FLASHNEXT,
         executor=True,
@@ -837,7 +868,7 @@ AGENTS = {
     # cases are eligible. `qwen36` is the model `implementer` ran until
     # 2026-12-08, kept so a later batch can time it beside its successor.
     'qwen36': _create_agent_config(
-        'Implementer — Qwen3.6-35B-A3B UD-Q4_K_M (3B/35B MoE, 64K ctx Q8_0, ngl=41 n_cpu_moe=22, the implementer until DEV-1033, eval-only since)',
+        'Implementer — Qwen3.6-35B-A3B UD-Q4_K_M, 3B/35B MoE, eval-only since DEV-1033',
         _IMPLEMENTER_SYSTEM_PROMPT,
         _MOE_35B,
         executor=True
@@ -846,25 +877,25 @@ AGENTS = {
     # agent. In no rotation, tier or allowed list; settings.IMPLEMENTER_WINDOW_TIERS
     # lists them.
     'implementer_128k': _create_agent_config(
-        'Implementer — Qwen4-35B-A3B at 128K (n_cpu_moe=30), window tier for implementer (DEV-1036)',
+        'Implementer — Qwen4-35B-A3B UD-Q4_K_M, the larger window of implementer',
         _IMPLEMENTER_SYSTEM_PROMPT,
         _MOE_QWEN4_128K,
         executor=True
     ),
     'implementer_192k': _create_agent_config(
-        'Implementer — Qwen4-35B-A3B at 192K (n_cpu_moe=34), window tier for implementer (DEV-1036)',
+        'Implementer — Qwen4-35B-A3B UD-Q4_K_M, the largest window of implementer',
         _IMPLEMENTER_SYSTEM_PROMPT,
         _MOE_QWEN4_192K,
         executor=True
     ),
     'ornith_128k': _create_agent_config(
-        'Implementer — Ornith-1.5-35B-A3B at 128K (n_cpu_moe=24), window tier for ornith (DEV-1036)',
+        'Implementer — Ornith-1.5-35B-A3B Q4_K_M, the larger window of ornith',
         _IMPLEMENTER_SYSTEM_PROMPT,
         _MOE_ORNITH_128K,
         executor=True
     ),
     'ornith_192k': _create_agent_config(
-        'Implementer — Ornith-1.5-35B-A3B at 192K (n_cpu_moe=27), window tier for ornith (DEV-1036)',
+        'Implementer — Ornith-1.5-35B-A3B Q4_K_M, the largest window of ornith',
         _IMPLEMENTER_SYSTEM_PROMPT,
         _MOE_ORNITH_192K,
         executor=True
@@ -875,83 +906,83 @@ AGENTS = {
     # picks them. The three arms of a model share one config, and so one
     # llama-server child.
     'gptoss_reviewer': _create_agent_config(
-        'Reviewer — gpt-oss-120b UD-Q4_K_XL (5.1B/117B MoE, 128K ctx Q8_0, cpu_moe), eval-only (DEV-1070)',
+        'Reviewer — gpt-oss-120b UD-Q4_K_XL, 5.1B/117B MoE, eval-only (DEV-1070)',
         _REVIEWER_SYSTEM_PROMPT,
         _MOE_GPTOSS,
         executor=True
     ),
     'gptoss_implementer': _create_agent_config(
-        'Implementer — gpt-oss-120b UD-Q4_K_XL (5.1B/117B MoE, 128K ctx Q8_0, cpu_moe), eval-only (DEV-1070)',
+        'Implementer — gpt-oss-120b UD-Q4_K_XL, 5.1B/117B MoE, eval-only (DEV-1070)',
         _IMPLEMENTER_SYSTEM_PROMPT,
         _MOE_GPTOSS,
         executor=True
     ),
     'gptoss_architect': _create_agent_config(
-        'Architect — gpt-oss-120b UD-Q4_K_XL (5.1B/117B MoE, 128K ctx Q8_0, cpu_moe), eval-only (DEV-1070)',
+        'Architect — gpt-oss-120b UD-Q4_K_XL, 5.1B/117B MoE, eval-only (DEV-1070)',
         _ARCHITECT_SYSTEM_PROMPT,
         _MOE_GPTOSS,
         executor=True
     ),
     'gemma4_reviewer': _create_agent_config(
-        'Reviewer — Gemma 4 31B UD-Q4_K_XL (31B dense + MTP draft, 64K Q4_0 ctx, n_cpu_ffn=50), eval-only (DEV-1070)',
+        'Reviewer — Gemma 4 31B UD-Q4_K_XL, 31B dense, eval-only (DEV-1070)',
         _REVIEWER_SYSTEM_PROMPT,
         _DENSE_GEMMA4,
         executor=True
     ),
     'gemma4_implementer': _create_agent_config(
-        'Implementer — Gemma 4 31B UD-Q4_K_XL (31B dense + MTP draft, 64K Q4_0 ctx, n_cpu_ffn=50), eval-only (DEV-1070)',
+        'Implementer — Gemma 4 31B UD-Q4_K_XL, 31B dense, eval-only (DEV-1070)',
         _IMPLEMENTER_SYSTEM_PROMPT,
         _DENSE_GEMMA4,
         executor=True
     ),
     'gemma4_architect': _create_agent_config(
-        'Architect — Gemma 4 31B UD-Q4_K_XL (31B dense + MTP draft, 64K Q4_0 ctx, n_cpu_ffn=50), eval-only (DEV-1070)',
+        'Architect — Gemma 4 31B UD-Q4_K_XL, 31B dense, eval-only (DEV-1070)',
         _ARCHITECT_SYSTEM_PROMPT,
         _DENSE_GEMMA4,
         executor=True
     ),
     'glimmer_reviewer': _create_agent_config(
-        'Reviewer — Muse Glimmer 1.5 30B UD-Q4_K_XL (30B dense, 128K ctx Q8_0, n_cpu_ffn=16, reasoning_effort=high), the reviewer since DEV-1208',
+        'Reviewer — Muse Glimmer 1.5 30B UD-Q4_K_XL, 30B dense, the reviewer',
         _REVIEWER_SYSTEM_PROMPT,
         _DENSE_GLIMMER,
         executor=True,
         chat_template_kwargs={'reasoning_effort': 'high'},
     ),
     'glimmer_implementer': _create_agent_config(
-        'Implementer — Muse Glimmer 1.5 30B UD-Q4_K_XL (30B dense, 128K ctx Q8_0, n_cpu_ffn=16, reasoning_effort=high), retries only (DEV-1211)',
+        'Implementer — Muse Glimmer 1.5 30B UD-Q4_K_XL, 30B dense, retries only',
         _IMPLEMENTER_SYSTEM_PROMPT,
         _DENSE_GLIMMER,
         executor=True,
         chat_template_kwargs={'reasoning_effort': 'high'},
     ),
     'glimmer_architect': _create_agent_config(
-        'Architect — Muse Glimmer 1.5 30B UD-Q4_K_XL (30B dense, 128K ctx Q8_0, n_cpu_ffn=16, reasoning_effort=high), eval-only (DEV-1208)',
+        'Architect — Muse Glimmer 1.5 30B UD-Q4_K_XL, 30B dense, eval-only (DEV-1208)',
         _ARCHITECT_SYSTEM_PROMPT,
         _DENSE_GLIMMER,
         executor=True,
         chat_template_kwargs={'reasoning_effort': 'high'},
     ),
     'cascade_reviewer': _create_agent_config(
-        'Reviewer — Nemotron Cascade 3 30B-A3B Q4_K_M (3B/32B MoE, 64K ctx Q8_0, n_cpu_moe=32), eval-only (DEV-1208)',
+        'Reviewer — Nemotron Cascade 3 30B-A3B Q4_K_M, 3B/32B MoE, eval-only (DEV-1208)',
         _REVIEWER_SYSTEM_PROMPT,
         _MOE_CASCADE,
         executor=True
     ),
     'cascade_implementer': _create_agent_config(
-        'Implementer — Nemotron Cascade 3 30B-A3B Q4_K_M (3B/32B MoE, 64K ctx Q8_0, n_cpu_moe=32), eval-only (DEV-1208)',
+        'Implementer — Nemotron Cascade 3 30B-A3B Q4_K_M, 3B/32B MoE, eval-only (DEV-1208)',
         _IMPLEMENTER_SYSTEM_PROMPT,
         _MOE_CASCADE,
         executor=True
     ),
     'cascade_architect': _create_agent_config(
-        'Architect — Nemotron Cascade 3 30B-A3B Q4_K_M (3B/32B MoE, 64K ctx Q8_0, n_cpu_moe=32), eval-only (DEV-1208)',
+        'Architect — Nemotron Cascade 3 30B-A3B Q4_K_M, 3B/32B MoE, eval-only (DEV-1208)',
         _ARCHITECT_SYSTEM_PROMPT,
         _MOE_CASCADE,
         executor=True
     ),
     # ── Qwen3.6 agents (replaced retired Qwen3.5 architect tier) ──
     'dense_architect': _create_agent_config(
-        'Architect — Qwen3.6-27B MTP Q4_K_M (27B dense, 64K Q4_0 ctx, ngl=66 n_cpu_ffn=33 + MTP spec-decode, default planner; the design phase moved to qwen38_architect in DEV-928)',
+        'Architect — Qwen3.6-27B MTP Q4_K_M, 27B dense, the planner',
         _ARCHITECT_SYSTEM_PROMPT,
         _DENSE_27B,
         executor=True
@@ -960,7 +991,7 @@ AGENTS = {
     # DEV-928). Same prompt as dense_architect: the model and its reasoning_effort
     # are the only differences, so the planner and the architect read one rulebook.
     'qwen38_architect': _create_agent_config(
-        'Architect — Qwen3.8-27B UD-Q4_K_M (27B dense + MTP, 64K Q4_0 ctx, ngl=66 n_cpu_ffn=38, reasoning_effort=medium, the design-phase architect since DEV-928)',
+        'Architect — Qwen3.8-27B UD-Q4_K_M, 27B dense, writes the designs',
         _ARCHITECT_SYSTEM_PROMPT,
         _DENSE_27B_38,
         executor=True,
@@ -970,14 +1001,14 @@ AGENTS = {
     # prompt as qwen38_architect, reached only when a design prompt does not
     # fit 64K. Not in any rotation; settings.ARCHITECT_WINDOW_FALLBACKS lists them.
     'qwen38_architect_160k': _create_agent_config(
-        'Architect — Qwen3.8-27B at 160K (n_cpu_ffn=60), window fallback for qwen38_architect (DEV-1008)',
+        'Architect — Qwen3.8-27B UD-Q4_K_M, the larger window of qwen38_architect',
         _ARCHITECT_SYSTEM_PROMPT,
         _DENSE_27B_38_160K,
         executor=True,
         chat_template_kwargs={'reasoning_effort': 'medium'},
     ),
     'qwen38_architect_192k': _create_agent_config(
-        'Architect — Qwen3.8-27B at 192K (n_cpu_ffn=65), window fallback for qwen38_architect (DEV-1008)',
+        'Architect — Qwen3.8-27B UD-Q4_K_M, the largest window of qwen38_architect',
         _ARCHITECT_SYSTEM_PROMPT,
         _DENSE_27B_38_192K,
         executor=True,
@@ -1082,3 +1113,8 @@ if MODEL_CARD == 'r9700':
         _config.update(_changes)
 elif MODEL_CARD != 'rtx5080':
     raise ValueError(f"MODEL_CARD={MODEL_CARD!r}: known cards are rtx5080 and r9700")
+
+# Last, when every setting is final. A description says who the agent is and what
+# it is for; how its model runs is added here and nowhere else.
+for _agent in AGENTS.values():
+    _agent['description'] += f' ({settings_in_force(_agent)})'
