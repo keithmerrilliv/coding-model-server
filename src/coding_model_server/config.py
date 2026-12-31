@@ -51,7 +51,6 @@ class Config:
     _IMPLEMENTER_SYSTEM_PROMPT = _agent_prompts._IMPLEMENTER_SYSTEM_PROMPT
     _ARCHITECT_SYSTEM_PROMPT = _agent_prompts._ARCHITECT_SYSTEM_PROMPT
     _REVIEWER_SYSTEM_PROMPT = _agent_prompts._REVIEWER_SYSTEM_PROMPT
-    _MOE_30B_FAST = _roster._MOE_30B_FAST
     _MOE_35B = _roster._MOE_35B
     _DENSE_27B = _roster._DENSE_27B
     AGENTS = _roster.AGENTS

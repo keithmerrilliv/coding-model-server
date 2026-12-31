@@ -28,8 +28,8 @@ import sys
 from _llama_bench import PORT, PROMPT, TOOLS, free_gpu, measure, restore_server
 
 DEFAULT_MODEL = (
-    "/home/youruser/.lmstudio/models/unsloth/"
-    "Qwen3-Coder-30B-A3B-Instruct-GGUF/Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf"
+    "/opt/models/unsloth/Qwen4-35B-A3B-GGUF/UD-Q4_K_M/"
+    "Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf"
 )
 # Identical across builds — the point is to vary only the binary.
 FLAGS = ["-ngl", "49", "-c", "8192", "-b", "3584", "-ub", "3584",

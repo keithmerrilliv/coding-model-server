@@ -601,7 +601,7 @@ order, so the tier decides the whole sequence. A retry's index is its
 `glimmer_implementer` and `ornith` are retry-only: they are in the chain but not in
 `TIER_TO_IMPLEMENTER` or `ALLOWED_IMPLEMENTER_AGENTS`, so they never make
 attempt 0. `fast_implementer` left the chain and the `low` tier in DEV-1211 and
-is served for evaluation only. The two 64K agents (`implementer`, `ornith`) hold a prompt of about
+is no longer served. The two 64K agents (`implementer`, `ornith`) hold a prompt of about
 30K tokens once the completion reserve is counted, so a larger prompt's
 retries use the window tiers instead. When the eligible set drops the attempt-0 agent, the offset counts
 from the first eligible agent instead (DEV-823). With one eligible agent the
