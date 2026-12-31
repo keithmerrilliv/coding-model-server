@@ -42,7 +42,7 @@ def test_every_tier_starts_on_the_implementer():
 @pytest.mark.parametrize("tokens,agent,goes_to", [
     (30_000, "implementer", "implementer"),
     (80_000, "implementer", "implementer_128k"),
-    (80_000, "fast_implementer", "implementer_128k"),   # no larger window of its own
+    (80_000, "qwen36", "implementer_128k"),   # no larger window of its own
     (80_000, "ornith", "ornith_128k"),
     (80_000, "glimmer_implementer", "glimmer_implementer"),     # holds 128K itself
     (150_000, "glimmer_implementer", "implementer_192k"),
@@ -113,15 +113,15 @@ def test_retired_arms_are_gone():
 
 def test_the_eval_only_arms_can_be_named_but_never_picked():
     """DEV-1033: qwen36 (the implementer's model until Qwen4 took the slot) is
-    served by name and reachable by no tier, recommendation or retry. So is
-    fast_implementer since DEV-1211."""
-    for arm in ("qwen36", "fast_implementer"):
+    served by name and reachable by no tier, recommendation or retry."""
+    assert "fast_implementer" not in Config.AGENTS      # DEV-1211
+    for arm in ("qwen36",):
         assert arm in Config.AGENTS
         assert arm not in _IMPLEMENTER_ROTATION
         assert arm not in ALLOWED_IMPLEMENTER_AGENTS
         assert arm not in TIER_TO_IMPLEMENTER.values()
         cfg = Config.AGENTS[arm]["model_config"]
-        # Both keep the incumbent's window, so the same golden cases are eligible.
+        # It keeps the incumbent's window, so the same golden cases are eligible.
         assert cfg["n_ctx"] == Config.AGENTS["implementer"]["model_config"]["n_ctx"]
         assert Config.AGENTS[arm]["system_prompt"] == Config.AGENTS["implementer"]["system_prompt"]
         assert "chat_template_kwargs" not in Config.AGENTS[arm]

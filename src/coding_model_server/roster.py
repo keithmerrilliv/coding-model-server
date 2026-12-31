@@ -26,7 +26,6 @@ from .agent_prompts import (
 # load, all without an expert cache:
 #   implementer      61.2 / 60.5   1698    (v0.7.0: 62.6 / 56.3  1528)
 #   ornith           67.7 / 65.9   1255    (v0.7.0: 64.5 / 60.3  1258)
-#   fast_implementer 57.7 / 42.3   1394    (v0.7.0: 55.7 / 41.9  1397)
 #   deep_reviewer    22.0 /  --    5616    (v0.7.0: 19.6 /  --   4747)
 #   dense_architect  23.7 / 17.0    845    (v0.7.0: 24.7 / 18.1   431)
 #   qwen38_architect 20.8 / 15.7   1622    (v0.7.0: 21.0 / 16.5  1188)
@@ -180,32 +179,10 @@ def _create_agent_config(description, system_prompt, model_config, executor=Fals
 
 
 # ── Shared model configs ──
-# FAST: Lightweight Q4_K_M for quick implementation tasks.
-# Migrated 2026-04-30 from llama_cpp (ngl=26, 262K Q4_0 KV) to llama_server
-# + cpu_moe. Headroom from cpu_moe redirected to KV-quant upgrade per
-# feedback_kv_quant_preference: traded 262K Q4_0 → 196K Q8_0.
-#
-# 2026-05-04: ub reduced 4096 → 3584. At ub=4096 llama-server projected
-# 15,312 MiB needed / 14,933 free post-dense_architect-swap → cudaMalloc
-# OOM, ~400 MiB short. ub=3584 saves ~819 MiB compute buffer (1.6 MiB/
-# ub × 512), giving ~400 MiB safety margin against fragmentation. Cost:
-# ~12% prefill batch reduction; on a "fast" implementer that already
-# rotates first in the chain, prefill speed isn't the binding factor —
-# OOM-free swap is.
-# Expert-offload tuned 2026-06-03: --cpu-moe (all experts on CPU) was decode-
-# bound on the AVX2 CPU. Trading 192K->64K context frees VRAM to push 24 of 48
-# expert layers onto the RTX 5080 via n_cpu_moe=26 — measured +59% decode
-# (37 -> ~59 tok/s) at 64K with ~1.5 GB VRAM headroom (-ncmoe 24 = +70% but
-# only 0.85 GB free). See project_llama_server_build_perf.
-_MOE_30B_FAST = _create_model_config(
-    'MODEL_PATH_30B_FAST',
-    f'{_MODELS_ROOT}/unsloth/Qwen3-Coder-30B-A3B-Instruct-GGUF/Qwen3-Coder-30B-A3B-Instruct-Q4_K_M.gguf',
-    49, 65536, 3584,
-    server_extra_args=['--chat-template', 'chatml'],
-    logit_bias=[[151657, -100.0], [151658, -100.0]],
-    cpu_moe=True, n_cpu_moe=26, n_ubatch=3584,
-    cache_reuse=256,
-)
+# Retired 2026-12-31 (DEV-1211): _MOE_30B_FAST (Qwen3-Coder-30B-A3B Q4_K_M)
+# backed `fast_implementer`. On golden set v2 it passed 48 of 106 runs against 90
+# of 118 for `implementer`, and it almost never passed a case that one had failed.
+# Its file is deleted.
 
 # Retired 2026-12-28 (DEV-1043): _MOE_80B_Q8 (Qwen3-Coder-Next Q8_0, 80B/3B at
 # 256K) backed `deep_implementer`, the only implementer past 64K. Qwen4 and
@@ -827,14 +804,6 @@ AGENTS = {
         'Implementer — Ornith-1.5-35B-A3B Q4_K_M (3B/35B MoE, 64K ctx Q8_0, ngl=41 n_cpu_moe=20, --reasoning-budget 4096, publisher sampling temp 0.6 top_k 20, retry-only since DEV-931)',
         _IMPLEMENTER_SYSTEM_PROMPT,
         _MOE_ORNITH,
-        executor=True
-    ),
-    # Eval-only since DEV-1211 (retry_policy says why). Served by name; no tier,
-    # recommendation or retry reaches it.
-    'fast_implementer': _create_agent_config(
-        'Implementer — Coder-30B Q4_K_M (3B/30B MoE, 64K ctx Q8_0, ngl=49 n_cpu_moe=26), eval-only since DEV-1211',
-        _IMPLEMENTER_SYSTEM_PROMPT,
-        _MOE_30B_FAST,
         executor=True
     ),
     # The reviewer from DEV-935 to DEV-1208; no role uses it now. Its model still

@@ -141,8 +141,8 @@ class TestUnappliableEdits:
         assert gate.gate_type == GateType.RELEASE_APPROVAL
         assert "Synthesized after 5 failed retries" in gate.prompt_md
         assert [c.model for c in model.calls_for("implementer")] == [
-            "implementer", "ornith", "fast_implementer",
-            "implementer", "ornith", "fast_implementer"]
+            "implementer", "ornith", "qwen36",
+            "implementer", "ornith", "qwen36"]
         assert [c.model for c in model.calls_for("synthesis")] == ["synthesizer"]
         assert out.task("implementer").status == TaskStatus.DONE
         assert len(rejected_gates(db, spec.id)) == 5
@@ -193,8 +193,8 @@ class TestRotation:
         drive(db, spec.id, model, wait_at(GateType.RELEASE_APPROVAL), runner=runner)
 
         assert [c.model for c in model.calls_for("implementer")] == [
-            "implementer", "ornith", "fast_implementer",
-            "implementer", "ornith", "fast_implementer"]
+            "implementer", "ornith", "qwen36",
+            "implementer", "ornith", "qwen36"]
 
     def test_anchor_holds_without_complexity_json(self, db, model, runner, monkeypatch):
         """DEV-640: without complexity.json the pick used to anchor on
@@ -211,8 +211,8 @@ class TestRotation:
         drive(db, spec.id, model, wait_at(GateType.RELEASE_APPROVAL), runner=runner)
 
         assert [c.model for c in model.calls_for("implementer")] == [
-            "implementer", "ornith", "fast_implementer",
-            "implementer", "ornith", "fast_implementer"]
+            "implementer", "ornith", "qwen36",
+            "implementer", "ornith", "qwen36"]
 
 
 # ── model-server faults ──────────────────────────────────────────────────────

@@ -25,7 +25,7 @@ from coding_model_autonomous.outcome import (
 # ── ctx limits ───────────────────────────────────────────────────────────────
 
 def test_known_agent_limits_come_from_config():
-    assert budgeting._agent_ctx_limit("fast_implementer") == 65536
+    assert budgeting._agent_ctx_limit("qwen36") == 65536
     assert budgeting._agent_ctx_limit("implementer_192k") == 196608
 
 
@@ -48,21 +48,21 @@ def _messages(chars: int):
 
 
 def test_fitting_prompt_keeps_the_chosen_agent():
-    got = budgeting._ctx_capable_agent("spec_t", "fast_implementer", _messages(30_000), 8_000)
-    assert got == "fast_implementer"
+    got = budgeting._ctx_capable_agent("spec_t", "qwen36", _messages(30_000), 8_000)
+    assert got == "qwen36"
 
 
 def test_oversized_prompt_escalates_to_a_window_that_fits():
     """Run 21 v2's shape: ~300K chars (~100K tokens) + 32K completion needs
     ~132K: over 64K and over the 128K tier, inside the 192K one."""
-    got = budgeting._ctx_capable_agent("spec_t", "fast_implementer", _messages(300_000), 32_000)
+    got = budgeting._ctx_capable_agent("spec_t", "qwen36", _messages(300_000), 32_000)
     assert got == "implementer_192k"
 
 
 def test_moderate_prompt_takes_the_first_fitting_rotation_agent():
     """~180K chars (~60K tokens) + 8K completion fits implementer's 64K —
-    barely — so escalation from fast stops at the first fitting candidate."""
-    got = budgeting._ctx_capable_agent("spec_t", "fast_implementer", _messages(160_000), 8_000)
+    barely — so escalation stops at the first fitting candidate."""
+    got = budgeting._ctx_capable_agent("spec_t", "qwen36", _messages(160_000), 8_000)
     assert budgeting._agent_ctx_limit(got) >= 160_000 // 3 + 8_000
 
 
@@ -77,7 +77,7 @@ def test_nothing_fits_is_refused_before_the_call():
     no-verdict round-trips to learn what the sum already knew. The allocator
     refuses before the call and the task parks."""
     with pytest.raises(_context.PromptTooLarge) as exc:
-        budgeting._ctx_capable_agent("spec_t", "fast_implementer",
+        budgeting._ctx_capable_agent("spec_t", "qwen36",
                              _messages(2_000_000), 32_000)
     # The message has to name the numbers an operator needs to act.
     assert "196608" in str(exc.value)
