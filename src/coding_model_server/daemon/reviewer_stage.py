@@ -35,6 +35,7 @@ from coding_model_autonomous._http import (
 from coding_model_server.daemon import common
 from coding_model_server.daemon import core
 from coding_model_server.daemon import budgeting
+from coding_model_server.daemon import build_feedback
 from coding_model_server.daemon import planning
 from coding_model_server.daemon import policy_gate
 from coding_model_autonomous.workspace import (
@@ -242,6 +243,8 @@ def _extract_actionable_test_output(output: str, framework: str, max_chars: int 
     """
     if not output:
         return output
+    if stuck := _diagnostics.detect_hung_test(output):
+        return build_feedback._hung_test_feedback(stuck)
     fw = framework.lower()
     if fw in ("pytest", "python"):
         # Pytest's failure section starts with `=========== FAILURES ===========`.

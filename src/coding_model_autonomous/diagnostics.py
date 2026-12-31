@@ -47,6 +47,8 @@ Map: what each piece matches; its callers; the tests that pin it.
  - TEST_PROCESS_CRASH_RE / detect_test_process_crash: the harness died on a
    signal (DEV-548); pre-gate check, gate build line;
    test_build_failure_vs_crashed_run.
+ - TESTS_HUNG_RE / detect_hung_test: a test never ended (DEV-1207);
+   classify_test_run, pre-gate check; test_hung_tests_dev1207.
  - PYTEST_SUMMARY_RE, NODE_TEST_SUMMARY_RE, VITEST_SUMMARY_RE /
    validate_test_output_structure: a summary line exists; the run guard;
    test_node_test_runner, test_node_modules_provisioning.
@@ -549,6 +551,22 @@ def detect_test_process_crash(output: str) -> str | None:
         return None
     return (f"the test process exited on signal {match.group('signal')} "
             f"before any test reported")
+
+
+# Written by the Mac runner when a test was still running at the time limit
+# (mac_runner/vm.py), followed by an indented line per place it was stuck.
+TESTS_HUNG_RE = re.compile(r"^\[tests hung\][^\n]*\n(?P<stuck>(?:  \S[^\n]*\n)+)", re.MULTILINE)
+
+
+def detect_hung_test(output: str) -> list[str]:
+    """Where a test that never ended was stuck ("test at File.swift:12"), or [].
+
+    Like a crash, a fault in the attempt and not in the machine: the code
+    compiled, a test started, and it was still running when the time ran out
+    (DEV-1207). A timeout without this note says nothing about the code.
+    """
+    m = TESTS_HUNG_RE.search(output or "")
+    return [line.strip() for line in m["stuck"].splitlines()] if m else []
 
 
 def detect_build_failure(output: str, framework: str, passed: bool) -> str | None:

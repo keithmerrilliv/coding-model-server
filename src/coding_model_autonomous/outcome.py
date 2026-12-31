@@ -521,6 +521,9 @@ def classify_test_run(output: str, *, role: str, passed: bool,
         return Failure(FailureClass.RUNNER_OUTAGE, role, "runner",
                        (output or "").strip().splitlines()[0] if output else "runner unreachable",
                        phase=phase)
+    if not passed and (stuck := _diagnostics.detect_hung_test(output)):
+        return Failure(FailureClass.TESTS_FAILED, role, "tests",
+                       f"a test never ended: {stuck[0]}", feedback=feedback, phase=phase)
     # Before anything that could read as a verdict: the VM never ran the code.
     # Infrastructure outranks a build reason here, because a guest that did not
     # come up produces both, and only one of them is the cause (DEV-705).

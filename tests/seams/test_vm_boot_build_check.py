@@ -79,3 +79,21 @@ def test_a_vm_that_never_comes_up_never_reaches_code_review(db, model, runner):
                 cls="sandbox_provisioning")
     assert ev and ev[-1]["disposition"] == "park"
     assert all(e["disposition"] == "requeue" for e in ev[:-1])
+
+
+def test_a_test_that_never_ends_is_charged_and_the_retry_is_told_where(db, model, runner):
+    """DEV-1207: the time limit is the code's fault when a test was seen stuck."""
+    at = "LoopTests.test_wait() at LoopTests.swift:12"
+    hung = _TestOutcome(False, "[vm] phases: boot 26.8s\nTests timed out after 1200s\n"
+                        "[tests hung] the build finished and a test was still running "
+                        f"when the time ran out:\n  {at}\n", "hung_test")
+    spec = _impl_ready(db)
+    model.always("implementer", Reply(implementer_reply()))
+    runner.then(hung, PytestPass())
+
+    out = drive(db, spec.id, model, wait_at(GateType.CODE_REVIEW), runner=runner)
+
+    assert out.task("implementer").retry_count == 1
+    ev = events(db, spec.id, EventKind.FAILURE_CLASSIFIED)
+    assert [(e["cls"], e["outcome"]) for e in ev] == [("tests_failed", "verdict")]
+    assert at in str(model.calls_for("implementer")[-1].messages)

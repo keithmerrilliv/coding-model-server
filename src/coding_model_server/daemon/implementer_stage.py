@@ -450,6 +450,12 @@ def _run_implementer(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa:
                                         build_framework, test_split)
         return
 
+    # A test that never ends cannot pass, so there is nothing to review.
+    if (build_passed is False and build_reason is None
+            and (stuck := _diagnostics.detect_hung_test(build_output))):
+        _route_hung_test(db, spec, task, spec_dir, build_output, stuck)
+        return
+
     if build_reason is not None or blocking_warnings:
         # DEV-629 / DEV-626: a sandbox that cannot import the repository's
         # own package judged nothing — requeue without charging.
@@ -1311,6 +1317,19 @@ def _route_existing_test_regression(db: Database, spec: Spec, task, spec_dir,
         extra={"existing_failed": named[:20],
                "existing_passed": split.existing_passed,
                "new_passed": split.new_passed, "new_total": split.new_total}))
+
+
+def _route_hung_test(db: Database, spec: Spec, task, spec_dir,
+                     build_output: str, stuck: "list[str]") -> None:
+    """Charge an attempt whose tests never end, and say which one (DEV-1207)."""
+    ArtifactLedger.open(db, spec, spec_dir).note("hung_test.txt", build_output)
+    logger.error("spec %s: a test never ended — %s; charging the implementer "
+                 "(DEV-1207)", spec.id, stuck[0])
+    core._dispose(db, spec, task, Failure(
+        FailureClass.TESTS_FAILED, "implementer", "tests",
+        f"a test never ended: {stuck[0]}",
+        feedback=build_feedback._hung_test_feedback(stuck),
+        phase="pre_gate_build_check", extra={"hung_in": stuck}))
 
 
 def _route_build_failure_to_architect(db: Database, spec: Spec, task, spec_dir,
