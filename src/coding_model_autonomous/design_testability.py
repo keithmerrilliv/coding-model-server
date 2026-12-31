@@ -75,6 +75,17 @@ KIND_SEAM_NO_IMPORT = "seam_no_import"
 # site breaks; leave them and the assignment breaks. Run 2 spent three
 # implementers and 6 -> 15 -> 25 diagnostics discovering that.
 KIND_UNDECLARED_MUTABILITY = "undeclared_mutability"
+# DEV-1118: asked for the seams section again, the architect answered that its
+# API cannot reach a criterion. Only a changed design answers that.
+KIND_API_GAP = "api_gap"
+
+# Findings about how the Criterion Seams section is written and not about the
+# design it describes. In December these forced 49 whole new designs, and 8 of
+# the 31 that can be followed came back clean; the section alone is asked for
+# again instead (DEV-1118).
+FORM_KINDS = frozenset({
+    KIND_NO_SECTION, KIND_COUNT_MISMATCH, KIND_INCOMPLETE_SEAM, KIND_PROSE_SEAM,
+    KIND_ELIDED_STEP, KIND_VACUOUS_SEAM, KIND_SEAM_NO_IMPORT})
 
 FILE_STRUCTURE_HEADING = "File Structure"
 
@@ -85,6 +96,7 @@ DATA_MODELS_HEADING = "Data Models"
 _LABELS = ("setup", "act", "assert")
 _IMPORT_RE = re.compile(r"\b(?:from\s+[\w.]+\s+import\s+\w|import\s+[\w.]+)")
 _SRC_IMPORT_RE = re.compile(r"\b(?:from|import)\s+src\.")
+_SRC_PATH_RE = re.compile(r"(?<![\w/])src/\w")
 _BARE_CALL_RE = re.compile(r"(?<![\w.])([A-Za-z_]\w*)\s*\(")
 _PY_BUILTINS = frozenset("len isinstance list dict set str int float bool tuple range sorted any all print repr type getattr hasattr open enumerate zip map filter min max sum abs round".split())
 
@@ -169,6 +181,13 @@ def parse_checklist(design_md: str) -> list[str]:
     return items
 
 
+# A seam entry written without its list marker, `C1 | setup: ...` at the start
+# of a line: the section used to read as empty (DEV-1118).
+_UNMARKED_SEAM_RE = re.compile(
+    r"^(?!\d{1,3}[.)]\s)(?=[*_`]{0,3}[A-Za-z]{0,3}\d+[a-z]?\b[^\n]*?"
+    r"(?:\bsetup\s*[:=]|suite[-_ ]level))", re.MULTILINE | re.IGNORECASE)
+
+
 def parse_seams(design_md: str) -> list[Seam]:
     """Seam entries, matched to criteria BY POSITION.
 
@@ -176,7 +195,7 @@ def parse_seams(design_md: str) -> list[Seam]:
     criterion invents disagreements, and a disagreement here costs a revision
     (DEV-440). A count mismatch is reported once and plainly instead.
     """
-    body = _section(design_md, SEAMS_HEADING)
+    body = _UNMARKED_SEAM_RE.sub("- ", _section(design_md, SEAMS_HEADING))
     if not body.strip():
         return []
     seams: list[Seam] = []
@@ -994,13 +1013,17 @@ def _check_seam_imports(design_md: str, seams: list[Seam]) -> list[Finding]:
     if not rule_applies(design_md, RULE_SEAM_IMPORTS):
         return []
     body = _section(design_md, SEAMS_HEADING)
+    # Where the tests import from: only a repository with a `src/` directory
+    # has it on `sys.path`; elsewhere packages sit at the repository root.
+    root = ("the repository's `src/` directory is the package root on `sys.path`"
+            if _SRC_PATH_RE.search(design_md) else
+            "the repository root is on `sys.path`")
     if _SRC_IMPORT_RE.search(body):
         return [Finding(
             kind=KIND_SEAM_NO_IMPORT, criterion="",
             detail=("the Criterion Seams import through `src.`. There is no `src` "
-                    "package: in the test sandbox the repository's `src/` directory is "
-                    "the package root on `sys.path`. Import the code under test by its "
-                    "package name — `from <pkg>.<module> import <name>` — and never "
+                    f"package: in the test sandbox {root}. Import the code under test by "
+                    "its package name — `from <pkg>.<module> import <name>` — and never "
                     "through `src.`."))]
     if _IMPORT_RE.search(body):
         return []
@@ -1012,9 +1035,8 @@ def _check_seam_imports(design_md: str, seams: list[Seam]) -> list[Finding]:
                     detail=("the Criterion Seams call the code under test but never "
                             "import it. Quote the package-name import line as shared "
                             "setup above the seams — `from <pkg>.<module> import "
-                            "<name>`. In the test sandbox the repository's `src/` "
-                            "directory is the package root on `sys.path`; it is not a "
-                            "package, so never import through `src.`."))]
+                            f"<name>`. In the test sandbox {root}; never import "
+                            "through `src.`."))]
     return []
 
 
@@ -1042,6 +1064,39 @@ _CRITERION_LABEL_RE = re.compile(r"^\W*([A-Za-z]{0,3}\d+)[a-z]?\b")
 def _criterion_label(text: str) -> str:
     m = _CRITERION_LABEL_RE.match(text)
     return m.group(1).upper() if m else ""
+
+
+# Every label in a seam's text: `C1 (M1)` is about C1 and M1.
+_ANY_LABEL_RE = re.compile(r"(?<![\w.])([A-Za-z]{1,3}\d+)([a-z]?)(?!\w)")
+_LEADING_LABEL_RE = re.compile(r"^\W*([A-Za-z]{0,3}\d+)([a-z]?)\b")
+
+
+def _criteria_without_a_seam(criteria: list[str],
+                             seams: "list[Seam]") -> "list[str] | None":
+    """Labels of the *criteria* no seam names, or None when labels cannot tell.
+
+    What strands a criterion is having no seam. Having two is a test each, and
+    counting them sent back designs that covered everything (DEV-1118). A seam
+    `C6a` serves the criterion `C6`, and a seam `C6` serves `C6a`.
+    """
+    named: set[tuple[str, str]] = set()
+    for seam in seams:
+        first = _LEADING_LABEL_RE.match(seam.criterion)
+        if first is None and not is_suite_level(seam):
+            return None
+        named.update((n.upper(), letter) for n, letter in
+                     ([first.groups()] if first else []) + _ANY_LABEL_RE.findall(seam.criterion))
+    without = []
+    for text in criteria:
+        m = _LEADING_LABEL_RE.match(text)
+        if m is None:
+            return None
+        number, letter = m[1].upper(), m[2]
+        served = {(number, letter), (number, "")} if letter else {
+            n for n in named if n[0] == number}
+        if not served & named:
+            without.append(m[1] + letter)
+    return list(dict.fromkeys(without))
 
 
 def _suite_level_count(criteria: list[str], seams: "list[Seam]") -> int:
@@ -1124,7 +1179,13 @@ def check_design_testability(design_md: str) -> list[Finding]:
     # 60 split two criteria that way and was told "9 need a seam but 13 were
     # emitted" for a design with exactly one seam per criterion.
     seam_count = _criterion_count(real_seams)
-    if seam_count != needed and len(seams) != len(criteria):
+    without = _criteria_without_a_seam(seam_bearing, seams)
+    if without:
+        findings.append(Finding(
+            kind=KIND_COUNT_MISMATCH, criterion="",
+            detail=(f"{', '.join(without)} {'has' if len(without) == 1 else 'have'} "
+                    f"no seam. Add one for each; the others are complete in number.")))
+    elif without is None and seam_count != needed and len(seams) != len(criteria):
         detail = (f"{needed} acceptance criteria need a seam but "
                   f"{seam_count} were emitted. Emit exactly one seam per "
                   f"criterion, in checklist order.")
@@ -1430,6 +1491,52 @@ def check_design_completeness(design_md: str,
                 f"re-check every seam that mentions it."),
         ))
     return findings
+
+
+def seams_section(reply: str) -> str:
+    """The Criterion Seams section of *reply*, heading included, or ""."""
+    body = re.split(r"^<<<", _section(reply, SEAMS_HEADING), maxsplit=1,
+                    flags=re.MULTILINE)[0]
+    body = re.sub(r"\n```\s*$", "", body.rstrip())
+    return f"## {SEAMS_HEADING}\n{body.strip()}\n" if body.strip() else ""
+
+
+def with_seams_section(design_md: str, section: str) -> str:
+    """*design_md* with its Criterion Seams section replaced, or added at the end."""
+    old = _section(design_md, SEAMS_HEADING)
+    heading = re.search(r"^#{1,6}\s*" + re.escape(SEAMS_HEADING) + r"\s*$",
+                        design_md, re.MULTILINE | re.IGNORECASE)
+    if heading is None:
+        return design_md.rstrip() + "\n\n" + section
+    rest = design_md[heading.end() + len(old):]
+    return design_md[:heading.start()] + section + ("\n" + rest if rest.strip() else "")
+
+
+_API_GAP_RE = re.compile(r"^\W*API GAP:\s*(\S.*)$", re.MULTILINE)
+
+
+def api_gaps(reply: str) -> list[Finding]:
+    """What the architect says its own API cannot reach."""
+    return [Finding(kind=KIND_API_GAP, criterion="",
+                    detail=(f"you answered that no test can reach this: {gap.strip()} "
+                            "Change the API so that one can."))
+            for gap in _API_GAP_RE.findall(reply)]
+
+
+def seams_section_request(findings: list[Finding]) -> str:
+    """Ask for the section alone, in the conversation that wrote the design."""
+    listed = "\n".join(
+        f"{i}. {f'{f.criterion}: ' if f.criterion else ''}{f.detail}"
+        for i, f in enumerate(findings, 1))
+    return (
+        f"The design is kept as it is. Only its `## {SEAMS_HEADING}` section has to "
+        f"be written again, because a check found:\n\n{listed}\n\n"
+        f"Reply with the complete corrected `## {SEAMS_HEADING}` section and nothing "
+        "else: no other section, no delimiters, no explanation. Keep the entries that "
+        "are right as they are. Use only calls the design above declares.\n\n"
+        "If a criterion cannot be reached by any call in the design, do not invent one. "
+        "Write a line `API GAP: <criterion>: <what is missing>` under the section, and "
+        "the whole design will be revised.\n")
 
 
 def format_findings(findings: list[Finding]) -> str:

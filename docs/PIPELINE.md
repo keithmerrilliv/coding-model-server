@@ -500,7 +500,7 @@ table to read first when a run ends somewhere surprising.
 | Budget | Default | Env var | What it bounds |
 |---|---|---|---|
 | `MAX_RETRIES` | 5 | `AUTONOMOUS_MAX_RETRIES` | Per-task *charged* attempts — verdicts only (section 6). Shared by human rejections and automated rotations; no-verdicts and crash recovery have their own counters. |
-| Testability rounds | 2 | `AUTONOMOUS_TESTABILITY_CHECK_MAX_ROUNDS` | Architect revisions the testability check may force. |
+| Testability rounds | 2 | `AUTONOMOUS_TESTABILITY_CHECK_MAX_ROUNDS` | Whole new designs the testability check may force. When only the form of the Criterion Seams section is wrong it forces none: one call asks for that section again, uncharged, and what is left goes onto the gate. |
 | Design review revisions | 1 | `AUTONOMOUS_DESIGN_REVIEW_MAX_REVISIONS` | Automated design-review rejections. |
 | Plan validation rounds | 2 | `AUTONOMOUS_PLAN_VALIDATION_MAX_ROUNDS` | Automatic replans before the spec fails. |
 | Upstream-routing threshold | 1 | `AUTONOMOUS_BUILD_FAILURE_ARCHITECT_THRESHOLD` | Consecutive identical diagnostics before the design is blamed. |

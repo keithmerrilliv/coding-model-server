@@ -65,8 +65,13 @@ def test_sub_seams_count_as_one_criterion():
     assert T.KIND_COUNT_MISMATCH not in _kinds(md)
 
 
-def test_a_duplicated_plain_label_still_counts_twice():
+def test_two_seams_for_one_criterion_are_two_tests():
     md = _design(f"C1 {_S}\n- C1 {_S}\n- C2 {_S}", checklist=_TWO)
+    assert T.KIND_COUNT_MISMATCH not in _kinds(md)
+
+
+def test_two_seams_for_one_criterion_do_not_hide_a_missing_one():
+    md = _design(f"C1 {_S}\n- C1 {_S}", checklist=_TWO)
     assert T.KIND_COUNT_MISMATCH in _kinds(md)
 
 

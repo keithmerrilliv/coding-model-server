@@ -79,6 +79,48 @@ def _testability_rounds_used(db: Database, spec_id: str) -> int:
         what="revision cap")
 
 
+def _seams_section_turn(db: Database, spec: Spec, task, convo: "list[dict]",
+                        reply: str, design_md: str, findings: list, check,
+                        *, agent: "str | None", max_tokens: int,
+                        ) -> "tuple[str, list]":
+    """Ask for the Criterion Seams section again; the design with it and what is
+    still found, or both as they came when the answer is no better (DEV-1118).
+
+    One call in the conversation that wrote the design, so the model has the
+    spec, the files and its own reasoning in front of it, and writes a tenth of
+    the text. The rest of the design cannot change.
+    """
+    meta: dict = {}
+    ask = design_testability.seams_section_request(findings)
+    try:
+        answer = _strip_thinking(_http.call_agent(
+            "architect",
+            [*convo, {"role": "assistant", "content": _strip_thinking(reply)},
+             {"role": "user", "content": ask}],
+            meta=meta, agent=agent, max_tokens=max_tokens))
+        section = design_testability.seams_section(answer)
+        fixed = (design_testability.with_seams_section(design_md, section)
+                 if section else design_md)
+        left = check(fixed) + design_testability.api_gaps(answer)
+    except Exception as exc:
+        # The design is usable without this call; the gate gets the findings.
+        logger.warning("spec %s: asking for the seams section again failed: %s",
+                       spec.id, exc)
+        return design_md, findings
+    gap = any(f.kind == design_testability.KIND_API_GAP for f in left)
+    better = gap or len(left) < len(findings)
+    db.record_event(EventKind.AGENT_RAN, spec_id=spec.id, task_id=task.id,
+                    payload={"role": "seams_section",
+                             "findings_before": len(findings),
+                             "findings_after": len(left), "kept": better,
+                             "kinds_after": sorted({f.kind for f in left}),
+                             **agent_event_fields(meta)})
+    logger.info("spec %s: seams section written again — %d finding(s) before, "
+                "%d after%s", spec.id, len(findings), len(left),
+                "" if better else "; keeping the first version")
+    return (fixed, left) if better else (design_md, findings)
+
+
 def _run_architect(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa: C901
     spec_md = (spec_dir / spec.source_md_path).read_text()
     # On a re-run (a human design rejection, or a design-review rejection #3),
@@ -417,23 +459,26 @@ def _run_architect(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa: C
     findings = []
     checked = False  # DEV-1120: the check ran to the end, findings or not
     if settings.TESTABILITY_CHECK_ENABLED:
-        try:
+        # DEV-722: the served content is what makes the mutability check
+        # possible — the type's declaration is read from the real file
+        # rather than guessed. `view` holds exactly what the roles saw.
+        served_for_check = {**dict(view.reference_files),
+                            **dict(view.existing_files)}
+
+        def check(design_md: str) -> list:
             # DEV-509 runs alongside DEV-481's check: same gate, same budget,
             # same feedback file. Completeness first — a design missing a type
             # declaration strands its seams too, and naming the root cause
             # beats reporting the symptom.
-            # DEV-722: the served content is what makes the mutability check
-            # possible — the type's declaration is read from the real file
-            # rather than guessed. `view` holds exactly what the roles saw.
-            served_for_check = {**dict(view.reference_files),
-                                **dict(view.existing_files)}
-            findings = (
+            return (
                 design_testability.check_design_completeness(
-                    result.design_md, served_for_check)
-                + design_testability.check_design_testability(result.design_md)
+                    design_md, served_for_check)
+                + design_testability.check_design_testability(design_md)
                 + design_testability.check_declared_mutability(
-                    result.design_md, served_for_check)
-            )
+                    design_md, served_for_check))
+
+        try:
+            findings = check(result.design_md)
             checked = True
         except Exception as exc:
             # Regex-heavy parsing of LLM prose. A crash here must not cost a
@@ -442,6 +487,19 @@ def _run_architect(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa: C
             logger.warning("spec %s: testability check raised (%s) — "
                            "proceeding without it", spec.id, exc)
             findings = []
+
+    # DEV-1118: when only the seams section is badly written, only that section
+    # is written again. A finding about the design itself needs a new design,
+    # which brings a new section with it.
+    if findings and all(f.kind in design_testability.FORM_KINDS for f in findings):
+        design_md, findings = _seams_section_turn(
+            db, spec, task, convo, raw, result.design_md, findings, check,
+            agent=architect_agent, max_tokens=arch_max_tokens)
+        if design_md != result.design_md:
+            result.design_md = design_md
+            ledger.write("design.md", design_md, role="architect",
+                         kind=ArtifactKind.DESIGN, task_id=task.id,
+                         retry=task.retry_count)
 
     testability_note = ""
     if checked and not findings:
@@ -459,7 +517,9 @@ def _run_architect(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa: C
     if findings:
         kinds = sorted({f.kind for f in findings})
         rounds_used = _testability_rounds_used(db, spec.id)
-        may_revise = rounds_used < settings.TESTABILITY_CHECK_MAX_ROUNDS
+        form_only = all(f.kind in design_testability.FORM_KINDS for f in findings)
+        may_revise = (not form_only
+                      and rounds_used < settings.TESTABILITY_CHECK_MAX_ROUNDS)
         db.record_event(EventKind.AGENT_RAN, spec_id=spec.id, task_id=task.id,
                         payload={"role": "testability_check",
                                  "model_call": False,
@@ -498,23 +558,27 @@ def _run_architect(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa: C
                 f"round {rounds_used + 1}/"
                 f"{settings.TESTABILITY_CHECK_MAX_ROUNDS}")
             return
-        # Revision budget spent. The findings are still true, and the human
-        # about to read this design is the only one left who can act on them —
-        # so they go ON the gate rather than into a log line nobody opens.
+        # No revision left, or none worth a new design. The findings are still
+        # true, and the human about to read this design is the only one left who
+        # can act on them — so they go ON the gate rather than into a log line
+        # nobody opens.
+        why = ("They are about how the Criterion Seams section is written. The "
+               "architect was asked for that section once more and these are left"
+               if form_only else
+               f"The check's revision budget "
+               f"({settings.TESTABILITY_CHECK_MAX_ROUNDS} rounds) is spent")
         logger.warning(
-            "spec %s: testability check found %d finding(s) %s but its "
-            "revision budget is spent (%d/%d) — carrying them to the gate "
-            "instead of silently approving an unchecked design",
-            spec.id, len(findings), kinds, rounds_used,
-            settings.TESTABILITY_CHECK_MAX_ROUNDS)
+            "spec %s: testability check found %d finding(s) %s and sends nothing "
+            "back (%s) — carrying them to the gate instead of silently approving "
+            "an unchecked design", spec.id, len(findings), kinds,
+            "form only" if form_only else
+            f"{rounds_used}/{settings.TESTABILITY_CHECK_MAX_ROUNDS} rounds used")
         testability_note = (
             f"\n\n---\n\n"
             f"## ⚠ Automated testability check: {len(findings)} unresolved "
             f"finding(s)\n\n"
-            f"The check's revision budget "
-            f"({settings.TESTABILITY_CHECK_MAX_ROUNDS} rounds) is spent, so "
-            f"the architect was NOT sent back to fix these. They are still "
-            f"present in the design below.\n\n"
+            f"{why}, so the architect was NOT sent back to fix these. They are "
+            f"still present in the design below.\n\n"
             f"{design_testability.format_findings(findings)}\n"
         )
 

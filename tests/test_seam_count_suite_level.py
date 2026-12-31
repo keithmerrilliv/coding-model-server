@@ -48,7 +48,7 @@ def test_a_criterion_marked_on_both_sides_is_exempted_once():
     md = _design(["C1 — a", "C2 — b", "C3 — suite-level property"],
                  [f"C1 | {_SEAM}", "C3 suite-level (no seam)"])
     details = _mismatch(md)
-    assert details and details[0].startswith("2 acceptance criteria need a seam but 1")
+    assert details and details[0].startswith("C2 has no seam")
 
 
 def test_a_criterion_neither_marked_nor_seamed_still_fires():
@@ -56,7 +56,7 @@ def test_a_criterion_neither_marked_nor_seamed_still_fires():
     md = _design([f"C{i} — criterion {i}" for i in range(1, 8)],
                  [f"C{i} | {_SEAM}" for i in range(1, 6)] + ["C7 suite-level (no seam)"])
     details = _mismatch(md)
-    assert details and details[0].startswith("6 acceptance criteria need a seam but 5")
+    assert details and details[0].startswith("C6 has no seam")
 
 
 def test_a_checklist_marker_alone_still_exempts():

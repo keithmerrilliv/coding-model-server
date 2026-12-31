@@ -105,7 +105,7 @@ def _run_architect(db, spec, task, spec_dir, findings):
 def test_findings_with_budget_left_still_revise(db, spec_task):
     """The original behaviour is untouched while rounds remain."""
     spec, task, spec_dir = spec_task
-    _run_architect(db, spec, task, spec_dir, [_finding()])
+    _run_architect(db, spec, task, spec_dir, [_finding("missing_equatable")])
 
     assert db.get_task(task.id).status is TaskStatus.PENDING
     assert db.get_task(task.id).retry_count == task.retry_count + 1
@@ -180,7 +180,7 @@ def test_the_check_still_runs_after_a_human_rejection(db, spec_task):
     task = db.get_task(task.id)
     assert task.retry_count > executor.TESTABILITY_CHECK_MAX_ROUNDS
 
-    _run_architect(db, spec, task, spec_dir, [_finding()])
+    _run_architect(db, spec, task, spec_dir, [_finding("missing_equatable")])
 
     # budget is its own counter, so it still has rounds and revises
     assert db.get_task(task.id).status is TaskStatus.PENDING
