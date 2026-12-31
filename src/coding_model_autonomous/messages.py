@@ -34,6 +34,13 @@ from .apply_edits import describe_duplicated_regions
 
 logger = logging.getLogger("orchestrator.executor")
 
+# Paths that carry tests, across the frameworks this pipeline dispatches:
+# a tests/ or Tests/ directory component, pytest's test_*.py, Swift's
+# *Tests.swift, and the JS *.test.* / *.spec.* conventions.
+TEST_PATH_RE = re.compile(
+    r"(^|/)[Tt]ests?/|(^|/)test_[^/]+\.py$|[Tt]ests\.swift$|\.(test|spec)\.[jt]sx?$"
+)
+
 
 def whole_file_emission_tokens(files: "list[tuple[str, str]]") -> int:
     """Output tokens needed to re-emit *files* whole, conservatively.
@@ -1316,6 +1323,46 @@ def reviewer_change_summary(code_files: list[tuple[str, str]],
     return head + tests_line + ("\n" + "\n".join(diffs) if diffs else "")
 
 
+def _files_with_tests(code_files: list[tuple[str, str]]) -> list[str]:
+    """The files that declare tests: a conftest.py or a fixture beside them
+    does not leave the reviewer nothing to write."""
+    def tests_in(path: str, content: str) -> int:
+        pack = languages.pack_for_path(path)
+        return pack.count_tests(content) if pack else 0
+
+    return [p for p, content in code_files
+            if TEST_PATH_RE.search(p) and tests_in(p, content)]
+
+
+def _reviewer_task(written_tests: list[str]) -> str:
+    """What the reviewer is asked for, last in its prompt.
+
+    Asked for test files whether or not the attempt had them, it typed the
+    implementer's out again: in 27 of 38 December calls the copy was
+    byte-identical and thrown away (DEV-1119)."""
+    if not written_tests:
+        return (
+            "Your task: write test files and review the implementation. "
+            "Output <<<FILE: test_*.py>>>…<<<END_FILE>>> blocks for test files, "
+            "then a <<<REVIEW>>>…<<<END_REVIEW>>> block with your verdict.")
+    names = "\n".join(f"- `{p}`" for p in written_tests)
+    return (
+        "The implementation already comes with these test files, shown above:\n\n"
+        f"{names}\n\n"
+        "They are kept and run exactly as they are. Do not write them out "
+        "again, changed or unchanged. This takes the place of \"Test files "
+        "first\" in your instructions. If one of these tests is wrong or "
+        "proves nothing, report it as an issue.\n\n"
+        "Your task: review the implementation, and check that these tests "
+        "exercise every acceptance criterion. If one is not exercised, add a "
+        "<<<FILE: ...>>>…<<<END_FILE>>> block for a NEW test file beside them, "
+        "under a new name, holding only the missing tests. If every one is, "
+        "write no test file and put \"No new test files\" under Test Files "
+        "Written. Then output a <<<REVIEW>>>…<<<END_REVIEW>>> block with your "
+        "verdict; its Verdict Evidence cites the tests listed here like any "
+        "others.")
+
+
 def build_reviewer_message(
     spec_md: str,
     design_md: str,
@@ -1403,9 +1450,7 @@ def build_reviewer_message(
             + retry_block
             + f"\n\n---\n\n"
             f"Test framework: {test_framework}\n\n"
-            "Your task: write test files and review the implementation. "
-            "Output <<<FILE: test_*.py>>>…<<<END_FILE>>> blocks for test files, "
-            "then a <<<REVIEW>>>…<<<END_REVIEW>>> block with your verdict."
+            + _reviewer_task(_files_with_tests(code_files))
         )},
     ]
 

@@ -881,9 +881,11 @@ class ArtifactLedger:
     @staticmethod
     def outcomes_block(outcomes: Iterable[WriteOutcome], heading: str) -> str:
         """Markdown for a gate prompt: every rename and refusal, one line each.
-        Empty when nothing was renamed or refused."""
+        Empty when nothing was renamed or refused, and for a refused copy of
+        what was already there: it changed nothing, and a warning that is
+        nearly always harmless stops being read (DEV-1119). The event keeps it."""
         lines = [o.describe() for o in outcomes
-                 if o.action in (ACTION_RENAMED, *REFUSALS)]
+                 if o.action in (ACTION_RENAMED, *REFUSALS) and not o.identical]
         if not lines:
             return ""
         return ("\n\n⚠ **" + heading + "** (DEV-642 artifact ledger):\n\n"
