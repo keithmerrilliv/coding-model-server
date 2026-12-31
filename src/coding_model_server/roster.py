@@ -743,7 +743,8 @@ _DENSE_GEMMA4 = _create_model_config(
 # is the lower of the two it recommends for code. Version 1.0 failed with 502s
 # when it wrote our markers as tool calls (DEV-727, DEV-747). The 1.5 template
 # breaks up control sequences in the prompt; three production prompts parsed.
-# The DFlash draft file is not wired: llama.cpp has open crashes with it.
+# The DFlash draft file is used on the R9700 only (end of this file): llama.cpp
+# has open crash reports with it on CUDA.
 _DENSE_GLIMMER = _create_model_config(
     'MODEL_PATH_GLIMMER15',
     f'{_MODELS_ROOT}/unsloth/Muse-Glimmer-1.5-30B-GGUF/Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf',
@@ -1043,15 +1044,49 @@ AGENT_ALIASES: dict[str, str] = {}
 # CPU and no expert cache: Vulkan holds no single buffer of 4 GiB, which caps
 # that cache at about 11.5 GiB, and the largest that loads read a long prompt
 # at 254 tok/s and decoded at 15.9 / 14.0.
+#
+# Speculative decoding (DEV-1214), on five real coder prompts (seven for Muse
+# Glimmer, two of them reviews), at production sampling. Decode tok/s without,
+# with the publisher's draft model, and with text reuse (ngram-mod) on top:
+#   implementer          55    90    103    (draft-mtp, 3 tokens ahead)
+#   glimmer_implementer  35    76     85    (draft-dflash2, 4 tokens ahead)
+# Looking further ahead was slower for both. It costs 2.4 and 4.9 GiB, and 6%
+# and 2% of prefill. ornith has no draft model.
+#
+# The larger windows of `implementer` have less room, and a card that overflows
+# does not fail: it spills into system memory and slows down. Most memory used on
+# an uncached prompt that fills the window, MiB, and prefill tok/s:
+#   128K, 108K tokens   none 27,319 / 3,092   built-in head 29,357 / 2,824
+#                       draft model 31,585 / 2,825
+#   192K, 164K tokens   none 30,692 / 3,000   draft model 32,490 + 5 GiB / 1,198
+# So 128K uses the MTP head inside the model file, and 192K uses none.
 _REVIEWER_ARGS_WITHOUT_CACHE = ['--jinja', '--reasoning-format', 'none']
+
+
+def _with_draft(config, kind, path, ahead):
+    """*config*'s arguments plus speculative decoding; *path* is the draft
+    model, or None for the head inside the model's own file."""
+    draft = ['--spec-draft-model', path, '-ngld', '99'] if path else []
+    return [*config['server_extra_args'], '--spec-type', f'{kind},ngram-mod', *draft,
+            '--spec-draft-n-max', str(ahead)]
+
+
+_QWEN4_ARGS_WITH_DRAFT = _with_draft(_MOE_QWEN4, 'draft-mtp', os.getenv(
+    'MODEL_PATH_QWEN4_MTP',
+    f'{_MODELS_ROOT}/unsloth/Qwen4-35B-A3B-GGUF/MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf'), 3)
+_GLIMMER_ARGS_WITH_DRAFT = _with_draft(_DENSE_GLIMMER, 'draft-dflash2', os.getenv(
+    'MODEL_PATH_GLIMMER15_DFLASH',
+    f'{_MODELS_ROOT}/unsloth/Muse-Glimmer-1.5-30B-GGUF/dflash/dflash-Muse-Glimmer-1.5-30B-Q8_0.gguf'), 4)
+
 _FOR_R9700 = (
-    (_MOE_QWEN4, {'n_cpu_moe': 0}),
-    (_MOE_QWEN4_128K, {'n_cpu_moe': 0}),
+    (_MOE_QWEN4, {'n_cpu_moe': 0, 'server_extra_args': _QWEN4_ARGS_WITH_DRAFT}),
+    (_MOE_QWEN4_128K, {'n_cpu_moe': 0,
+                       'server_extra_args': _with_draft(_MOE_QWEN4_128K, 'draft-mtp', None, 3)}),
     (_MOE_QWEN4_192K, {'n_cpu_moe': 0}),
     (_MOE_ORNITH, {'n_cpu_moe': 0}),
     (_MOE_ORNITH_128K, {'n_cpu_moe': 0}),
     (_MOE_ORNITH_192K, {'n_cpu_moe': 0}),
-    (_DENSE_GLIMMER, {'n_cpu_ffn': 0}),
+    (_DENSE_GLIMMER, {'n_cpu_ffn': 0, 'server_extra_args': _GLIMMER_ARGS_WITH_DRAFT}),
     (_DENSE_27B, {'n_cpu_ffn': 0, 'type_k': 8, 'type_v': 8}),
     (_DENSE_27B_38, {'n_cpu_ffn': 0, 'type_k': 8, 'type_v': 8}),
     (_DENSE_27B_38_160K, {'n_cpu_ffn': 0, 'type_k': 8, 'type_v': 8}),

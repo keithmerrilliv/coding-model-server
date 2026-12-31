@@ -52,6 +52,27 @@ def test_the_r9700_holds_the_whole_model(args, agent):
         assert _value(new, flag) == _value(old, flag)
 
 
+@pytest.mark.parametrize("agent,kind,ahead", [
+    ("implementer", "draft-mtp", "3"), ("implementer_128k", "draft-mtp", "3"),
+    ("glimmer_implementer", "draft-dflash2", "4"), ("glimmer_reviewer", "draft-dflash2", "4"),
+])
+def test_the_coders_guess_ahead_on_the_r9700_only(args, agent, kind, ahead):
+    """DEV-1214. The other arguments of the model stay as they were."""
+    old, new = args["rtx5080"][agent], args["r9700"][agent]
+    assert "--spec-type" not in old
+    assert _value(new, "--spec-type") == f"{kind},ngram-mod"
+    assert _value(new, "--spec-draft-n-max") == ahead
+    # At 128K the draft model leaves too little room; the model's own head is used.
+    assert ("--spec-draft-model" in new) == (agent != "implementer_128k")
+    assert ("-ngld" in new) == ("--spec-draft-model" in new)
+    assert new.count("--jinja") == 1
+    assert _value(new, "--reasoning-format") == _value(old, "--reasoning-format")
+
+
+def test_the_largest_window_has_no_room_for_it(args):
+    assert "--spec-type" not in args["r9700"]["implementer_192k"]
+
+
 def test_the_reviewer_keeps_part_of_its_experts_on_the_cpu(args):
     new = args["r9700"]["deep_reviewer"]
     assert _value(new, "--n-cpu-moe") == "36"
