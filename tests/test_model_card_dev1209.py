@@ -61,10 +61,8 @@ def test_the_coders_guess_ahead_on_the_r9700_only(args, agent, kind, ahead):
     old, new = args["rtx5080"][agent], args["r9700"][agent]
     assert "--spec-type" not in old
     assert _value(new, "--spec-type") == f"{kind},ngram-mod"
-    assert _value(new, "--spec-draft-n-max") == ahead
-    # At 128K the draft model leaves too little room; the model's own head is used.
-    assert ("--spec-draft-model" in new) == (agent != "implementer_128k")
-    assert ("-ngld" in new) == ("--spec-draft-model" in new)
+    assert _value(new, "--spec-draft-n-max") == ahead and _value(new, "-ngld") == "99"
+    assert _value(new, "--spec-draft-model").endswith(".gguf")
     assert new.count("--jinja") == 1
     assert _value(new, "--reasoning-format") == _value(old, "--reasoning-format")
 

@@ -21,7 +21,7 @@ whatever `.env.example` happens to ship.
 | `CODING_MODEL_CHAT_MAX_INFLIGHT` | `5` | Concurrent in-flight chat requests allowed against the single llama-server child. |
 | `CODING_MODEL_ALLOW_EMPTY_COMPLETIONS` | *(unset)* | Set to `1` to restore the pre-DEV-617 behavior: a completion that spent tokens but has no visible content (reasoning-only response) returns an empty 200 instead of a distinguishable 502. |
 | `CODING_MODEL_INTERNAL_HOST` | `127.0.0.1` | Host the orchestrator's internal calls bind to. Loopback by design. |
-| `MODEL_CARD` | `rtx5080` | The graphics card the model settings are for: `rtx5080` (16 GB, CUDA) or `r9700` (32 GB, Vulkan). It replaces the settings listed at the end of `roster.py`; the `llama-server` in `tools/` must be a build for the same card. |
+| `MODEL_CARD` | `rtx5080` | The graphics card the model settings are for: `rtx5080` (16 GB, CUDA) or `r9700` (32 GB, Vulkan). It replaces the settings listed at the end of `roster.py`, and with `r9700` models see that card only; the `llama-server` in `tools/` must be a build for the same card. |
 | `LLAMA_SERVER_REQUEST_TIMEOUT` | `2700` | Max seconds for a single llama-server inference call. Must be ≥ the longest `AUTONOMOUS_*_TIMEOUT` so the inner request doesn't fail before the outer role budget. |
 | `ALLOW_REMOTE_EXEC_YOLO` | *(unset)* | Defense-in-depth: even in `PERMISSION_MODE=yolo`, `<<<REMOTE_EXEC>>>` shell commands still prompt unless this is set to `1`. Two opt-ins must compromise (yolo flag + this env) before LLM-emitted shell runs silently. |
 | `EXTRA_AUTO_APPROVE_COMMANDS` | *(unset)* | CSV of extra base commands eligible for silent execution, for build tooling the built-in allow-list doesn't cover. See [Shell auto-approval](#shell-auto-approval). |

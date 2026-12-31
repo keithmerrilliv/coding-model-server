@@ -1059,15 +1059,17 @@ AGENT_ALIASES: dict[str, str] = {}
 #   128K, 108K tokens   none 27,319 / 3,092   built-in head 29,357 / 2,824
 #                       draft model 31,585 / 2,825
 #   192K, 164K tokens   none 30,692 / 3,000   draft model 32,490 + 5 GiB / 1,198
-# So 128K uses the MTP head inside the model file, and 192K uses none.
+# The floor is about 500 MiB free of the card's 32,624, the desktop's share
+# counted as used (Keith, 2026-12-31: the desktop is on the processor's own
+# graphics, so the 1,400 MiB kept free on the 5080 is not needed here). So 128K
+# keeps the draft model, and 192K uses none.
 _REVIEWER_ARGS_WITHOUT_CACHE = ['--jinja', '--reasoning-format', 'none']
 
 
 def _with_draft(config, kind, path, ahead):
-    """*config*'s arguments plus speculative decoding; *path* is the draft
-    model, or None for the head inside the model's own file."""
-    draft = ['--spec-draft-model', path, '-ngld', '99'] if path else []
-    return [*config['server_extra_args'], '--spec-type', f'{kind},ngram-mod', *draft,
+    """*config*'s arguments plus speculative decoding with the draft model at *path*."""
+    return [*config['server_extra_args'], '--spec-type', f'{kind},ngram-mod',
+            '--spec-draft-model', path, '-ngld', '99',
             '--spec-draft-n-max', str(ahead)]
 
 
@@ -1080,8 +1082,7 @@ _GLIMMER_ARGS_WITH_DRAFT = _with_draft(_DENSE_GLIMMER, 'draft-dflash2', os.geten
 
 _FOR_R9700 = (
     (_MOE_QWEN4, {'n_cpu_moe': 0, 'server_extra_args': _QWEN4_ARGS_WITH_DRAFT}),
-    (_MOE_QWEN4_128K, {'n_cpu_moe': 0,
-                       'server_extra_args': _with_draft(_MOE_QWEN4_128K, 'draft-mtp', None, 3)}),
+    (_MOE_QWEN4_128K, {'n_cpu_moe': 0, 'server_extra_args': _QWEN4_ARGS_WITH_DRAFT}),
     (_MOE_QWEN4_192K, {'n_cpu_moe': 0}),
     (_MOE_ORNITH, {'n_cpu_moe': 0}),
     (_MOE_ORNITH_128K, {'n_cpu_moe': 0}),
@@ -1096,7 +1097,16 @@ _FOR_R9700 = (
 )
 
 MODEL_CARD = os.getenv('MODEL_CARD', 'rtx5080')
+
+# Added to llama-server's environment. llama.cpp spreads a model over every card
+# it finds, and a card's number changes with what else is fitted, so the driver
+# is told to show it one card, by PCI ID ("!" hides the others). With that card
+# missing it would show them all, so llama_server refuses to start a model then.
+CARD_PCI_ID: str | None = None
+CARD_ENV: dict[str, str] = {}
 if MODEL_CARD == 'r9700':
+    CARD_PCI_ID = '1002:7551'
+    CARD_ENV['MESA_VK_DEVICE_SELECT'] = f'{CARD_PCI_ID}!'
     # In place: agents that share a config share one llama-server process, and
     # that is decided by the config being the same object.
     for _config, _changes in _FOR_R9700:
