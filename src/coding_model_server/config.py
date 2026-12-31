@@ -56,6 +56,9 @@ class Config:
     _DENSE_27B = _roster._DENSE_27B
     AGENTS = _roster.AGENTS
     AGENT_ALIASES = _roster.AGENT_ALIASES
+    MODEL_CARD = _roster.MODEL_CARD
+    CARD_PCI_ID = _roster.CARD_PCI_ID
+    CARD_ENV = _roster.CARD_ENV
 
     @classmethod
     def resolve_agent(cls, name):

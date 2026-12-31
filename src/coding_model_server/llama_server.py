@@ -21,6 +21,7 @@ import requests as http_requests
 from requests.adapters import HTTPAdapter
 from fastapi import HTTPException
 
+from coding_model_server import amdgpu
 from coding_model_server import nvml as gpu_nvml
 from coding_model_server.config import Config
 
@@ -414,9 +415,14 @@ class LlamaServerManager:
         if not os.path.isfile(binary):
             raise FileNotFoundError(f"llama-server binary not found: {binary}")
 
+        if Config.CARD_PCI_ID and not amdgpu.is_fitted(Config.CARD_PCI_ID):
+            raise RuntimeError(
+                f"MODEL_CARD={Config.MODEL_CARD}, but no such card is fitted. Set "
+                "MODEL_CARD for the card in this machine, and install the "
+                "llama-server built for it (scripts/install_llama_server.sh).")
         cmd = self._build_server_args(binary, model_config)
 
-        env = os.environ.copy()
+        env = {**os.environ, **Config.CARD_ENV}
         env['LD_LIBRARY_PATH'] = tools_dir + ':' + env.get('LD_LIBRARY_PATH', '')
 
         # Mark "starting" before we Popen so concurrent snapshots see the
