@@ -634,6 +634,7 @@ def _pre_gate_build_check(db: Database, spec: Spec, task, spec_dir: Path,
                 "this is a runtime defect, not a build failure",
                 spec.id, _diagnostics.detect_test_process_crash(build_output))
         elif (build_passed is False and build_reason is None
+                and not _diagnostics.detect_hung_test(build_output)
                 and not _diagnostics.observed_a_test_run(build_output, fw)):
             logger.warning(
                 "spec %s: pre-gate build check is inconclusive — no test "

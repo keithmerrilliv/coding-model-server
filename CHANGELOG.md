@@ -6,6 +6,7 @@
 
 ### Shipped
 
+- [DEV-1207](https://keith-merrill4.atlassian.net/browse/DEV-1207): a Swift test that never ends counts as a failed attempt, and the retry is told which test and line it was stuck on. The time limit used to read as a fault of the Mac's test VM, so the same code was run again, 20 minutes a time. Shortly before the limit the Mac runner now records what the app is doing. A run that stops for any other reason is still put down and tried again.
 - [DEV-1208](https://keith-merrill4.atlassian.net/browse/DEV-1208): Muse Glimmer 1.5 30B (Meta) and Nemotron Cascade 3 30B-A3B (NVIDIA) join as eval-only arms, each as reviewer, implementer and architect (`glimmer_*`, `cascade_*`). The pipeline uses Muse Glimmer for retries and reviews (below); nothing names Cascade.
 - [DEV-1208](https://keith-merrill4.atlassian.net/browse/DEV-1208): a `### path` header joined to the end of a sentence is read as a header when it names an existing file and an edit follows it. Muse Glimmer 1.5 opens with a short note in a message of its own, and llama.cpp puts its answer straight after that with no line break, so the first file's edits were lost.
 - [DEV-1119](https://keith-merrill4.atlassian.net/browse/DEV-1119): when an attempt comes with its own tests, the reviewer is told which files they are and asked only for tests that are missing. It used to be asked for test files every time, and typed the same ones out again. A refused copy that was identical no longer raises a warning at the gate.

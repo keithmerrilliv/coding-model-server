@@ -30,6 +30,7 @@ download.
 from __future__ import annotations
 
 import logging
+import re
 import shlex
 import shutil
 import subprocess
@@ -120,6 +121,48 @@ def _transport_failed(result: "subprocess.CompletedProcess") -> bool:
         return False
     tail = _last_line(result.stderr or "").lower()
     return any(marker in tail for marker in _TART_TRANSPORT_MARKERS)
+
+
+# A test that never ends leaves nothing in xcodebuild's output, not even its
+# name (DEV-1207). So shortly before the time runs out, `sample` records what
+# each process that hosts tests is doing; the frames with a source line inside
+# a test bundle name the test and the line it is stuck on. It has to look
+# before the limit: the timeout ends xcodebuild and the app goes with it.
+HANG_PROBE_BEFORE_S = 20
+TESTS_HUNG_MARKER = "[tests hung]"
+_HANG_PROBE_SCRIPT = (
+    "ps -axo pid=,comm= | awk '/\\/dd\\/Build\\/Products\\/|\\/usr\\/bin\\/xctest$"
+    "|\\/CoreSimulator\\/Devices\\/.*[.]app\\// {print $1}' | head -4 | "
+    "while read p; do sample $p 2 -file /dev/stdout 2>/dev/null; done")
+_TEST_IMAGE_RE = re.compile(r"/([^/\s]+)\.xctest/")
+_SAMPLE_FRAME_RE = re.compile(
+    r"^[\s+!:|]*\d+\s+(?P<func>\S.*?)\s+\(in (?P<image>[^)]+)\).*\]\s+"
+    r"(?P<at>\S+\.swift:[1-9]\d*)\s*$", re.MULTILINE)
+
+
+def _stuck_in(sample: str) -> "list[str]":
+    """"test at File.swift:12" for each frame of *sample* inside a test bundle."""
+    bundles = set(_TEST_IMAGE_RE.findall(sample))
+    return list(dict.fromkeys(
+        f"{m['func']} at {m['at']}" for m in _SAMPLE_FRAME_RE.finditer(sample)
+        if m["image"] in bundles))[:5]
+
+
+def _describe_hang(name: str) -> str:
+    """What the guest's tests are stuck in, as lines for the output; "" if unknown."""
+    try:
+        seen = subprocess.run(_guest_exec(name, _HANG_PROBE_SCRIPT),
+                              capture_output=True, text=True,
+                              timeout=HANG_PROBE_BEFORE_S)
+    except (subprocess.TimeoutExpired, OSError) as e:
+        logger.warning("could not look at the hanging tests: %s", e)
+        return ""
+    stuck = _stuck_in(seen.stdout or "")
+    if not stuck:
+        return ""
+    return (f"{TESTS_HUNG_MARKER} the build finished and a test was still "
+            "running when the time ran out:\n"
+            + "".join(f"  {s}\n" for s in stuck))
 
 
 def _package_cache_dir() -> "Path | None":
@@ -490,6 +533,11 @@ def run_tests_in_vm(worktree: Path, resolve_cmd: "list[str] | None",
                 "verdict on the code under test (DEV-752): warm the SwiftPM "
                 "cache, or raise the framework timeout.\n")
         t_test = time.monotonic()
+        hang: "list[str]" = []
+        probe = threading.Timer(max(0.0, remaining - HANG_PROBE_BEFORE_S),
+                                lambda: hang.append(_describe_hang(name)))
+        probe.daemon = True
+        probe.start()
         try:
             tr = subprocess.run(
                 _guest_exec(name, _guest_sh(cmd, GUEST_WORKTREE)),
@@ -497,9 +545,13 @@ def run_tests_in_vm(worktree: Path, resolve_cmd: "list[str] | None",
         except subprocess.TimeoutExpired as e:
             def _text(x: "bytes | str | None") -> str:
                 return x.decode() if isinstance(x, bytes) else (x or "")
+            probe.join(timeout=HANG_PROBE_BEFORE_S)
             return None, (_report() + resolve_output +
                           f"Tests timed out after {timeout}s\n"
+                          f"{''.join(hang)}"
                           f"{_text(e.stdout)}\n{_text(e.stderr)}")
+        finally:
+            probe.cancel()
         # tart passes the command's exit status through, so tart's OWN failure
         # (the VM or its agent gone mid-run) would otherwise masquerade as a
         # test fail. It is told apart by what tart says.

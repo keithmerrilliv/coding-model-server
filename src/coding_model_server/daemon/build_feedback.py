@@ -68,6 +68,20 @@ def _build_warning_feedback(warnings: "list[_diagnostics.BuildWarning]") -> str:
     )
 
 
+def _hung_test_feedback(stuck: "list[str]") -> str:
+    """Tell the implementer which test never ended and where (DEV-1207)."""
+    listed = "\n".join(f"- `{s}`" for s in stuck)
+    return (
+        "## A test never ends\n\n"
+        "The code compiled and the tests started, but one was still running when "
+        "the time limit was reached, so the whole run was stopped. This is where "
+        f"it was:\n\n{listed}\n\n"
+        "Find why that place is never left, in the test or in the code it calls. "
+        "The usual causes are a loop whose condition its own body keeps true, and "
+        "waiting for a signal or a callback that never comes. Give every wait in a "
+        "test a time limit.\n")
+
+
 def _persistent_diagnostics(db, spec_id: str, current_notes: str,
                             *, lookback: int) -> set:
     """Diagnostics present in this failure AND each of the previous *lookback*
