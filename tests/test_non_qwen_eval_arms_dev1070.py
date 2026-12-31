@@ -22,8 +22,9 @@ ARMS = {
     "glimmer": ("Muse-Glimmer-1.5-30B", "n_cpu_ffn"),
     "cascade": ("Nemotron-Labs-Cascade-3-30B-A3B", "n_cpu_moe"),
 }
-# Arms the pipeline does use, on their result: Muse Glimmer writes retries.
-PROMOTED = {"glimmer_implementer"}     # DEV-1211
+# Arms the pipeline does use, on their result: Muse Glimmer writes retries
+# (DEV-1211) and reviews (DEV-1208).
+PROMOTED = {"glimmer_implementer", "glimmer_reviewer"}
 ROLE_OF = {"reviewer": "deep_reviewer", "implementer": "implementer",
            "architect": "qwen38_architect"}
 
@@ -49,7 +50,7 @@ def test_the_three_arms_of_a_model_share_one_server_child(model):
 
 def test_the_pipeline_can_never_pick_an_arm():
     picked = (set(_IMPLEMENTER_ROTATION) | set(ALLOWED_IMPLEMENTER_AGENTS)
-              | set(TIER_TO_IMPLEMENTER.values())
+              | set(TIER_TO_IMPLEMENTER.values()) | {settings.REVIEWER_AGENT}
               | set(getattr(settings, "ARCHITECT_WINDOW_FALLBACKS", ()))
               | set(Config.AGENT_ALIASES) | set(Config.AGENT_ALIASES.values()))
     for model in ARMS:

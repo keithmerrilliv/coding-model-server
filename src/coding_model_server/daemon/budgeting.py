@@ -43,6 +43,12 @@ def _agent_model_config(agent: str, what: str) -> "dict | None":
         return None
 
 
+def _model_path(agent: str) -> "str | None":
+    """The model file *agent* is served from, or None when unknown."""
+    cfg = _agent_model_config(agent, "model file")
+    return cfg.get("path") if cfg else None
+
+
 def _agent_ctx_limit(agent: "str | None") -> "int | None":
     """Context window (n_ctx) for *agent*, or None when unknown."""
     if not agent:
