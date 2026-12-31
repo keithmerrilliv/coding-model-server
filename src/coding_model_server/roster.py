@@ -731,7 +731,8 @@ _DENSE_GEMMA4 = _create_model_config(
 # Muse Glimmer 1.5 30B UD-Q4_K_XL (Meta, Apache 2.0): 30B dense, 15.7 GB, 52
 # blocks of which 13 keep a full KV cache (2 KV heads) and 39 a 2,048-token
 # window, so a 128K context costs little. `glimmer_implementer` writes retries
-# (DEV-1211); the other two roles are eval-only (DEV-1208). Every block on
+# (DEV-1211) and `glimmer_reviewer` reviews (DEV-1208); the architect role is
+# eval-only. Every block on
 # the GPU, --n-cpu-ffn carrying the offload. Measured 2026-12-29 on v1.1.1 at
 # a 64K window, free MiB after load / decode after a 27K-token prompt:
 #   n_cpu_ffn 20   3,173 / 11.7      n_cpu_ffn 12   1,461 / 16.7
@@ -742,7 +743,8 @@ _DENSE_GEMMA4 = _create_model_config(
 # is the lower of the two it recommends for code. Version 1.0 failed with 502s
 # when it wrote our markers as tool calls (DEV-727, DEV-747). The 1.5 template
 # breaks up control sequences in the prompt; three production prompts parsed.
-# The DFlash draft file is not wired: llama.cpp has open crashes with it.
+# The DFlash draft file is used on the R9700 only (end of this file): llama.cpp
+# has open crash reports with it on CUDA.
 _DENSE_GLIMMER = _create_model_config(
     'MODEL_PATH_GLIMMER15',
     f'{_MODELS_ROOT}/unsloth/Muse-Glimmer-1.5-30B-GGUF/Muse-Glimmer-1.5-30B-UD-Q4_K_XL.gguf',
@@ -835,10 +837,11 @@ AGENTS = {
         _MOE_30B_FAST,
         executor=True
     ),
-    # Reviewer rung (DEV-935). reasoning_effort=medium as in DEV-928 and the
+    # The reviewer from DEV-935 to DEV-1208; no role uses it now. Its model still
+    # serves the synthesizer below. reasoning_effort=medium as in DEV-928 and the
     # DEV-930/934 eval arm: the 3.8 line overthinks at the template default.
     'deep_reviewer': _create_agent_config(
-        'Reviewer — Qwen3.8-Flash-Next UD-Q4_K_XL (6B/125B+51B MoE, 128K ctx Q8_0, ngl=49 cpu_moe, expert cache 3456 MiB at 0.95 CPU share, reasoning_effort=medium, deep judgment)',
+        'Reviewer — Qwen3.8-Flash-Next UD-Q4_K_XL (6B/125B+51B MoE, 128K ctx Q8_0, ngl=49 cpu_moe, expert cache 3456 MiB at 0.95 CPU share, reasoning_effort=medium), the reviewer until DEV-1208, eval-only',
         _REVIEWER_SYSTEM_PROMPT,
         _MOE_FLASHNEXT,
         executor=True,
@@ -939,7 +942,7 @@ AGENTS = {
         executor=True
     ),
     'glimmer_reviewer': _create_agent_config(
-        'Reviewer — Muse Glimmer 1.5 30B UD-Q4_K_XL (30B dense, 128K ctx Q8_0, n_cpu_ffn=16, reasoning_effort=high), eval-only (DEV-1208)',
+        'Reviewer — Muse Glimmer 1.5 30B UD-Q4_K_XL (30B dense, 128K ctx Q8_0, n_cpu_ffn=16, reasoning_effort=high), the reviewer since DEV-1208',
         _REVIEWER_SYSTEM_PROMPT,
         _DENSE_GLIMMER,
         executor=True,
@@ -1041,15 +1044,50 @@ AGENT_ALIASES: dict[str, str] = {}
 # CPU and no expert cache: Vulkan holds no single buffer of 4 GiB, which caps
 # that cache at about 11.5 GiB, and the largest that loads read a long prompt
 # at 254 tok/s and decoded at 15.9 / 14.0.
+#
+# Speculative decoding (DEV-1214), on five real coder prompts (seven for Muse
+# Glimmer, two of them reviews), at production sampling. Decode tok/s without,
+# with the publisher's draft model, and with text reuse (ngram-mod) on top:
+#   implementer          55    90    103    (draft-mtp, 3 tokens ahead)
+#   glimmer_implementer  35    76     85    (draft-dflash2, 4 tokens ahead)
+# Looking further ahead was slower for both. It costs 2.4 and 4.9 GiB, and 6%
+# and 2% of prefill. ornith has no draft model.
+#
+# The larger windows of `implementer` have less room, and a card that overflows
+# does not fail: it spills into system memory and slows down. Most memory used on
+# an uncached prompt that fills the window, MiB, and prefill tok/s:
+#   128K, 108K tokens   none 27,319 / 3,092   built-in head 29,357 / 2,824
+#                       draft model 31,585 / 2,825
+#   192K, 164K tokens   none 30,692 / 3,000   draft model 32,490 + 5 GiB / 1,198
+# The floor is about 500 MiB free of the card's 32,624, the desktop's share
+# counted as used (Keith, 2026-12-31: the desktop is on the processor's own
+# graphics, so the 1,400 MiB kept free on the 5080 is not needed here). So 128K
+# keeps the draft model, and 192K uses none.
 _REVIEWER_ARGS_WITHOUT_CACHE = ['--jinja', '--reasoning-format', 'none']
+
+
+def _with_draft(config, kind, path, ahead):
+    """*config*'s arguments plus speculative decoding with the draft model at *path*."""
+    return [*config['server_extra_args'], '--spec-type', f'{kind},ngram-mod',
+            '--spec-draft-model', path, '-ngld', '99',
+            '--spec-draft-n-max', str(ahead)]
+
+
+_QWEN4_ARGS_WITH_DRAFT = _with_draft(_MOE_QWEN4, 'draft-mtp', os.getenv(
+    'MODEL_PATH_QWEN4_MTP',
+    f'{_MODELS_ROOT}/unsloth/Qwen4-35B-A3B-GGUF/MTP/mtp-Qwen4-35B-A3B-Q8_0.gguf'), 3)
+_GLIMMER_ARGS_WITH_DRAFT = _with_draft(_DENSE_GLIMMER, 'draft-dflash2', os.getenv(
+    'MODEL_PATH_GLIMMER15_DFLASH',
+    f'{_MODELS_ROOT}/unsloth/Muse-Glimmer-1.5-30B-GGUF/dflash/dflash-Muse-Glimmer-1.5-30B-Q8_0.gguf'), 4)
+
 _FOR_R9700 = (
-    (_MOE_QWEN4, {'n_cpu_moe': 0}),
-    (_MOE_QWEN4_128K, {'n_cpu_moe': 0}),
+    (_MOE_QWEN4, {'n_cpu_moe': 0, 'server_extra_args': _QWEN4_ARGS_WITH_DRAFT}),
+    (_MOE_QWEN4_128K, {'n_cpu_moe': 0, 'server_extra_args': _QWEN4_ARGS_WITH_DRAFT}),
     (_MOE_QWEN4_192K, {'n_cpu_moe': 0}),
     (_MOE_ORNITH, {'n_cpu_moe': 0}),
     (_MOE_ORNITH_128K, {'n_cpu_moe': 0}),
     (_MOE_ORNITH_192K, {'n_cpu_moe': 0}),
-    (_DENSE_GLIMMER, {'n_cpu_ffn': 0}),
+    (_DENSE_GLIMMER, {'n_cpu_ffn': 0, 'server_extra_args': _GLIMMER_ARGS_WITH_DRAFT}),
     (_DENSE_27B, {'n_cpu_ffn': 0, 'type_k': 8, 'type_v': 8}),
     (_DENSE_27B_38, {'n_cpu_ffn': 0, 'type_k': 8, 'type_v': 8}),
     (_DENSE_27B_38_160K, {'n_cpu_ffn': 0, 'type_k': 8, 'type_v': 8}),
@@ -1059,7 +1097,16 @@ _FOR_R9700 = (
 )
 
 MODEL_CARD = os.getenv('MODEL_CARD', 'rtx5080')
+
+# Added to llama-server's environment. llama.cpp spreads a model over every card
+# it finds, and a card's number changes with what else is fitted, so the driver
+# is told to show it one card, by PCI ID ("!" hides the others). With that card
+# missing it would show them all, so llama_server refuses to start a model then.
+CARD_PCI_ID: str | None = None
+CARD_ENV: dict[str, str] = {}
 if MODEL_CARD == 'r9700':
+    CARD_PCI_ID = '1002:7551'
+    CARD_ENV['MESA_VK_DEVICE_SELECT'] = f'{CARD_PCI_ID}!'
     # In place: agents that share a config share one llama-server process, and
     # that is decided by the config being the same object.
     for _config, _changes in _FOR_R9700:

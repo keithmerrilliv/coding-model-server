@@ -634,6 +634,30 @@ def _reviewer_run_had_no_verdict(db: Database, spec: Spec, task,
     return True
 
 
+_WRITING_ROLES = ("implementer", "synthesizer", "synthesis_repair")
+
+
+def _reviewer_agent(db: Database, spec_id: str) -> str:
+    """Who reviews this attempt: the reviewer, or the second one when the
+    model behind the reviewer wrote the attempt itself (DEV-1208).
+
+    Compared by model file, not by name: `glimmer_implementer` and
+    `glimmer_reviewer` are one model under two prompts. An attempt whose
+    author is not on record goes to the reviewer."""
+    reviewer = settings.role_to_agent("reviewer")
+    author = None
+    for event in db.list_events_by_kind(spec_id=spec_id, kind=EventKind.AGENT_RAN, limit=200):
+        payload = event.payload or {}          # newest first
+        if payload.get("role") in _WRITING_ROLES and payload.get("agent"):
+            author = str(payload["agent"])
+            break
+    if author is None or budgeting._model_path(author) != budgeting._model_path(reviewer):
+        return reviewer
+    logger.info("spec %s: %s wrote this attempt, the model behind %s; %s reviews it",
+                spec_id, author, reviewer, settings.SECOND_REVIEWER_AGENT)
+    return settings.SECOND_REVIEWER_AGENT
+
+
 def _run_reviewer(db: Database, spec: Spec, task, spec_dir) -> None:
     spec_md = (spec_dir / spec.source_md_path).read_text()
     design_path = spec_dir / "design.md"
@@ -667,19 +691,20 @@ def _run_reviewer(db: Database, spec: Spec, task, spec_dir) -> None:
 
     # DEV-633: the reviewer's implementation section had no budget of any kind,
     # and it is the section that GROWS — artifacts accumulate across retries.
-    # No candidates: deep_reviewer is a different model with its own eval
+    # No candidates: another reviewer is a different model with its own eval
     # history, so an oversized review prompt sheds the lowest-priority files
     # rather than silently changing which reviewer judged the code.
+    reviewer = _reviewer_agent(db, spec.id)
     alloc = budgeting._prompt_budget(
         spec.id, "reviewer",
         fixed_chars=budgeting._message_chars(_reviewer_prompt([])),
         completion_tokens=settings.REVIEWER_MAX_TOKENS,
-        agent=settings.role_to_agent("reviewer"),
+        agent=reviewer,
         sections=[_context.Section("code", code_files,
                                    settings.PRIOR_ARTIFACTS_MAX_CHARS)])
     messages = _reviewer_prompt(alloc.files("code"), alloc.dropped("code"))
     meta: dict = {}
-    raw = _http.call_agent("reviewer", messages, meta=meta)
+    raw = _http.call_agent("reviewer", messages, agent=reviewer, meta=meta)
     common._note_truncation(db, spec, task, "reviewer", meta, settings.REVIEWER_MAX_TOKENS)
     result = parse_reviewer_response(raw)
 

@@ -232,13 +232,14 @@ for method, prefill figures, and the caveat about raw-vs-proxy numbers).
 |-------|------|-------|--------------|---------|-----|-------------|-----:|
 | `implementer` | Default implementation (Qwen4 since DEV-1033) | Qwen4-35B-A3B UD-Q4_K_M | 3B/35B + 11.5 GB n-gram table | 64K | Q8_0 | ngl 41, n_cpu_moe 26, `--reasoning-budget 8192` (DEV-1040); publisher sampling: temperature 1.0, top_p 0.95, top_k 20 | 43 short, 40 at a 20K-token prompt (v1.1.1, 2026-12-08) |
 | `fast_implementer` | Evaluation only since DEV-1211 | Qwen3-Coder-30B Q4_K_M | 3B/30B | 64K | Q8_0 | ngl 49, n_cpu_moe 26 | 58.2 |
-| `deep_reviewer` | Reviewer (DEV-935) | Qwen3.8-Flash-Next UD-Q4_K_XL | 6B/125B + 51B n-gram | 128K | Q8_0 | ngl 49, cpu_moe, expert cache 3456 MiB at 0.95 CPU share (DEV-979), `reasoning_effort=medium` | 25.0 ¶ |
+| `deep_reviewer` | Evaluation only since DEV-1208 (the reviewer before) | Qwen3.8-Flash-Next UD-Q4_K_XL | 6B/125B + 51B n-gram | 128K | Q8_0 | ngl 49, cpu_moe, expert cache 3456 MiB at 0.95 CPU share (DEV-979), `reasoning_effort=medium` | 25.0 ¶ |
 | `synthesizer` | Synthesis and its repair round | Qwen3.8-Flash-Next UD-Q4_K_XL (shares `deep_reviewer`'s process) | 6B/125B + 51B n-gram | 128K | Q8_0 | ngl 49, cpu_moe, expert cache 3456 MiB at 0.95 CPU share (DEV-979), `reasoning_effort=medium` | 25.0 ¶ |
 | `dense_architect` | Planner | Qwen3.6-27B MTP Q4_K_M (dense) | 27B dense | 64K | Q4_0 | ngl 66, **n_cpu_ffn 33**, MTP speculative decode | 17.4 † |
 | `qwen38_architect` | Architect, the design phase (DEV-928) | Qwen3.8-27B UD-Q4_K_M (dense) | 27B dense | 64K | Q4_0 | ngl 66, n_cpu_ffn 38, MTP speculative decode, `reasoning_effort=medium` | 20.5 ‡ |
 | `qwen38_architect_160k` / `_192k` | Architect window fallback (DEV-1008): only when a design prompt does not fit 64K | Qwen3.8-27B UD-Q4_K_M (same weights) | 27B dense | 160K / 192K | Q4_0 | n_cpu_ffn 60 / 65 | 12.3 / 11.2 at ~97K depth |
 | `implementer_128k` / `_192k`, `ornith_128k` / `_192k` | Window tiers: where a prompt goes when it does not fit the 64K agent (DEV-1036, DEV-1043) | Same weights as `implementer` (Qwen4) and `ornith` | 3B/35B | 128K / 192K | Q8_0 | n_cpu_moe 30 / 34 (Qwen4), 24 / 27 (Ornith) | Qwen4 29.9 / 24.2, Ornith 40.1 / 32.1 with the window nearly full |
 | `glimmer_implementer` | Retry-only implementation, first in line after `implementer` (DEV-1211) | Muse Glimmer 1.5 30B UD-Q4_K_XL (dense) | 30B dense | 128K | Q8_0 | ngl 99, n_cpu_ffn 16, `--reasoning-budget 8192`, `reasoning_effort=high`; publisher sampling: temperature 1.0, top_p 0.95, top_k 64 | 14.9 short, 13.9 at a 26K-token prompt (v1.1.1, 2026-12-30) |
+| `glimmer_reviewer` | Reviewer (DEV-1208) | Muse Glimmer 1.5 30B UD-Q4_K_XL (shares `glimmer_implementer`'s process) | 30B dense | 128K | Q8_0 | as above | as above |
 | `ornith` | Retry-only implementation (DEV-931) | Ornith-1.5-35B-A3B Q4_K_M | 3B/35B | 64K | Q8_0 | ngl 41, n_cpu_moe 20, `--reasoning-budget 4096` (DEV-931); publisher sampling: temperature 0.6, top_p 0.95, top_k 20 (DEV-989) | 72.7 ‡ |
 
 † Measured 2026-09-19 through the managed path on a 53,333-token architect

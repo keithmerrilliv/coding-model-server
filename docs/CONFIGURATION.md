@@ -21,7 +21,7 @@ whatever `.env.example` happens to ship.
 | `CODING_MODEL_CHAT_MAX_INFLIGHT` | `5` | Concurrent in-flight chat requests allowed against the single llama-server child. |
 | `CODING_MODEL_ALLOW_EMPTY_COMPLETIONS` | *(unset)* | Set to `1` to restore the pre-DEV-617 behavior: a completion that spent tokens but has no visible content (reasoning-only response) returns an empty 200 instead of a distinguishable 502. |
 | `CODING_MODEL_INTERNAL_HOST` | `127.0.0.1` | Host the orchestrator's internal calls bind to. Loopback by design. |
-| `MODEL_CARD` | `rtx5080` | The graphics card the model settings are for: `rtx5080` (16 GB, CUDA) or `r9700` (32 GB, Vulkan). It replaces the settings listed at the end of `roster.py`; the `llama-server` in `tools/` must be a build for the same card. |
+| `MODEL_CARD` | `rtx5080` | The graphics card the model settings are for: `rtx5080` (16 GB, CUDA) or `r9700` (32 GB, Vulkan). It replaces the settings listed at the end of `roster.py`, and with `r9700` models see that card only; the `llama-server` in `tools/` must be a build for the same card. |
 | `LLAMA_SERVER_REQUEST_TIMEOUT` | `2700` | Max seconds for a single llama-server inference call. Must be ≥ the longest `AUTONOMOUS_*_TIMEOUT` so the inner request doesn't fail before the outer role budget. |
 | `ALLOW_REMOTE_EXEC_YOLO` | *(unset)* | Defense-in-depth: even in `PERMISSION_MODE=yolo`, `<<<REMOTE_EXEC>>>` shell commands still prompt unless this is set to `1`. Two opt-ins must compromise (yolo flag + this env) before LLM-emitted shell runs silently. |
 | `EXTRA_AUTO_APPROVE_COMMANDS` | *(unset)* | CSV of extra base commands eligible for silent execution, for build tooling the built-in allow-list doesn't cover. See [Shell auto-approval](#shell-auto-approval). |
@@ -84,7 +84,8 @@ because every one of them is a VRAM-budget decision that has been measured.
 | `AUTONOMOUS_ARCHITECT_WINDOW_FALLBACKS` | `qwen38_architect_160k,qwen38_architect_192k` | Larger-window agents the architect falls back to, in order, only when a design prompt does not fit its own window: the same Qwen3.8-27B at 160K and 192K (DEV-1008). Empty restores the DEV-927 refusal for any prompt the architect cannot hold. |
 | `AUTONOMOUS_ARCHITECT_TOOLS` | `1` | Let the architect read repository files it was not served, with `<<<READ_FILE>>>` (DEV-714). Read-only, at most 3 rounds, capped by whatever the prompt budget leaves free. Set `0` to withdraw the offer. |
 | `AUTONOMOUS_IMPLEMENTER_AGENT` | `implementer` | First-attempt implementer only when the architect makes **no** recommendation; in practice the recommendation wins (33 of 33 first picks from 2026-09-13 to 09-26). Do not set it to a window tier such as `implementer_128k`: those are for prompts that do not fit 64K. |
-| `AUTONOMOUS_REVIEWER_AGENT` | `deep_reviewer` | Reviewer agent. The entry is served by Qwen3.8-Flash-Next since DEV-935 (2026-10-21). |
+| `AUTONOMOUS_REVIEWER_AGENT` | `glimmer_reviewer` | Reviewer agent: Muse Glimmer 1.5 since DEV-1208. `deep_reviewer` (Qwen3.8-Flash-Next) held the role before and is still served. |
+| `AUTONOMOUS_SECOND_REVIEWER_AGENT` | `deep_reviewer` | Reviews an attempt that the reviewer's own model wrote, so that no model judges its own code (DEV-1208). Muse Glimmer writes the first retry. |
 | `AUTONOMOUS_SYNTHESIS_AGENT` | `synthesizer` | Agent for synthesis and its repair round. Its own roster entry, on the same model as `deep_reviewer` (DEV-900), so a repoint of one is a deliberate repoint of both. |
 | `AUTONOMOUS_PLANNER_TIMEOUT` | `900` | Seconds. Must be ≤ `LLAMA_SERVER_REQUEST_TIMEOUT`. |
 | `AUTONOMOUS_ARCHITECT_TIMEOUT` | `2700` | Seconds. |

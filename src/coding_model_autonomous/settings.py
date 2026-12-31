@@ -37,7 +37,16 @@ IMPLEMENTER_WINDOW_TIERS: dict[str, tuple[str, ...]] = {
     "glimmer_implementer": ("glimmer_implementer",),
     "ornith": ("ornith_128k", "ornith_192k"),
 }
-REVIEWER_AGENT = os.getenv("AUTONOMOUS_REVIEWER_AGENT", "deep_reviewer")
+# Muse Glimmer 1.5 since DEV-1208: on the 49 known review cases, on the R9700,
+# it judged 41 right (23 of 29 flawed attempts, 18 of 20 good ones) at a mean of
+# 147 s a review. Qwen3.8-Flash-Next (deep_reviewer) judged 36 and 30 right in
+# two earlier runs, and took 384 s on the same card. It is also a different
+# family from the model that writes the first attempt.
+REVIEWER_AGENT = os.getenv("AUTONOMOUS_REVIEWER_AGENT", "glimmer_reviewer")
+# Reviews what REVIEWER_AGENT's own model wrote: Muse Glimmer also writes the
+# first retry (DEV-1211), and a model is not asked to judge its own code.
+# Must be served by another model than REVIEWER_AGENT.
+SECOND_REVIEWER_AGENT = os.getenv("AUTONOMOUS_SECOND_REVIEWER_AGENT", "deep_reviewer")
 
 # Design review (#3): a pre-implementation LLM critique of the architect's design.
 # Uses the light/fast `reviewer` (Coder-30B) by default — design input is small,

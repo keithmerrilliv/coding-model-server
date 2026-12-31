@@ -36,6 +36,17 @@ def device() -> Optional[Path]:
     return best[1]
 
 
+def is_fitted(pci_id: str) -> bool:
+    """Whether a graphics card with this ``vendor:device`` ID is in the machine."""
+    def ids(card: Path) -> str:
+        try:
+            return ":".join((card / "device" / name).read_text().strip().removeprefix("0x")
+                            for name in ("vendor", "device"))
+        except OSError:
+            return ""
+    return any(ids(card) == pci_id for card in _DRM.glob("card[0-9]*") if "-" not in card.name)
+
+
 def memory_mib() -> Optional[tuple[int, int]]:
     """``(free, total)`` MiB, or None when there is no AMD card.
 

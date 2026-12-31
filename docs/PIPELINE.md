@@ -620,7 +620,8 @@ still move a dispatch, and each records that it did:
   `_generate_via_manifest`. All three record a move as a reroute.
 
 The architect and reviewer have fixed picks with no rotation
-(`settings.role_to_agent`), and so does synthesis (`_SYNTHESIS_AGENT`,
+(`settings.role_to_agent`), except that an attempt written by the reviewer's own
+model goes to `AUTONOMOUS_SECOND_REVIEWER_AGENT`. Synthesis has a fixed pick too (`_SYNTHESIS_AGENT`,
 `AUTONOMOUS_SYNTHESIS_AGENT`, default `synthesizer`, on the same model as `deep_reviewer`).
 
 What the model server does when the chosen agent is not the one loaded is in
