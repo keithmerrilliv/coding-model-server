@@ -7,7 +7,7 @@ import argparse
 from coding_model_client.config import config, COLORS, print_colored, setup_logging
 from coding_model_client.display import set_terminal_title
 from coding_model_client.models import AGENT_THEMES, fetch_available_models, resolve_agent
-from coding_model_client.history import load_chat_history, migrate_legacy_sessions, session_path
+from coding_model_client.history import load_chat_history, session_path
 from coding_model_client.readline_mgr import READLINE_AVAILABLE, setup_readline, add_to_history
 from coding_model_client.temp_manager import _add_temp_file
 from coding_model_client.services import web_search, handle_apple_deep_docs
@@ -74,8 +74,6 @@ def _configure_tool_handlers():
 
 def chat(model="implementer", session_name=None):
     """Main interactive chat loop."""
-    migrate_legacy_sessions()
-
     if session_name:
         config.SESSION_NAME = session_name
         config.CHAT_HISTORY_FILE = session_path(session_name)

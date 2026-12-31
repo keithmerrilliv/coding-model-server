@@ -254,6 +254,23 @@ def test_a_deploy_target_gets_this_checkouts_commit_before_the_restart(host: Hos
     assert host.restarted() == SERVICES * 2
 
 
+def test_main_in_the_copy_moves_with_the_checkout(host: Host):
+    """DEV-1223: specs that name `main` read their files from it there. It stood
+    still for 92 commits while the code beside it moved on."""
+    copy = host.deploy_copy()
+    host.git("checkout", "-q", "--detach", cwd=copy)
+    (host.repo / "new_module.py").write_text("x = 1\n")
+    head = host.commit("second")
+    assert host.git("rev-parse", "main", cwd=copy) != head
+    assert host.run("--restart-only").returncode == 0
+    assert host.git("rev-parse", "main", cwd=copy) == head
+    # In step already, but main left behind by hand or by an older script.
+    host.git("branch", "-f", "main", "HEAD~1", cwd=copy)
+    again = host.run("--restart-only")
+    assert again.returncode == 0, again.stdout + again.stderr
+    assert host.git("rev-parse", "main", cwd=copy) == head
+
+
 def test_the_copy_follows_the_checkout_backwards(host: Host):
     first = host.git("rev-parse", "HEAD")
     (host.repo / "new_module.py").write_text("x = 1\n")

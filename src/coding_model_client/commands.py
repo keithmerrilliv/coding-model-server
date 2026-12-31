@@ -38,7 +38,7 @@ def handle_user_command(user_input, history, model, agent_theme):  # noqa: C901
         print("  /history clear       - Clear command history")
 
         print_colored(f"\n{COLORS['BOLD']}SESSION & DISPLAY:{COLORS['ENDC']}", COLORS['BLUE'])
-        print("  /permissions         - Cycle permission mode (default -> acceptEdits -> yolo)")
+        print("  /permissions [mode]  - Cycle the permission mode, or set it: default, acceptEdits, yolo")
         print("  /workspace [dir]     - Show or set where the agent may write (default: a temp dir)")
         print("  /verbose             - Toggle verbose/compact tool output display")
         print("  /context             - Show context window usage (tokens, budget)")
@@ -203,15 +203,27 @@ def handle_user_command(user_input, history, model, agent_theme):  # noqa: C901
         return False, model
 
     # ── Permissions ───────────────────────────────────────────────────────
-    if user_input.lower() == '/permissions':
+    if user_input.lower() == '/permissions' or user_input.lower().startswith('/permissions '):
         modes = ['default', 'acceptEdits', 'yolo']
         labels = {
             'default': 'Prompt for all operations',
             'acceptEdits': 'Auto-approve file ops, prompt for shell commands',
             'yolo': 'Auto-approve everything (dangerous!)',
         }
-        current_idx = modes.index(config.PERMISSION_MODE) if config.PERMISSION_MODE in modes else 0
-        config.PERMISSION_MODE = modes[(current_idx + 1) % len(modes)]
+        # `/permissions` cycles; `/permissions <mode>` sets it by name
+        # (case-insensitively) instead of falling through to the model (DEV-1204).
+        canonical_by_name = {'default': 'default', 'acceptedits': 'acceptEdits', 'yolo': 'yolo'}
+        parts = user_input.split(maxsplit=1)
+        if len(parts) == 1:
+            current_idx = modes.index(config.PERMISSION_MODE) if config.PERMISSION_MODE in modes else 0
+            config.PERMISSION_MODE = modes[(current_idx + 1) % len(modes)]
+        else:
+            requested = canonical_by_name.get(parts[1].strip().lower())
+            if requested is None:
+                print_colored("Usage: /permissions [default|acceptEdits|yolo]", COLORS['FAIL'])
+                print_colored(f"Permission mode is still: {config.PERMISSION_MODE}", COLORS['BLUE'])
+                return True, model
+            config.PERMISSION_MODE = requested
         _tool_handlers.set_permission_mode(config.PERMISSION_MODE)
         color = COLORS['FAIL'] if config.PERMISSION_MODE == 'yolo' else COLORS['GREEN']
         print_colored(f"Permission mode: {config.PERMISSION_MODE} — {labels[config.PERMISSION_MODE]}", color)

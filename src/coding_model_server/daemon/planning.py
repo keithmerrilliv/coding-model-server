@@ -25,6 +25,7 @@ from coding_model_autonomous.planner import (
 )
 from coding_model_autonomous import (
     plan_paths,
+    target_preflight,
     test_runner,
 )
 from coding_model_autonomous.parsers import (
@@ -820,6 +821,7 @@ def _accept_plan(db: Database, spec: Spec, spec_dir, result: PlannerYaml) -> Non
     # (after the path corrections above), and shown on the gate.
     tier = policy_gate.assign_plan_tier(
         db, spec, yaml_text, _planned_output_existence(db, spec, spec_md, yaml_text))
+    caveats = target_preflight.check(yaml_text)
 
     yaml_path = spec_dir / "plan.yaml"
     yaml_path.write_text(yaml_text + "\n")
@@ -840,8 +842,9 @@ def _accept_plan(db: Database, spec: Spec, spec_dir, result: PlannerYaml) -> Non
             spec_id=spec.id,
             gate_type=GateType.PLAN_APPROVAL,
             prompt_md=common._format_plan_gate_prompt(
-                spec, yaml_text, policy_gate.tier_block(tier)),
-            basis=policy_gate.plan_basis(),
+                spec, yaml_text,
+                target_preflight.block(caveats) + policy_gate.tier_block(tier)),
+            basis=policy_gate.plan_basis(caveats=caveats),
         )
     logger.info("spec %s: plan accepted (%d bytes), plan_approval gate created",
                 spec.id, len(yaml_text))

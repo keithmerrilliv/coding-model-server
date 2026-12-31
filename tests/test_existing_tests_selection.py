@@ -497,6 +497,69 @@ class TestInTheRealSandbox:
         assert passed is False and split.new_failed == 3
 
 
+class TestNewFilesBesideSrc:
+    """DEV-1224: outside src/, only files the repository already had reached the
+    test tree, so a correct new module there failed every attempt."""
+
+    @pytest.mark.skipif(not _repo_root_is_a_checkout(),
+                        reason="the repository root is not a git checkout")
+    def test_a_new_module_of_the_mac_runner_can_be_imported(self, tmp_path, monkeypatch):
+        """spec_56b7e160: server.py was copied, the module it imports was not."""
+        monkeypatch.delenv(tr.EXISTING_TESTS_MODE_ENV, raising=False)
+        spec_dir = tmp_path / "spec_new_module"
+        (spec_dir / "mac_runner").mkdir(parents=True)
+        (spec_dir / "tests").mkdir()
+        (spec_dir / "mac_runner" / "brand_new.py").write_text("ANSWER = 42\n")
+        (spec_dir / "mac_runner" / "lfs.py").write_text(
+            _head_file("mac_runner/lfs.py") + "\nfrom .brand_new import ANSWER  # noqa: E402, F401\n")
+        (spec_dir / "tests" / "test_new.py").write_text(
+            "from mac_runner import lfs\n\ndef test_new():\n    assert lfs.ANSWER == 42\n")
+        passed, output = tr.run_tests(spec_dir, framework="pytest", timeout=240, repo=SELF)
+        assert passed is True, output[-3000:]
+        assert tr.parse_test_split(output).new_passed == 1
+
+    @pytest.mark.skipif(not _repo_root_is_a_checkout(),
+                        reason="the repository root is not a git checkout")
+    def test_a_new_script_finds_its_neighbours(self, tmp_path, monkeypatch):
+        """spec_ed57c907: scripts/eval_paired.py imports eval_report by bare name."""
+        monkeypatch.delenv(tr.EXISTING_TESTS_MODE_ENV, raising=False)
+        spec_dir = tmp_path / "spec_new_script"
+        (spec_dir / "scripts").mkdir(parents=True)
+        (spec_dir / "tests").mkdir()
+        (spec_dir / "scripts" / "brand_new_report.py").write_text(
+            "import sys\nfrom pathlib import Path\n"
+            "sys.path.insert(0, str(Path(__file__).resolve().parent))\n"
+            "from eval_report import wilson  # noqa: E402\n")
+        (spec_dir / "tests" / "test_new.py").write_text(
+            "import sys\nfrom pathlib import Path\n"
+            "sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'scripts'))\n"
+            "import brand_new_report\n\n"
+            "def test_new():\n    assert brand_new_report.wilson(0, 0) == (0.0, 0.0)\n")
+        passed, output = tr.run_tests(spec_dir, framework="pytest", timeout=240, repo=SELF)
+        assert passed is True, output[-3000:]
+        assert tr.parse_test_split(output).new_passed == 1
+
+    def test_what_is_not_a_module_of_the_repository_stays_out(self, tmp_path):
+        spec_dir, overlay = tmp_path / "ws", tmp_path / "overlay"
+        for rel in ("mac_runner/new.py", "mac_runner/notes.md", "elsewhere/new.py",
+                    "tests/test_new.py", "top.py", "design.md"):
+            (spec_dir / rel).parent.mkdir(parents=True, exist_ok=True)
+            (spec_dir / rel).write_text("x = 1\n")
+        for folder in ("mac_runner", "tests"):
+            (overlay / folder).mkdir(parents=True)
+        assert tr._shadow_workspace_edits(spec_dir, overlay) == ["mac_runner/new.py"]
+
+    def test_a_folder_that_is_a_link_out_of_the_tree_gets_nothing(self, tmp_path):
+        """DEV-1003: nothing is written through a link."""
+        spec_dir, overlay, outside = tmp_path / "ws", tmp_path / "overlay", tmp_path / "outside"
+        for folder in (spec_dir / "mac_runner", overlay, outside):
+            folder.mkdir(parents=True)
+        (spec_dir / "mac_runner" / "new.py").write_text("x = 1\n")
+        (overlay / "mac_runner").symlink_to(outside)
+        assert tr._shadow_workspace_edits(spec_dir, overlay) == []
+        assert list(outside.iterdir()) == []
+
+
 def test_edited_modules_include_packages_beside_src(tmp_path, monkeypatch):
     monkeypatch.setattr(tr, "_SERVER_REPO_ROOT", tmp_path / "repo")
     for name in ("mac_runner", "tests", "src"):

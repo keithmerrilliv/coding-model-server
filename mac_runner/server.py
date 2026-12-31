@@ -22,7 +22,7 @@ from typing import Optional
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from . import lfs, refresh, vm
+from . import capabilities, lfs, refresh, vm
 from .config import Config
 from .frameworks import (
     DEFAULT_TIMEOUTS,
@@ -470,7 +470,7 @@ def _runner_commit() -> "tuple[str | None, bool | None]":
 
 
 @app.get("/v1/version", dependencies=[Depends(verify_runner_key)])
-async def version() -> dict:
+def version() -> dict:
     """What code this runner is actually serving (DEV-805).
 
     `mac_runner/*` deploys on the Mac and nowhere else, so a fix merged on the
@@ -483,8 +483,17 @@ async def version() -> dict:
     `timeouts` is here for the related trap: the effective budget is the
     MINIMUM of this table and the caller's, so a raise on one host alone does
     nothing. The caller compares them at dispatch and says so.
+
+    The five capability keys added by DEV-998 (repos, frameworks, device_tests,
+    busy, xcode) are what the caller chooses a runner by.
+
+    A plain `def`, not `async def`: it may run `xcodebuild -version` (see
+    capabilities.xcode_version), and that must not block the event loop —
+    FastAPI serves a sync endpoint from its thread pool.
     """
     commit, dirty = _runner_commit()
+    caps = capabilities.describe(
+        Config.repos().keys(), DEFAULT_TIMEOUTS.keys(), Config.DEVICE_TESTS)
     return {
         "commit": commit,
         "dirty": dirty,
@@ -492,6 +501,7 @@ async def version() -> dict:
         # DEV-1085: a checkout without git-lfs leaves pointers where content
         # belongs; this says whether this process can find it.
         "git_lfs": lfs.status(),
+        **caps,
     }
 
 
@@ -591,7 +601,11 @@ def read_files_endpoint(req: ReadFilesRequest) -> ReadFilesResponse:
     dependencies=[Depends(verify_runner_key)],
 )
 def run_tests_endpoint(req: RunTestsRequest) -> RunTestsResponse:
-    resp = _run_tests(req)
+    # Counted only around the run itself, so `/v1/version`'s `busy` means
+    # "dispatching" and not "a request happened to be open". The finally in
+    # RunCounter.running keeps the count honest when _run_tests raises.
+    with capabilities.RUNS.running():
+        resp = _run_tests(req)
     resp.on_device = req.on_device
     return resp
 

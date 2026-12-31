@@ -59,8 +59,8 @@ def release_basis(*, caveats: "list[str]") -> dict:
     return {"kind": RELEASE_BASIS_CLEAN, "caveats": [c for c in caveats if c]}
 
 
-def plan_basis() -> dict:
-    return {"kind": PLAN_BASIS, "caveats": []}
+def plan_basis(*, caveats: "list[str] | None" = None) -> dict:
+    return {"kind": PLAN_BASIS, "caveats": [c for c in (caveats or []) if c]}
 
 
 def assign_plan_tier(db: Database, spec: Spec, yaml_text: str,

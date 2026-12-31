@@ -1158,9 +1158,11 @@ def _shadow_workspace_edits(spec_dir: Path, overlay_root: Path) -> list[str]:
     """Workspace files that edit a tracked file OUTSIDE src/ replace the
     committed copy in the overlay — the same rule the src/ overlay applies,
     so an existing test that reads `docs/PIPELINE.md` or `.env.example` sees
-    the candidate's edit, not HEAD's. Only files that already exist in the
-    overlay are shadowed: the workspace's own artifacts (design.md, plan.json,
-    manifest.json …) are not repository files and stay out. Returns the
+    the candidate's edit, not HEAD's. A new Python file goes in as well when
+    the repository has its folder: an edited `mac_runner/server.py` imports the
+    new module beside it (DEV-1224). Everything else that is new stays out: the
+    workspace's own artifacts (design.md, plan.json, manifest.json …) are not
+    repository files, and a new test runs from the workspace. Returns the
     shadowed paths."""
     shadowed: list[str] = []
     for top in sorted(spec_dir.iterdir()):
@@ -1176,10 +1178,36 @@ def _shadow_workspace_edits(spec_dir: Path, overlay_root: Path) -> list[str]:
             if any(skip in rel.split("/") for skip in _SPEC_SKIP_PATTERNS):
                 continue
             target = overlay_root / rel
-            if target.is_file() and not target.is_symlink():
+            known = target.is_file() and not target.is_symlink()
+            new_module = (path.suffix == ".py" and "/" in rel and top.name != "tests"
+                          and not target.exists() and not target.is_symlink()
+                          and target.parent.is_dir()
+                          and target.parent.resolve().is_relative_to(overlay_root.resolve()))
+            if known or new_module:
                 copy_file_nofollow(path, target)
                 shadowed.append(rel)
     return shadowed
+
+
+def script_folders(spec_dir: Path, overlay_root: Path) -> list[str]:
+    """Folders of the overlay whose files import each other by bare name, as
+    `scripts/` does, for each such folder the workspace writes into.
+
+    A script started from the checkout finds its neighbours because Python puts
+    its own folder on the path. The spec's copy of it lies alone in the
+    workspace, so the overlay's folder has to be on the path instead (DEV-1224).
+    """
+    found: set[str] = set()
+    for path in spec_dir.rglob("*.py"):
+        rel = path.relative_to(spec_dir)
+        if (len(rel.parts) < 2 or rel.parts[0] in (_WORKSPACE_SRC_DIR, "tests")
+                or any(part in _SPEC_SKIP_PATTERNS or part.startswith(".")
+                       for part in rel.parts)):
+            continue
+        folder = overlay_root / rel.parent
+        if folder.is_dir() and not (folder / "__init__.py").exists():
+            found.add(str(folder))
+    return sorted(found)
 
 
 def _materialize_committed_tree(spec_dir: Path, overlay_root: Path) -> Optional[Path]:
@@ -1535,6 +1563,7 @@ def _run_local_tests(spec_dir: Path, framework: str, timeout: int,
                 # The committed tree is there. The repository's packages beside
                 # src/ (mac_runner) import from its root, as in a checkout.
                 paths.append(str(overlay_root))
+                paths += script_folders(spec_dir, overlay_root)
             shared = overlay_root / "tests" / "conftest.py"
             if shared.is_file() and not (spec_dir / "tests" / "conftest.py").exists():
                 # The spec's own tests sit outside the repository's tests/, so
@@ -1693,6 +1722,37 @@ def runner_version() -> "dict | None":
         return resp.json()
     except ValueError:
         return None
+
+
+def runner_repos() -> "list[str] | None":
+    """The repositories the Mac runner has registered, or None when it
+    cannot say (DEV-1114).
+
+    None on any failure, including an older runner with no such route —
+    a runner that does not answer is handled elsewhere and is no fault
+    of the plan. Without a key it would only be refused, so it is not asked.
+    """
+    if not MAC_RUNNER_API_KEY:
+        return None
+    try:
+        resp = _SESSION.get(
+            f"{MAC_RUNNER_URL.rstrip('/')}/v1/repos",
+            headers={"X-Runner-Key": MAC_RUNNER_API_KEY}, timeout=15,
+        )
+    except requests.RequestException:
+        return None
+    if resp.status_code != 200:
+        return None
+    try:
+        data = resp.json()
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    repos = data.get("repos")
+    if not isinstance(repos, list):
+        return None
+    return repos
 
 
 def _log_runner_version(framework: str, timeout: int) -> None:
@@ -2318,7 +2378,7 @@ def run_tests(
 # ── DEV-700: count test declarations per framework ───────────────────────────
 
 
-def count_test_declarations(source: str, framework: str) -> int:
+def count_test_declarations(source: str, framework: str, path: str = "") -> int:
     """Count test declarations in *source* for the given *framework*.
 
     Returns an integer count of test function declarations found. This is a
@@ -2328,7 +2388,8 @@ def count_test_declarations(source: str, framework: str) -> int:
     counts `def test_...(`; swift_test and xcodebuild_test count XCTest
     `func test…(` and swift-testing `@Test`. A framework whose pack does not
     count (jest, vitest, node_test), an unknown framework, or an
-    empty/whitespace-only source returns 0.
+    empty/whitespace-only source returns 0. With a *path*, an Objective-C file
+    in an Xcode project is counted by its own rules (DEV-1226).
     """
     source = source.strip()
     if not source:
@@ -2337,8 +2398,7 @@ def count_test_declarations(source: str, framework: str) -> int:
     # Normalize framework name using existing aliases
     normalized_framework = _APPLE_FRAMEWORK_ALIASES.get(framework.lower(), framework.lower())
 
-    pack = languages.pack_for_framework(normalized_framework)
-    return pack.count_tests(source) if pack else 0
+    return languages.count_tests_in(path, source, normalized_framework)
 
 
 def declaration_delta(
@@ -2360,8 +2420,8 @@ def declaration_delta(
     all_paths = set(before.keys()) | set(after.keys())
     
     for path in all_paths:
-        before_count = count_test_declarations(before.get(path, ""), framework)
-        after_count = count_test_declarations(after.get(path, ""), framework)
+        before_count = count_test_declarations(before.get(path, ""), framework, path)
+        after_count = count_test_declarations(after.get(path, ""), framework, path)
         
         delta = after_count - before_count
         if delta != 0:

@@ -36,6 +36,9 @@ class LanguagePack:
     name: str = ""
     #: The test frameworks that build and test this language's code.
     frameworks: frozenset[str] = frozenset()
+    #: Frameworks of another language that build and run this one's tests too,
+    #: as Xcode runs Objective-C tests beside Swift ones.
+    also_tested_by: frozenset[str] = frozenset()
     #: The design rules this language opts into (the ``RULE_*`` names).
     design_rules: frozenset[str] = frozenset()
     #: True when every file of a target shares one namespace, so two

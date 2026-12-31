@@ -10,7 +10,7 @@ from coding_model_client.config import COLORS, HISTORY_CHAR_BUDGET, print_colore
 from coding_model_client.display import set_terminal_title, send_macos_notification
 from coding_model_client.models import AGENT_THEMES
 from coding_model_client.history import save_chat_history
-from coding_model_client.completion import get_completion
+from coding_model_client.completion import get_completion, KEY_REFUSED
 from coding_model_client.compaction import compact_conversation
 from coding_model_client.agentic.context import AgenticContext
 from coding_model_server.tool_handlers import reset_write_counts
@@ -321,6 +321,10 @@ def _run_one_turn(state: TurnState) -> TurnOutcome:  # noqa: C901
         tool_choice="auto" if native_tools else None,
     )
     if response_text is None:
+        # A refused key is terminal: there is nothing to compact, nothing to
+        # count, and get_completion already explained it (DEV-1204).
+        if finish_reason == KEY_REFUSED:
+            return TurnOutcome.ABORTED
         state.consecutive_errors += 1
         if state.consecutive_errors < MAX_CONSECUTIVE_ERRORS:
             # Recovery: full compaction → abort
