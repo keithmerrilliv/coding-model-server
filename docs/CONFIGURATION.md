@@ -85,6 +85,7 @@ because every one of them is a VRAM-budget decision that has been measured.
 | `AUTONOMOUS_ARCHITECT_TOOLS` | `1` | Let the architect read repository files it was not served, with `<<<READ_FILE>>>` (DEV-714). Read-only, at most 3 rounds, capped by whatever the prompt budget leaves free. Set `0` to withdraw the offer. |
 | `AUTONOMOUS_IMPLEMENTER_AGENT` | `implementer` | First-attempt implementer only when the architect makes **no** recommendation; in practice the recommendation wins (33 of 33 first picks from 2026-09-13 to 09-26). Do not set it to a window tier such as `implementer_128k`: those are for prompts that do not fit 64K. |
 | `AUTONOMOUS_REVIEWER_AGENT` | `glimmer_reviewer` | Reviewer agent: Muse Glimmer 1.5 since DEV-1208. `deep_reviewer` (Qwen3.8-Flash-Next) held the role before and is still served. |
+| `AUTONOMOUS_SECOND_REVIEWER_AGENT` | `deep_reviewer` | Reviews an attempt that the reviewer's own model wrote, so that no model judges its own code (DEV-1208). Muse Glimmer writes the first retry. |
 | `AUTONOMOUS_SYNTHESIS_AGENT` | `synthesizer` | Agent for synthesis and its repair round. Its own roster entry, on the same model as `deep_reviewer` (DEV-900), so a repoint of one is a deliberate repoint of both. |
 | `AUTONOMOUS_PLANNER_TIMEOUT` | `900` | Seconds. Must be ≤ `LLAMA_SERVER_REQUEST_TIMEOUT`. |
 | `AUTONOMOUS_ARCHITECT_TIMEOUT` | `2700` | Seconds. |

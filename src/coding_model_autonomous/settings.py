@@ -43,6 +43,10 @@ IMPLEMENTER_WINDOW_TIERS: dict[str, tuple[str, ...]] = {
 # two earlier runs, and took 384 s on the same card. It is also a different
 # family from the model that writes the first attempt.
 REVIEWER_AGENT = os.getenv("AUTONOMOUS_REVIEWER_AGENT", "glimmer_reviewer")
+# Reviews what REVIEWER_AGENT's own model wrote: Muse Glimmer also writes the
+# first retry (DEV-1211), and a model is not asked to judge its own code.
+# Must be served by another model than REVIEWER_AGENT.
+SECOND_REVIEWER_AGENT = os.getenv("AUTONOMOUS_SECOND_REVIEWER_AGENT", "deep_reviewer")
 
 # Design review (#3): a pre-implementation LLM critique of the architect's design.
 # Uses the light/fast `reviewer` (Coder-30B) by default — design input is small,
