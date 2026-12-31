@@ -337,3 +337,8 @@ def test_choice_is_frozen_and_compares_by_value() -> None:
 def test_runner_compares_by_value() -> None:
     assert Runner("a", "http://x", "k") == Runner("a", "http://x", "k")
     assert Runner("a", "http://x", "k") != Runner("a", "http://x", "j")
+
+
+def test_the_old_setting_may_end_in_a_slash() -> None:
+    (runner,) = load_pool({"MAC_RUNNER_URL": "http://127.0.0.1:5050/"})
+    assert runner.url == "http://127.0.0.1:5050"

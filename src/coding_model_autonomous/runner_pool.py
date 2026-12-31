@@ -79,7 +79,7 @@ def load_pool(env: Mapping[str, str]) -> list[Runner]:
         return [
             Runner(
                 "mac",
-                env.get("MAC_RUNNER_URL") or _LEGACY_URL,
+                (env.get("MAC_RUNNER_URL") or _LEGACY_URL).rstrip("/"),
                 env.get("MAC_RUNNER_API_KEY", ""),
             )
         ]
