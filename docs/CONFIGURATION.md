@@ -151,7 +151,7 @@ again can help (`docs/PIPELINE.md` sections 6 and 8):
 | `AUTONOMOUS_TARGETED_RETRY_MAX_REPEATS` | `1` | Identical diagnostics across manifest-mode targeted retries before the retry widens to a full regeneration (DEV-434). |
 | `AUTONOMOUS_PLAN_VALIDATION_MAX_ROUNDS` | `2` | Automatic replans a plan that fails validation may take before the spec fails. |
 | `AUTONOMOUS_TESTABILITY_CHECK` | `1` | The design testability and completeness check between the architect and the design review. `0` disables it. |
-| `AUTONOMOUS_TESTABILITY_CHECK_MAX_ROUNDS` | `2` | Architect revisions the check may force. |
+| `AUTONOMOUS_TESTABILITY_CHECK_MAX_ROUNDS` | `2` | Whole new designs the check may force. Findings about the form of the Criterion Seams section force none: the architect is asked for that section once more. |
 | `AUTONOMOUS_SYNTHESIS_REPAIR_MIN_RATE` | `0.8` | Pass rate the synthesis merge must reach for one repair round to be worth a call. |
 | `AUTONOMOUS_BUSY_WAIT_CAP` | `0` | Seconds to wait on `503 Retry-After` (another spec's generation holds the model) before giving up. `0` bounds the wait by the calling role's own timeout, which is the budget the task already has (DEV-491). |
 | `CODING_MODEL_POWERCAP_PATH` | `/sys/class/powercap/intel-rapl:0/energy_uj` | RAPL counter the dashboard's CPU-power panel reads (DEV-726). Root-only by default — that restriction is the PLATYPUS mitigation (CVE-2020-8694); `scripts/enable_rapl_reading.sh` grants it to one group. When unreadable the panel reports *unavailable*, never 0 W. |
