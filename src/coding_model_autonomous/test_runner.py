@@ -2378,7 +2378,7 @@ def run_tests(
 # ── DEV-700: count test declarations per framework ───────────────────────────
 
 
-def count_test_declarations(source: str, framework: str) -> int:
+def count_test_declarations(source: str, framework: str, path: str = "") -> int:
     """Count test declarations in *source* for the given *framework*.
 
     Returns an integer count of test function declarations found. This is a
@@ -2388,7 +2388,8 @@ def count_test_declarations(source: str, framework: str) -> int:
     counts `def test_...(`; swift_test and xcodebuild_test count XCTest
     `func test…(` and swift-testing `@Test`. A framework whose pack does not
     count (jest, vitest, node_test), an unknown framework, or an
-    empty/whitespace-only source returns 0.
+    empty/whitespace-only source returns 0. With a *path*, an Objective-C file
+    in an Xcode project is counted by its own rules (DEV-1226).
     """
     source = source.strip()
     if not source:
@@ -2397,8 +2398,7 @@ def count_test_declarations(source: str, framework: str) -> int:
     # Normalize framework name using existing aliases
     normalized_framework = _APPLE_FRAMEWORK_ALIASES.get(framework.lower(), framework.lower())
 
-    pack = languages.pack_for_framework(normalized_framework)
-    return pack.count_tests(source) if pack else 0
+    return languages.count_tests_in(path, source, normalized_framework)
 
 
 def declaration_delta(
@@ -2420,8 +2420,8 @@ def declaration_delta(
     all_paths = set(before.keys()) | set(after.keys())
     
     for path in all_paths:
-        before_count = count_test_declarations(before.get(path, ""), framework)
-        after_count = count_test_declarations(after.get(path, ""), framework)
+        before_count = count_test_declarations(before.get(path, ""), framework, path)
+        after_count = count_test_declarations(after.get(path, ""), framework, path)
         
         delta = after_count - before_count
         if delta != 0:
