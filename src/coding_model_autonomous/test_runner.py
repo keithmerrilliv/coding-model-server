@@ -1158,9 +1158,11 @@ def _shadow_workspace_edits(spec_dir: Path, overlay_root: Path) -> list[str]:
     """Workspace files that edit a tracked file OUTSIDE src/ replace the
     committed copy in the overlay — the same rule the src/ overlay applies,
     so an existing test that reads `docs/PIPELINE.md` or `.env.example` sees
-    the candidate's edit, not HEAD's. Only files that already exist in the
-    overlay are shadowed: the workspace's own artifacts (design.md, plan.json,
-    manifest.json …) are not repository files and stay out. Returns the
+    the candidate's edit, not HEAD's. A new Python file goes in as well when
+    the repository has its folder: an edited `mac_runner/server.py` imports the
+    new module beside it (DEV-1224). Everything else that is new stays out: the
+    workspace's own artifacts (design.md, plan.json, manifest.json …) are not
+    repository files, and a new test runs from the workspace. Returns the
     shadowed paths."""
     shadowed: list[str] = []
     for top in sorted(spec_dir.iterdir()):
@@ -1176,10 +1178,36 @@ def _shadow_workspace_edits(spec_dir: Path, overlay_root: Path) -> list[str]:
             if any(skip in rel.split("/") for skip in _SPEC_SKIP_PATTERNS):
                 continue
             target = overlay_root / rel
-            if target.is_file() and not target.is_symlink():
+            known = target.is_file() and not target.is_symlink()
+            new_module = (path.suffix == ".py" and "/" in rel and top.name != "tests"
+                          and not target.exists() and not target.is_symlink()
+                          and target.parent.is_dir()
+                          and target.parent.resolve().is_relative_to(overlay_root.resolve()))
+            if known or new_module:
                 copy_file_nofollow(path, target)
                 shadowed.append(rel)
     return shadowed
+
+
+def script_folders(spec_dir: Path, overlay_root: Path) -> list[str]:
+    """Folders of the overlay whose files import each other by bare name, as
+    `scripts/` does, for each such folder the workspace writes into.
+
+    A script started from the checkout finds its neighbours because Python puts
+    its own folder on the path. The spec's copy of it lies alone in the
+    workspace, so the overlay's folder has to be on the path instead (DEV-1224).
+    """
+    found: set[str] = set()
+    for path in spec_dir.rglob("*.py"):
+        rel = path.relative_to(spec_dir)
+        if (len(rel.parts) < 2 or rel.parts[0] in (_WORKSPACE_SRC_DIR, "tests")
+                or any(part in _SPEC_SKIP_PATTERNS or part.startswith(".")
+                       for part in rel.parts)):
+            continue
+        folder = overlay_root / rel.parent
+        if folder.is_dir() and not (folder / "__init__.py").exists():
+            found.add(str(folder))
+    return sorted(found)
 
 
 def _materialize_committed_tree(spec_dir: Path, overlay_root: Path) -> Optional[Path]:
@@ -1535,6 +1563,7 @@ def _run_local_tests(spec_dir: Path, framework: str, timeout: int,
                 # The committed tree is there. The repository's packages beside
                 # src/ (mac_runner) import from its root, as in a checkout.
                 paths.append(str(overlay_root))
+                paths += script_folders(spec_dir, overlay_root)
             shared = overlay_root / "tests" / "conftest.py"
             if shared.is_file() and not (spec_dir / "tests" / "conftest.py").exists():
                 # The spec's own tests sit outside the repository's tests/, so

@@ -219,6 +219,22 @@ fi
 # restart and is fatal: restarting services whose code did not change would
 # report new PIDs and a healthy server while the old code is still what runs,
 # the half-applied deploy this script exists to make loud (DEV-293).
+# A spec for this repository that names `main` as its base has its files read
+# from `main` in the deploy copy, while its tests run on the commit checked out
+# there. So the name has to follow the checkout: left behind, the models are
+# shown old files and write changes that undo what was merged since (DEV-1223).
+move_deployed_main() {
+  # Checked out itself, main is already where HEAD is, and git refuses to move it.
+  if [[ "$(dgit symbolic-ref --quiet HEAD || true)" == "refs/heads/main" ]]; then
+    return 0
+  fi
+  if ! dgit branch --quiet --force main "$1"; then
+    echo "!! ${DEPLOY_ROOT}: could not move its branch main to ${1:0:12}. Specs for this" >&2
+    echo "   repository would be shown older files. Nothing was restarted." >&2
+    exit 1
+  fi
+}
+
 sync_deploy_root() {
   [[ "${DEPLOY_TARGET}" == "1" ]] || return 0
   local want have
@@ -238,6 +254,7 @@ sync_deploy_root() {
   fi
   if [[ "${want}" == "${have}" ]]; then
     echo "    = already at ${want:0:12}"
+    [[ "${DRY_RUN}" == "1" ]] || move_deployed_main "${want}"
     return 0
   fi
   if [[ "${DRY_RUN}" == "1" ]]; then
@@ -254,6 +271,7 @@ sync_deploy_root() {
     exit 1
   fi
   echo "    + checked out ${want:0:12}"
+  move_deployed_main "${want}"
   # The copy has a venv of its own, and this script installs nothing.
   if ! dgit diff --quiet "${have}" "${want}" -- pyproject.toml; then
     echo "    ! pyproject.toml changed between the two commits. If dependencies moved,"
