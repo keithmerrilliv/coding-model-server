@@ -61,6 +61,19 @@ function emptyRow(spec: Spec): Row {
   };
 }
 
+// When the last thing in the spec ended: a task, or a gate that was answered.
+// The spec's own `updated_at` only moves with its status, so a spec that has
+// been executing for an hour would seem to have been between two steps so long.
+function lastEnd(spec: Spec, detail: SpecDetailResponse): string {
+  const ends = [
+    ...(detail.tasks || []).map((t) => t.completed_at),
+    ...(detail.all_gates || []).map((g) => g.responded_at),
+  ].filter((t): t is string => t !== null && t !== undefined);
+  return ends.length > 0
+    ? ends.reduce((a, b) => (Date.parse(b) > Date.parse(a) ? b : a))
+    : spec.updated_at;
+}
+
 export function rowOf(spec: Spec, detail: SpecDetailResponse | null): Row {
   const row = emptyRow(spec);
   const tasks: Task[] = detail ? detail.tasks || [] : [];
@@ -100,15 +113,16 @@ export function rowOf(spec: Spec, detail: SpecDetailResponse | null): Row {
     return row;
   }
 
-  // Rule 3 — the spec itself says it is waiting on a human; this also
-  // covers the moment before the detail has arrived.
-  if (spec.status === "plan_review") {
+  // Rule 3 — before the detail has arrived, the spec's own status says
+  // whether it waits on a human. Once the detail is there it has no open gate
+  // (rule 1), so the answer was given and the pipeline has yet to act on it.
+  if (detail === null && spec.status === "plan_review") {
     row.state = "waiting";
     row.step = "Plan approval";
     row.since = spec.updated_at;
     return row;
   }
-  if (spec.status === "needs_clarification") {
+  if (detail === null && spec.status === "needs_clarification") {
     row.state = "waiting";
     row.step = "Clarification";
     row.since = spec.updated_at;
@@ -124,6 +138,7 @@ export function rowOf(spec: Spec, detail: SpecDetailResponse | null): Row {
   }
 
   // Rule 5.
+  if (detail) row.since = lastEnd(spec, detail);
   return row;
 }
 

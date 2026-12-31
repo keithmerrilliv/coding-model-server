@@ -17,6 +17,7 @@ const AgentBox: React.FC<{ model: ModelInfo }> = ({ model }) => (
 const AgentsGrid: React.FC = () => {
   const [models, setModels] = useState<ModelInfo[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [loaded, setLoaded] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -28,6 +29,7 @@ const AgentsGrid: React.FC = () => {
         setError(res.error);
       } else if (res.data) {
         setModels(res.data.data);
+        setLoaded(true);
         setError(null);
       }
     };
@@ -49,7 +51,7 @@ const AgentsGrid: React.FC = () => {
         {inUse.map((m) => (
           <AgentBox key={m.id} model={m} />
         ))}
-        {inUse.length === 0 && !error && <p>Loading agents...</p>}
+        {!loaded && !error && <p>Loading agents...</p>}
       </div>
       {evalOnly.length > 0 && (
         <details className="agents-eval-only">

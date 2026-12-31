@@ -156,6 +156,11 @@ tr:hover { background: #f8f9fa; cursor: pointer; }
 .in-flight-step { font-size: 12px; color: #6c757d; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .in-flight-progress { font-size: 12px; color: #6c757d; }
 .in-flight-time { font-size: 12px; color: #6c757d; font-variant-numeric: tabular-nums; flex: 0 0 auto; }
+/* Narrow: the title on lines of its own, in full, and the rest under it. */
+@media (max-width: 640px) {
+  .in-flight-title { flex-basis: 100%; order: -1; white-space: normal; }
+  .in-flight-step { white-space: normal; }
+}
 .in-flight-detail { padding: 0 12px 14px; }
 .in-flight-detail-link { display: inline-block; margin-bottom: 8px; font-size: 13px; color: var(--color-primary); text-decoration: none; }
 .in-flight-detail-link:hover { text-decoration: underline; }

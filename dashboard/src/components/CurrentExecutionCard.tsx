@@ -54,9 +54,9 @@ const CurrentExecutionCard: React.FC = () => {
       if (cancelled) return;
 
       if (listRes.error) {
-        // Show the error but keep the rows that are still known.
+        // Show the error but keep the rows that are still known. Without any,
+        // the error stands alone: nothing is known about what is in flight.
         setError(listRes.error);
-        setLoaded(true);
         return;
       }
 
@@ -104,13 +104,13 @@ const CurrentExecutionCard: React.FC = () => {
     <div className="card">
       <div className="current-execution-header">
         <h2>In flight</h2>
-        <span className="in-flight-summary">{summaryOf(rows)}</span>
+        {loaded && <span className="in-flight-summary">{summaryOf(rows)}</span>}
       </div>
 
       {error && <div className="api-error">{error}</div>}
 
       {rows.length === 0 ? (
-        <p>{loaded ? "No spec is in flight." : "Loading…"}</p>
+        (loaded || !error) && <p>{loaded ? "No spec is in flight." : "Loading…"}</p>
       ) : (
         <div className="in-flight-list">
           {rows.map((row) => {

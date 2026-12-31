@@ -234,3 +234,24 @@ test("T10 splitModels", () => {
   assert.equal(inUse.map((m) => m.id).join(","), "m2,m3");
   assert.equal(evalOnly.map((m) => m.id).join(","), "m1");
 });
+
+test("between two steps, the time counts from the last end", () => {
+  const detail = mkDetail({
+    tasks: [
+      mkTask({ status: "done", completed_at: "2025-06-01T09:00:00Z" }),
+      mkTask({ id: "t2", status: "pending" }),
+    ],
+    all_gates: [mkGate({ responded_at: "2025-06-01T09:30:00Z" })],
+  });
+  const row = rowOf(mkSpec({ updated_at: "2025-06-01T08:00:00Z" }), detail);
+  assert.equal(row.step, "Between steps");
+  assert.equal(row.since, "2025-06-01T09:30:00Z");
+});
+
+test("a gate that was answered no longer waits for anybody", () => {
+  for (const status of ["plan_review", "needs_clarification"]) {
+    const row = rowOf(mkSpec({ status }), mkDetail({}));
+    assert.equal(row.state, "running");
+    assert.equal(row.step, "Between steps");
+  }
+});
