@@ -1724,6 +1724,37 @@ def runner_version() -> "dict | None":
         return None
 
 
+def runner_repos() -> "list[str] | None":
+    """The repositories the Mac runner has registered, or None when it
+    cannot say (DEV-1114).
+
+    None on any failure, including an older runner with no such route —
+    a runner that does not answer is handled elsewhere and is no fault
+    of the plan. Without a key it would only be refused, so it is not asked.
+    """
+    if not MAC_RUNNER_API_KEY:
+        return None
+    try:
+        resp = _SESSION.get(
+            f"{MAC_RUNNER_URL.rstrip('/')}/v1/repos",
+            headers={"X-Runner-Key": MAC_RUNNER_API_KEY}, timeout=15,
+        )
+    except requests.RequestException:
+        return None
+    if resp.status_code != 200:
+        return None
+    try:
+        data = resp.json()
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    repos = data.get("repos")
+    if not isinstance(repos, list):
+        return None
+    return repos
+
+
 def _log_runner_version(framework: str, timeout: int) -> None:
     """One line per dispatch naming the runner's commit, and a warning when its
     timeout table disagrees with ours.
