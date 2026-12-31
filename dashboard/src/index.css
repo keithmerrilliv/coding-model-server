@@ -142,10 +142,28 @@ tr:hover { background: #f8f9fa; cursor: pointer; }
 /* Overview "Current Execution" card wrapping the DAG (DEV-428). */
 .current-execution-header { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .current-execution-header h2 { margin: 0; }
-.current-execution-meta { display: flex; flex-direction: column; gap: 2px; margin: 8px 0 14px; }
-.current-execution-title { font-size: 15px; font-weight: 600; color: var(--color-primary); text-decoration: none; }
-.current-execution-title:hover { text-decoration: underline; }
-.current-execution-sub { font-size: 11px; color: #6c757d; }
+/* Overview "In flight" list (DEV-1222). */
+.in-flight-summary { font-size: 12px; color: #6c757d; font-weight: 400; }
+.in-flight-list { display: flex; flex-direction: column; margin-top: 8px; }
+.in-flight-item { border-bottom: 1px solid var(--color-border); }
+.in-flight-item:last-child { border-bottom: none; }
+.in-flight-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; width: 100%; text-align: left; padding: 10px 12px; font: inherit; color: inherit; background: none; border: none; border-left: 3px solid transparent; cursor: pointer; }
+.in-flight-row:hover { background: #f8f9fa; }
+.in-flight-row:focus-visible { outline: 2px solid var(--color-primary); outline-offset: -2px; background: #f8f9fa; }
+.in-flight-row-waiting { border-left: 3px solid var(--color-warning); }
+.in-flight-row-running, .in-flight-row-queued { border-left: 3px solid transparent; }
+.in-flight-title { flex: 1 1 220px; min-width: 0; font-size: 14px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.in-flight-step { font-size: 12px; color: #6c757d; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.in-flight-progress { font-size: 12px; color: #6c757d; }
+.in-flight-time { font-size: 12px; color: #6c757d; font-variant-numeric: tabular-nums; flex: 0 0 auto; }
+.in-flight-detail { padding: 0 12px 14px; }
+.in-flight-detail-link { display: inline-block; margin-bottom: 8px; font-size: 13px; color: var(--color-primary); text-decoration: none; }
+.in-flight-detail-link:hover { text-decoration: underline; }
+.agents-eval-only { margin-top: 12px; padding-top: 10px; border-top: 1px dashed var(--color-border); }
+.agents-eval-only > summary { font-size: 12px; color: #6c757d; cursor: pointer; }
+.agents-eval-only > .grid { margin-top: 12px; }
+.agent-box { padding: 12px; border: 1px solid var(--color-border); border-radius: var(--radius); }
+.agent-box-desc { font-size: 12px; color: #6c757d; margin-top: 4px; line-height: 1.4; }
 
 /* DEV-726 — host CPU telemetry card */
 .chart-col-note { display: block; font-size: 11px; color: #6c757d; font-style: italic; margin-top: 6px; }
