@@ -501,6 +501,8 @@ class TestNewFilesBesideSrc:
     """DEV-1224: outside src/, only files the repository already had reached the
     test tree, so a correct new module there failed every attempt."""
 
+    @pytest.mark.skipif(not _repo_root_is_a_checkout(),
+                        reason="the repository root is not a git checkout")
     def test_a_new_module_of_the_mac_runner_can_be_imported(self, tmp_path, monkeypatch):
         """spec_56b7e160: server.py was copied, the module it imports was not."""
         monkeypatch.delenv(tr.EXISTING_TESTS_MODE_ENV, raising=False)
@@ -516,6 +518,8 @@ class TestNewFilesBesideSrc:
         assert passed is True, output[-3000:]
         assert tr.parse_test_split(output).new_passed == 1
 
+    @pytest.mark.skipif(not _repo_root_is_a_checkout(),
+                        reason="the repository root is not a git checkout")
     def test_a_new_script_finds_its_neighbours(self, tmp_path, monkeypatch):
         """spec_ed57c907: scripts/eval_paired.py imports eval_report by bare name."""
         monkeypatch.delenv(tr.EXISTING_TESTS_MODE_ENV, raising=False)

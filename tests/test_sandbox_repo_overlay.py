@@ -94,6 +94,9 @@ def _capture_confined(captured):
     return fake
 
 
+@pytest.mark.skipif(not (tr._SERVER_REPO_ROOT / ".git").exists(),
+                    reason="the committed tree is read with git; the pipeline runs this suite on an "
+                           "extract of it, where this failed any spec that edits test_runner (DEV-1224)")
 def test_pytest_self_target_sets_pythonpath_and_ignore(spec_dir):
     captured = {}
     with mock.patch.object(tr, "_run_confined", _capture_confined(captured)):
