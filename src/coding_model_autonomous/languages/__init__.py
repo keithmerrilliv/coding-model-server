@@ -144,6 +144,16 @@ def pack_for_framework(framework: "str | None") -> Optional[LanguagePack]:
     return next((p for p in PACKS.values() if fw in p.frameworks), None)
 
 
+def count_tests_in(path: str, source: str, framework: "str | None") -> int:
+    """Test declarations in one file that *framework* would run: by the rules
+    of the file's own language where the framework runs that one too, and by
+    those of the framework's language otherwise."""
+    fw = str(framework or "").lower()
+    own = pack_for_path(path)
+    pack = own if own and fw in own.also_tested_by else pack_for_framework(fw)
+    return pack.count_tests(source) if pack else 0
+
+
 def render_rules(paths: "list[str]") -> str:
     """Every standing rules section the file set's languages carry, or ""
     so a prompt without them stays byte-identical."""

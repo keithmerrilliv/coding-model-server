@@ -36,9 +36,10 @@ logger = logging.getLogger("orchestrator.executor")
 
 # Paths that carry tests, across the frameworks this pipeline dispatches:
 # a tests/ or Tests/ directory component, pytest's test_*.py, Swift's
-# *Tests.swift, and the JS *.test.* / *.spec.* conventions.
+# *Tests.swift, Objective-C's *Tests.m, and the JS *.test.* / *.spec.*
+# conventions.
 TEST_PATH_RE = re.compile(
-    r"(^|/)[Tt]ests?/|(^|/)test_[^/]+\.py$|[Tt]ests\.swift$|\.(test|spec)\.[jt]sx?$"
+    r"(^|/)[Tt]ests?/|(^|/)test_[^/]+\.py$|[Tt]ests\.(?:swift|mm?)$|\.(test|spec)\.[jt]sx?$"
 )
 
 
@@ -1297,7 +1298,7 @@ def reviewer_change_summary(code_files: list[tuple[str, str]],
     pack = languages.pack_for_framework(test_framework)
     tests_line = ""
     if pack is not None and pack.counts_tests:
-        counts = [(p, pack.count_tests(c)) for p, c in code_files]
+        counts = [(p, languages.count_tests_in(p, c, test_framework)) for p, c in code_files]
         total = sum(n for _, n in counts)
         holders = sum(1 for _, n in counts if n)
         tests_line = (f"\nThe attempt's files declare {total} test function(s) "
