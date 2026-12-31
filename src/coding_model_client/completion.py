@@ -123,6 +123,9 @@ def _compress_history(messages, keep_recent=6, summary_len=200):
 # Main completion function
 # ---------------------------------------------------------------------------
 
+KEY_REFUSED = "key_refused"
+
+
 def get_completion(history, model, agent_theme, agentic_context=None,  # noqa: C901
                    tools=None, tool_choice=None):
     """Get a streaming completion from the server.
@@ -130,7 +133,8 @@ def get_completion(history, model, agent_theme, agentic_context=None,  # noqa: C
     Returns ``(response_text, finish_reason, tool_calls)`` on success, or
     ``(None, None, None)`` on failure.  ``finish_reason`` is ``"stop"`` for
     normal completion, ``"length"`` for truncation, ``"tool_calls"`` when
-    the model emitted a native tool invocation.
+    the model emitted a native tool invocation.  A refused key returns
+    ``(None, KEY_REFUSED, None)`` so the caller can abort instead of retrying.
 
     ``tool_calls`` is a list of OpenAI-shape dicts (``{id, type, function:{
     name, arguments}}``) reassembled from streaming deltas, or ``None`` when
@@ -264,6 +268,16 @@ def get_completion(history, model, agent_theme, agentic_context=None,  # noqa: C
 
             if response.status_code != 200:
                 stop_progress.set()
+                if response.status_code in (401, 403):
+                    # Not a context problem and not worth retrying: the
+                    # configured key is simply wrong (DEV-1204).
+                    print_colored(
+                        f"\nThe server refused this client's key "
+                        f"(HTTP {response.status_code}). Set ADMIN_API_KEY to "
+                        f"the server's value and start the client again.",
+                        COLORS['FAIL']
+                    )
+                    return None, KEY_REFUSED, None
                 error_text = response.text
                 if _is_context_error(error_text) and _try_trim_and_retry():
                     stop_progress = threading.Event()

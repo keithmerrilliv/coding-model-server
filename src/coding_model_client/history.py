@@ -3,7 +3,6 @@ import os
 import re
 import glob
 import json
-import shutil
 from datetime import datetime
 
 from coding_model_client.config import config, COLORS, print_colored
@@ -24,34 +23,6 @@ def session_path(name):
     """Get file path for a named session."""
     safe_name = re.sub(r'[^\w\-]', '_', name) if name else "default"
     return os.path.join(config.SESSION_DIR, f"{safe_name}.json")
-
-
-def migrate_legacy_sessions():
-    """One-time migration from flat files in ~/ to ~/.coding_model_sessions/."""
-    ensure_session_dir()
-    migrated = 0
-    # Default session
-    legacy_default = os.path.expanduser("~/.coding_model_chat_history.json")
-    if os.path.exists(legacy_default):
-        new_path = session_path("default")
-        if not os.path.exists(new_path):
-            try:
-                shutil.move(legacy_default, new_path)
-                migrated += 1
-            except Exception as e:
-                print_colored(f"Warning: Could not migrate default session: {e}", COLORS['WARNING'])
-    # Named sessions
-    for legacy in glob.glob(os.path.expanduser("~/.coding_model_chat_history_*.json")):
-        name = os.path.basename(legacy).replace(".coding_model_chat_history_", "").replace(".json", "")
-        new_path = session_path(name)
-        if not os.path.exists(new_path):
-            try:
-                shutil.move(legacy, new_path)
-                migrated += 1
-            except Exception as e:
-                print_colored(f"Warning: Could not migrate session {name}: {e}", COLORS['WARNING'])
-    if migrated:
-        print_colored(f"Migrated {migrated} session(s) to {config.SESSION_DIR}/", COLORS['CYAN'])
 
 
 def list_sessions():
