@@ -350,6 +350,10 @@ this host is tested with its own files only.
   it, before any human gate. The event carries both counts.
 * **jest and vitest:** packages are installed in the checkout, with the
   repository's own `package.json` and lockfile, and its whole suite runs.
+  Before it, `tsc --noEmit` runs when the repository has a `tsconfig.json` and
+  TypeScript: these two never look at types. An error the spec added is a build
+  failure, and goes back to the model before any gate; one the repository had
+  before is not counted, and a compiler that cannot finish fails nobody.
 * **`node_test`:** the spec's tests and those in the same folders.
 
 ### JS dependency provisioning

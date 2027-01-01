@@ -1,9 +1,8 @@
 """The repository's own TypeScript compiler beside the jest and vitest runs.
 
 vitest and jest strip the types of TypeScript and never check them, so code
-that does not compile passes their tests and gets delivered: on 2027-01-01 two
-type errors went out over 545 green tests. For Swift the compiler decides
-before anybody looks; this gives TypeScript the same, by running the
+that does not compile can pass every one of their tests. For Swift the compiler
+decides before anybody looks; this gives TypeScript the same, by running the
 repository's own `tsc --noEmit` in the checkout the tests run in.
 
 The compiler also reads whatever was already wrong before this spec arrived,
