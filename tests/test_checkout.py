@@ -122,6 +122,13 @@ def test_a_protected_file_keeps_the_repositorys_version(demo, tree):
     assert written.kept_base == ["docs/guide.md"] and written.files == ["pkg/edited.py"]
 
 
+def test_a_protected_file_may_begin_with_a_dot(demo):
+    assert co.repository_paths([".env.example", "./docs/a.md", " /b ", "", None]) == {
+        ".env.example", "docs/a.md", "b"}
+    kept, dropped = tr._drop_protected([{"path": ".env.example"}, {"path": "a"}], [".env.example"])
+    assert dropped == [".env.example"] and kept == [{"path": "a"}]
+
+
 def test_no_link_is_followed_on_either_side(demo, tmp_path):
     secret = tmp_path / "secret"
     _write(secret, {"key": "secret"})
@@ -230,9 +237,31 @@ def test_a_test_that_passes_the_second_time_is_no_regression(demo, tmp_path):
     assert co.parse_results(output).existing_failed_ids == []
 
 
+def test_a_test_that_fails_once_on_the_base_is_not_left_out(demo, tmp_path):
+    flag = tmp_path / "flag"
+    demo.commit({"tests/test_flaky.py": "from pathlib import Path\n\ndef test_flaky():\n"
+                                        f"    f = Path({str(flag)!r})\n"
+                                        "    if f.exists():\n        f.unlink()\n        assert False\n"})
+    demo.spec({"tests/test_new.py": "def test_it():\n    pass\n"})
+    flag.write_text("")
+    passed, output = demo.run()
+    assert passed and "left out" not in output
+    assert co.parse_results(output).existing_passed == 2
+
+
+def test_a_base_run_that_broke_is_tried_again_the_next_time(demo):
+    def broken(cmd, tree, timeout, env):
+        return False, "bwrap: setting up uid map: Permission denied"
+
+    demo.spec({"tests/test_new.py": "def test_it():\n    pass\n"})
+    assert not demo.run(runner=broken)[0]
+    passed, output = demo.run()
+    assert passed and co.parse_results(output).existing_passed == 1
+
+
 def test_a_suite_that_does_not_finish_on_the_base_is_not_held_against_the_spec(demo):
     def hanging(cmd, tree, timeout, env):
-        if "--continue-on-collection-errors" in cmd:
+        if "--ignore" in cmd or "--deselect" in cmd or cmd[-1] == "--continue-on-collection-errors":
             return False, "tests timed out after 300s"
         return plain(cmd, tree, timeout, env)
 
