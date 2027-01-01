@@ -38,6 +38,7 @@ from coding_model_server.daemon import budgeting
 from coding_model_server.daemon import build_feedback
 from coding_model_server.daemon import planning
 from coding_model_server.daemon import policy_gate
+from coding_model_server.daemon import reviewer_tests
 from coding_model_autonomous.workspace import (
     ArtifactLedger,
 )
@@ -824,6 +825,7 @@ def _run_reviewer(db: Database, spec: Spec, task, spec_dir) -> None:
     tests_passed = False
     test_output = ""
     tests_skipped_reason = ""
+    added = reviewer_tests.Added()
     if not tests_required:
         # The plan explicitly waived tests. Trusting the verdict alone is a
         # deliberate operator choice here, not an accident of control flow.
@@ -840,9 +842,14 @@ def _run_reviewer(db: Database, spec: Spec, task, spec_dir) -> None:
             spec.id,
         )
     else:
+        written = reviewer_tests.hashes(spec_dir, review_outcomes)
         tests_passed, test_output = _run_reviewer_tests(
             db, spec, task, spec_dir, framework, test_strategy,
         )
+        # Before the arbitration below, which passes an attempt whose own tests
+        # pass without the reviewer's: one that failed is advice, not a file.
+        added = reviewer_tests.judge(spec_dir, written, passed=tests_passed)
+        reviewer_tests.record(db, spec, task, added)
         if not tests_passed and _reviewer_run_had_no_verdict(
                 db, spec, task, test_output):
             return
@@ -883,7 +890,7 @@ def _run_reviewer(db: Database, spec: Spec, task, spec_dir) -> None:
                 f"## Release approval: {spec.title}\n\n"
                 f"Spec ID: `{spec.id}`\n\n"
                 f"Tests **PASSED**. Reviewer verdict: **PASS**.{tolerant_block}"
-                f"{ledger_block}\n\n"
+                f"{ledger_block}{added.markdown()}\n\n"
                 f"### Review Report\n\n{result.review_md}\n\n"
                 f"{gate_output.render_for_gate(test_output, log_path=planning._test_log_path(db, spec))}\n\n"
                 f"Approve to mark this spec as DONE, or reject to send "
@@ -926,7 +933,7 @@ def _run_reviewer(db: Database, spec: Spec, task, spec_dir) -> None:
                     f"Tests **PASSED**, but the reviewer's static verdict is "
                     f"**FAIL**. The findings below are UNCONFIRMED by the "
                     f"test run (DEV-560) — judge them on their merits before "
-                    f"trusting them.{tolerant_block}{ledger_block}\n\n"
+                    f"trusting them.{tolerant_block}{ledger_block}{added.markdown()}\n\n"
                     f"### Review Report\n\n{result.review_md}\n\n"
                     f"{gate_output.render_for_gate(test_output, log_path=planning._test_log_path(db, spec))}\n\n"
                     f"Approve to mark this spec as DONE, or reject to send "

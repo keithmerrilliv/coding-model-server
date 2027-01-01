@@ -31,7 +31,7 @@ import re
 import shutil
 import subprocess
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Optional
 
@@ -356,6 +356,7 @@ class DeliveryResult:
     status: str            # 'pushed' | 'skipped' | 'failed'
     detail: str
     branch: Optional[str] = None
+    left_out: "dict[str, str]" = field(default_factory=dict)   # extra test -> why
 
 
 # ── Delivery owed ────────────────────────────────────────────────────────────
@@ -508,11 +509,37 @@ def _err_tail(proc, limit: int = 400) -> str:
     return (proc.stderr or "").strip()[-limit:]
 
 
+def _add_extra_tests(spec_dir: Path, repo: Path, tests: "dict[str, str]",
+                     ) -> "tuple[list[str], dict[str, str]]":
+    """Copy the reviewer's tests into the clone: (copied, left out with why)."""
+    taken: list[str] = []
+    left_out: dict[str, str] = {}
+    for rel, sha in tests.items():
+        why = unsafe_artifact_reason(spec_dir, rel) or _destination_refusal(repo, rel)
+        if why is None and os.path.lexists(repo / rel):
+            why = "the repository has a file there"
+        if why is None:
+            try:
+                data = read_bytes_nofollow(spec_dir / rel)
+                if hashlib.sha256(data).hexdigest() != sha:
+                    why = "it changed after its tests ran"
+            except OSError as e:
+                why = f"it could not be read ({e})"
+        if why is not None:
+            left_out[rel] = why
+            continue
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_bytes(data)
+        taken.append(rel)
+    return taken, left_out
+
+
 def deliver_spec(spec_id: str, spec_title: str, spec_dir: Path,
                  code_paths: "list[str]", repo_name: Optional[str],
                  protected_paths: "list[str]",
                  tested_hashes: "dict | None" = None,
-                 build_check_required: "str | None" = None) -> DeliveryResult:
+                 build_check_required: "str | None" = None,
+                 extra_tests: "dict[str, str] | None" = None) -> DeliveryResult:
     """Apply the spec's code artifacts to a pipeline branch and push it.
 
     `code_paths` are repo-relative artifact paths; only files that exist in
@@ -524,6 +551,10 @@ def deliver_spec(spec_id: str, spec_title: str, spec_dir: Path,
     check verified (see verify_tested_manifest); None when no check recorded
     one. `build_check_required` is the plan's test framework when the plan
     required a build check; then None hashes refuse the delivery (DEV-1050).
+
+    `extra_tests` are tests the reviewer added, by path, with the sha256 they
+    had when they ran (DEV-1233). They go along as new files only. One that
+    cannot is left out and named in the result, and never stops the code.
     """
     if not repo_name:
         return DeliveryResult(
@@ -642,6 +673,9 @@ def deliver_spec(spec_id: str, spec_title: str, spec_dir: Path,
             dst = repo / rel
             dst.parent.mkdir(parents=True, exist_ok=True)
             dst.write_bytes(payloads[rel])
+        taken, left_out = _add_extra_tests(
+            spec_dir, repo, {rel: sha for rel, sha in (extra_tests or {}).items()
+                             if rel not in protected and rel not in payloads})
         add = _git(repo, "add", "-A")
         if add.returncode != 0:
             return DeliveryResult(
@@ -675,6 +709,8 @@ def deliver_spec(spec_id: str, spec_title: str, spec_dir: Path,
             return DeliveryResult(
                 "failed", f"push to {url} failed: {_err_tail(push)}")
         detail = f"{len(deliverable)} file(s) committed to {branch} of {url}"
+        if taken:
+            detail += f", with {len(taken)} test file(s) the reviewer added"
         if verified_note:
             detail += f" — {verified_note}"
         detail += (f"; cut from default branch {head[:12]}"
@@ -684,7 +720,7 @@ def deliver_spec(spec_id: str, spec_title: str, spec_dir: Path,
         if assessment.renames:
             detail += ("; tests renamed on a current base (DEV-810):\n"
                        + "\n".join(assessment.renames))
-        return DeliveryResult("pushed", detail, branch=branch)
+        return DeliveryResult("pushed", detail, branch=branch, left_out=left_out)
     except Exception as e:  # never let delivery take down the tick
         return DeliveryResult("failed", f"{type(e).__name__}: {e}")
     finally:
