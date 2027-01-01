@@ -327,6 +327,31 @@ The Xcode path expects a project that is **committed to the repo** — the runne
 only materializes a git worktree and applies patches; nothing regenerates an
 `.xcodeproj` on the Mac side.
 
+### Where a spec's tests run
+
+On this host they run in a real checkout of the spec's repository (DEV-1225). When the
+`test_strategy` names a `repo` whose `AUTONOMOUS_DELIVERY_REMOTES` entry is a
+local git directory (e.g. `/srv/git/<repo>.git`), its tests run in that
+repository at the commit whose files the models were shown: a git folder of one
+commit in `/tmp`, with the spec's files written over it (paths in
+`protected_paths` keep the repository's version). `checkout.py` builds it for
+every local framework. This repository gets one without an entry as well, made
+from the copy the code runs from. The sandbox shows the checkout and nothing
+else of the spec, nothing runs git in it after the tests, and it is deleted
+after the run. The output starts with a `[checkout]` line, and the `TEST_RAN`
+event carries the commit (`checkout_sha`). A spec whose repository is not on
+this host is tested with its own files only.
+
+* **Python:** the spec's own tests run one after the other, and the
+  repository's whole suite in parallel. What already fails on the unchanged
+  commit, for want of a library or a network, is found by running the suite on
+  it once, and is left out and named in the output. A test of the repository
+  counts as broken when it then fails twice: a `tests_failed` verdict that names
+  it, before any human gate. The event carries both counts.
+* **jest and vitest:** packages are installed in the checkout, with the
+  repository's own `package.json` and lockfile, and its whole suite runs.
+* **`node_test`:** the spec's tests and those in the same folders.
+
 ### JS dependency provisioning
 
 There are two JavaScript paths, and they differ in exactly one way: whether the
@@ -357,34 +382,6 @@ writing `ignore-scripts=false` into an `.npmrc` beside its `package.json`
 (pinned by a test). The cost is packages needing a native build step
 (node-gyp); React, react-dom, vitest, jest, jsdom and Testing Library are all
 pure JS and unaffected.
-
-**A Python spec is tested in a real checkout (DEV-1225).** When the
-`test_strategy` names a `repo` whose `AUTONOMOUS_DELIVERY_REMOTES` entry is a
-local git directory, its tests run in that repository at the commit whose files
-the models were shown, as a git folder of one commit in `/tmp`, with the spec's
-files written over it (`checkout.py`). This repository has a checkout without an
-entry as well, made from the copy the code runs from. Two things run there: the
-spec's own tests, one after the other, and the repository's whole suite in
-parallel. What already fails on the unchanged commit, for want of a library or a
-network, is found by running the suite on it once, and is left out and named in
-the output. A test of the repository counts as broken when it then fails twice:
-a `tests_failed` verdict that names it, before any human gate. The sandbox shows
-the checkout and nothing else of the spec, nothing runs git in it after the
-tests, and it is deleted after the run. The `TEST_RAN` event carries the commit
-(`checkout_sha`) and both counts. A Python spec without such a repository is
-tested with its own files only.
-
-**A spec on an existing repository runs in that repository (DEV-1019).** When
-the `test_strategy` names a `repo` whose `AUTONOMOUS_DELIVERY_REMOTES` entry is
-a local git directory (e.g. `/srv/git/<repo>.git`), both phases run in
-`.repo_overlay/node_tree`: `git archive <base_ref>` of that repository, with
-every workspace file written over it (paths in `protected_paths` keep the
-base's content). The repository's own `package.json`, lockfile, test config and
-unchanged modules are therefore present, and the whole suite runs. The test
-output starts with a `[repo tree: <repo> at <ref> (<sha>)…]` line. Delivery is
-unaffected: it takes its files from the recorded code artifacts, never from the
-tree. A repo whose remote is a URL gets no tree, and its run sees only the
-workspace, as before.
 
 Prefer **vitest** for anything with JSX/TSX — its built-in esbuild transform
 needs no babel or ts-jest configuration. Pair it with `environment: 'jsdom'`

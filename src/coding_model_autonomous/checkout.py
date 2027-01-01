@@ -35,7 +35,7 @@ import threading
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Iterator, Optional
+from typing import Callable, Iterable, Iterator, Optional
 
 from .workspace import CONTAINED_DIR, RUN_RECORDS, copy_file_nofollow, ensure_real_dir
 
@@ -120,10 +120,16 @@ class Written:
         return [f for f in self.files if TEST_FILE_RE.search(f) and not f.startswith("src/")]
 
 
+def repository_paths(paths: Optional[Iterable[str]]) -> set[str]:
+    """*paths* as the repository writes them: `./docs/a.md` is `docs/a.md`, and
+    `.env.example` keeps its dot."""
+    return {p.strip().removeprefix("./").lstrip("/") for p in (paths or []) if p and p.strip()}
+
+
 def write_over(spec_dir: Path, tree: Path, protected_paths=None) -> Written:
     """Write the spec's files over *tree*. A file the spec may not touch keeps
     the repository's version, as on the Mac runner."""
-    protected = {p.strip().lstrip("./") for p in (protected_paths or []) if p and p.strip()}
+    protected = repository_paths(protected_paths)
     out = Written()
     for dirpath, dirnames, filenames in os.walk(spec_dir):
         here = Path(dirpath)
@@ -153,6 +159,32 @@ def write_over(spec_dir: Path, tree: Path, protected_paths=None) -> Written:
     return out
 
 
+@dataclass
+class ForSpec:
+    """A checkout with a spec's files over it, or the reason there is none."""
+    header: str
+    sha: str = ""
+    tree: Optional[Path] = None
+    written: Written = field(default_factory=Written)
+
+    def readable(self, output: str) -> str:
+        """Paths as the repository has them, which is how every reader knows them."""
+        return output.replace(f"{self.tree}/", "").replace(str(self.tree), ".")
+
+
+@contextmanager
+def for_spec(spec_dir: Path, repo: str, source: str, ref: Optional[str],
+             protected_paths=None) -> Iterator[ForSpec]:
+    sha = resolve(source, ref)
+    if sha is None:
+        yield ForSpec(f"{CHECKOUT_MARKER} {repo} has no commit {ref or 'HEAD'!r} in {source}: "
+                      "no tests were run")
+        return
+    with checked_out(source, sha, spec_dir.name) as tree:
+        written = write_over(spec_dir, tree, protected_paths)
+        yield ForSpec(header(repo, ref, sha, written), sha, tree, written)
+
+
 # ── the tests of a Python project ───────────────────────────────────────────
 
 
@@ -163,6 +195,18 @@ class BaseResult:
     tests: tuple[str, ...] = ()       # failing tests
     files: tuple[str, ...] = ()       # files that cannot be loaded
     finished: bool = True
+
+    def lines(self) -> list[str]:
+        """What a reader of the output has to know of it."""
+        out = []
+        if not self.finished:
+            out.append("[the repository's own suite does not finish here even without a "
+                       "change: not run]")
+        unfit = [*self.files, *self.tests]
+        if unfit:
+            out.append(f"[left out, {len(unfit)} that fail here without any change: "
+                       f"{', '.join(unfit[:8])}{', …' if len(unfit) > 8 else ''}]")
+        return out
 
 
 _base_results: dict[tuple[str, str], BaseResult] = {}
@@ -185,14 +229,25 @@ def _environment(tree: Path) -> dict[str, str]:
 
 
 def _pytest(*args: str) -> list[str]:
-    return [sys.executable, "-m", "pytest", "--tb=short", "-p", "no:cacheprovider", *args]
+    # A test that runs for a minute says where it is: one that never ends is
+    # not named by a parallel run.
+    return [sys.executable, "-m", "pytest", "--tb=short", "-p", "no:cacheprovider",
+            "-o", "faulthandler_timeout=60", *args]
+
+
+# Names what failed and why, and goes on past a file that cannot be loaded.
+_BRIEF = ("-q", "-rfE", "--continue-on-collection-errors")
+
+
+def _second_try(failed: list[str]) -> list[str]:
+    return _pytest(*_BRIEF, *failed)
 
 
 def _suite(skip: BaseResult, without: list[str]) -> list[str]:
     """The repository's whole suite as it configures it, less what fails on the
     base and the files the spec wrote, which run by themselves. (`--deselect`
     goes by the beginning of a name: `test_a` takes `test_ab` with it.)"""
-    cmd = _pytest("-q", "-rfE", "--continue-on-collection-errors")
+    cmd = _pytest(*_BRIEF)
     if _WORKERS > 1 and importlib.util.find_spec("xdist"):
         cmd += ["-n", str(_WORKERS), "--dist", "loadfile"]
     for path in dict.fromkeys([*skip.files, *without]):
@@ -204,20 +259,27 @@ def _suite(skip: BaseResult, without: list[str]) -> list[str]:
 
 
 def base_result(source: str, sha: str, run: Run) -> BaseResult:
-    """Run the suite once on the unchanged commit and remember what fails.
+    """Run the suite on the unchanged commit and remember what fails, twice for
+    a single test: one that only fails now and then is not left out.
 
-    Kept for as long as this process lives; a commit never changes."""
+    Kept for as long as this process lives; a commit never changes. A run that
+    ended for another reason than its time says nothing and is not kept."""
     with _base_locks.setdefault((source, sha), threading.Lock()):
         known = _base_results.get((source, sha))
         if known is None:
             with checked_out(source, sha, "base") as tree:
-                _, output = run(_suite(BaseResult(), []), tree, SUITE_TIMEOUT, _environment(tree))
-            failed = failures(output)
+                env = _environment(tree)
+                _, output = run(_suite(BaseResult(), []), tree, SUITE_TIMEOUT, env)
+                failed = failures(output)
+                if failed and len(failed) <= _SECOND_TRY_MAX:
+                    _, again = run(_second_try(failed), tree, SUITE_TIMEOUT, env)
+                    failed = failures(again)
             known = BaseResult(
                 tests=tuple(f for f in failed if "::" in f),
                 files=tuple(f for f in failed if "::" not in f),
                 finished=bool(_SUMMARY_RE.search(output)))
-            _base_results[(source, sha)] = known
+            if known.finished or "timed out after" in output:
+                _base_results[(source, sha)] = known
             logger.info("base of %s at %s: %d test(s) and %d file(s) fail here without any "
                         "change%s", source, sha[:12], len(known.tests), len(known.files),
                         "" if known.finished else "; the suite did not finish")
@@ -233,16 +295,12 @@ def run_python_tests(spec_dir: Path, repo: str, source: str, base_ref: Optional[
     A test of the repository counts as broken when it passes on the base and
     fails twice on the attempt.
     """
-    sha = resolve(source, base_ref)
-    if sha is None:
-        return False, (f"{CHECKOUT_MARKER} {repo} has no commit {base_ref or 'HEAD'!r} in "
-                       f"{source}: no tests were run")
-    base = base_result(source, sha, run)
-    with checked_out(source, sha, spec_dir.name) as tree:
-        written = write_over(spec_dir, tree, protected_paths)
-        env = _environment(tree)
-        own = written.tests
-        parts = [header(repo, base_ref, sha, written, base)]
+    with for_spec(spec_dir, repo, source, base_ref, protected_paths) as made:
+        if made.tree is None:
+            return False, made.header
+        base = base_result(source, made.sha, run)
+        tree, own, env = made.tree, made.written.tests, _environment(made.tree)
+        parts = [made.header, *base.lines()]
 
         suite_ok, suite_ran = True, False
         if base.finished:
@@ -253,7 +311,7 @@ def run_python_tests(spec_dir: Path, repo: str, source: str, base_ref: Optional[
             if not ok and suite_ran:
                 suite_ok = False
                 if failed and len(failed) <= _SECOND_TRY_MAX:
-                    suite_ok, again = run(_pytest("-q", "-rfE", *failed), tree,
+                    suite_ok, again = run(_second_try(failed), tree,
                                           max(timeout, SUITE_TIMEOUT), env)
                     parts += [f"{SECOND_TRY_MARKER} of {len(failed)}, one after the other", again]
 
@@ -263,25 +321,18 @@ def run_python_tests(spec_dir: Path, repo: str, source: str, base_ref: Optional[
             parts += [f"{OWN_MARKER} {json.dumps(own)}", output]
         elif not suite_ran:
             parts.append("no tests ran: the spec wrote none and the repository has none")
-    # Paths as the repository has them, which is how every reader knows them.
-    return suite_ok and own_ok, "\n".join(parts).replace(f"{tree}/", "").replace(str(tree), ".")
+        return suite_ok and own_ok, made.readable("\n".join(parts))
 
 
 # ── saying what ran, and reading it back ────────────────────────────────────
 
 
-def header(repo: str, ref: Optional[str], sha: str, written: Written, base: BaseResult) -> str:
+def header(repo: str, ref: Optional[str], sha: str, written: Written) -> str:
     lines = [f"{CHECKOUT_MARKER} repo={repo} ref={ref or 'HEAD'} sha={sha} written={len(written.files)}"]
     if written.kept_base:
         lines.append(f"[protected, the repository's version kept: {', '.join(written.kept_base)}]")
     if written.links:
         lines.append(f"[not copied, links or special files: {', '.join(written.links)}]")
-    if not base.finished:
-        lines.append("[the repository's own suite does not finish here even without a change: not run]")
-    unfit = [*base.files, *base.tests]
-    if unfit:
-        lines.append(f"[left out, {len(unfit)} that fail here without any change: "
-                     f"{', '.join(unfit[:8])}{', …' if len(unfit) > 8 else ''}]")
     return "\n".join(lines)
 
 
@@ -337,8 +388,9 @@ def existing_output(output: str) -> str:
 
 
 def parse_results(output: str) -> Optional[Results]:
-    """None for a run that was not made in a checkout."""
-    if not _HEADER_RE.search(output or ""):
+    """None for a run whose tests were not told apart: outside a checkout, or
+    a JavaScript suite, which runs as one."""
+    if EXISTING_MARKER not in (output or "") and OWN_MARKER not in (output or ""):
         return None
     suite, again, own = _parts(output)
     return Results(new_passed=_passed(own), new_failed_ids=failures(own),

@@ -22,13 +22,11 @@ import time
 import requests
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import Collection, Optional
 
 from . import checkout, languages, seccomp_filter
 from .workspace import (
     CONTAINED_DIR,
-    copy_file_nofollow,
-    ensure_real_dir,
     scrub_escaping_symlinks,
 )
 
@@ -292,6 +290,8 @@ NODE_MODULES_FRAMEWORKS: frozenset[str] = frozenset({"jest", "vitest"})
 # React install fetches a few hundred MB and would otherwise eat the budget
 # the tests themselves need.
 PYTHON_FRAMEWORKS: frozenset[str] = frozenset({"pytest", "python"})
+LOCAL_FRAMEWORKS: frozenset[str] = NODE_MODULES_FRAMEWORKS | PYTHON_FRAMEWORKS | {"node_test"}
+NODE_TEST_FILE_RE = re.compile(r"\.test\.(?:js|mjs|cjs)$")
 NPM_INSTALL_TIMEOUT = int(os.getenv("CODING_MODEL_NPM_INSTALL_TIMEOUT", "300"))
 
 KNOWN_FRAMEWORKS: frozenset[str] = frozenset(DEFAULT_TIMEOUTS) | {"none"}
@@ -324,13 +324,10 @@ MAC_RUNNER_HTTP_HEADROOM = int(os.getenv("MAC_RUNNER_HTTP_HEADROOM", "360"))
 # linearly with retries and materialized N stale copies of every source
 # file in the git worktree — duplicate-source compilation in glob-based
 # SPM targets (DEV-196).
-# Merged repo+workspace tree for self-target pytest specs (DEV-626). Lives
-# inside spec_dir so the existing RW bind covers it; must never ride along in
-# a delivery patch set or a retry snapshot — hence its place in the skips.
-_REPO_OVERLAY_DIR = ".repo_overlay"
-
 _SPEC_SKIP_PATTERNS = (".pytest_cache", "__pycache__", ".DS_Store",
-                       "test_output.txt", "retry_history", _REPO_OVERLAY_DIR,
+                       "test_output.txt", "retry_history",
+                       # Specs from before DEV-1225 kept their test tree here.
+                       ".repo_overlay",
                        # DEV-738: a contained colliding artifact is kept for
                        # inspection and must participate in no run. Skipping
                        # it here is what makes that true for every framework
@@ -675,14 +672,6 @@ _SERVER_REPO_ROOT = Path(__file__).resolve().parents[2]
 # recognised there too (DEV-1154).
 SELF_REPO_NAME = "coding-model-server"
 
-# DEV-1019: where a jest/vitest run with a `repo` gets the whole repository.
-_NODE_TREE_DIR = "node_tree"
-# Workspace entries that are never written over the repository tree: the
-# pipeline's own bookkeeping directories, and any node_modules a run without
-# a tree installed into the workspace.
-_NODE_TREE_SKIP = frozenset({"retry_history", _REPO_OVERLAY_DIR, CONTAINED_DIR,
-                             "node_modules", ".pytest_cache", "__pycache__"})
-
 
 def repository_source(repo: Optional[str]) -> Optional[str]:
     """The git directory on this host that *repo*'s checkouts are made from:
@@ -698,112 +687,19 @@ def tested_repository(repo: Optional[str], framework: Optional[str]) -> Optional
     """The git directory a *framework* run of *repo* is tested against on this
     host, or None when its tests run somewhere else.
 
-    A Python or jest/vitest run that names a repository on this host runs in a
+    A run on this host that names a repository on this host is made in a
     checkout of its local delivery remote (checkout.py). The files
     a role is shown must come from that same place: shown from the Mac runner's
     clone instead, an anchored edit lands on whatever commit that clone was
     last pulled to, and the written file silently drops everything merged
     since while the suite stays green (DEV-1066).
     """
-    if not repo or framework not in NODE_MODULES_FRAMEWORKS | PYTHON_FRAMEWORKS:
+    if not repo or framework not in LOCAL_FRAMEWORKS:
         return None
     return repository_source(repo)
 
 
-def _materialize_node_repo_tree(spec_dir: Path, repo: Optional[str],
-                                base_ref: Optional[str],
-                                protected_paths=None) -> tuple[Optional[Path], str]:
-    """The target repository at *base_ref* with the workspace written over it
-    (DEV-1019), for a jest/vitest run that names a `repo`.
-
-    The workspace holds only the files the implementer wrote, so a test that
-    imports an unchanged module, or a suite that needs the repository's own
-    package.json and config, could not run there. This builds
-    `.repo_overlay/node_tree`: `git archive <base_ref>` of the repository's
-    local delivery remote, then every workspace file copied over it, so the
-    workspace always wins (DEV-602: what is tested is what ships). Paths the
-    spec protects are not copied, so they keep the base's content, as on the
-    Mac runner (_drop_protected).
-
-    The tree is rebuilt for every run and lives in `.repo_overlay`, which no
-    collector, ledger or delivery reads. Delivery takes its files from the
-    recorded code artifacts, so nothing here can be pushed.
-
-    Returns (tree, header), or (None, "") when the repo has no local source:
-    the run then uses the workspace alone, as before.
-    """
-    if not repo:
-        return None, ""
-    source = checkout.source_of(repo)
-    if source is None:
-        logger.info("spec %s: no local source for repo %r; the %s run sees "
-                    "only the workspace (DEV-1019)", spec_dir.name, repo,
-                    "node")
-        return None, ""
-    ref = base_ref or "HEAD"
-    import io
-    import tarfile
-    try:
-        sha = subprocess.run(
-            ["git", "--git-dir", source, "rev-parse", "--short", f"{ref}^{{commit}}"],
-            capture_output=True, text=True, check=True, timeout=30).stdout.strip()
-        archive = subprocess.run(
-            ["git", "--git-dir", source, "archive", "--format=tar", sha],
-            capture_output=True, check=True, timeout=120).stdout
-    except (subprocess.SubprocessError, OSError) as exc:
-        logger.warning("spec %s: could not read %s at %s (%s); the run sees "
-                       "only the workspace (DEV-1019)", spec_dir.name, repo, ref, exc)
-        return None, ""
-
-    root = ensure_real_dir(spec_dir / _REPO_OVERLAY_DIR)
-    tree = root / _NODE_TREE_DIR
-    if tree.is_symlink():
-        tree.unlink()
-    elif tree.exists():
-        shutil.rmtree(tree)
-    tree.mkdir(parents=True)
-    with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
-        tar.extractall(path=tree, filter="data")
-
-    protected = {p.strip().lstrip("./") for p in (protected_paths or []) if p and p.strip()}
-    written, kept_base, links = 0, [], []
-    for dirpath, dirnames, filenames in os.walk(spec_dir):
-        here = Path(dirpath)
-        rel_dir = here.relative_to(spec_dir)
-        if rel_dir == Path("."):
-            dirnames[:] = [d for d in dirnames if d not in _NODE_TREE_SKIP]
-        else:
-            dirnames[:] = [d for d in dirnames if d not in ("__pycache__", ".pytest_cache")]
-        for d in list(dirnames):
-            if (here / d).is_symlink():
-                links.append((rel_dir / d).as_posix())
-                dirnames.remove(d)
-        for name in filenames:
-            rel = (rel_dir / name).as_posix()
-            if rel_dir == Path(".") and name in _NODE_TREE_SKIP:
-                continue
-            if rel in protected:
-                kept_base.append(rel)
-                continue
-            src = here / name
-            if src.is_symlink() or not src.is_file():
-                links.append(rel)
-                continue
-            dst = tree / rel
-            ensure_real_dir(dst.parent)
-            copy_file_nofollow(src, dst)
-            written += 1
-    header = (f"[repo tree: {repo} at {ref} ({sha}); {written} workspace file(s) "
-              f"written over it (DEV-1019)]")
-    if kept_base:
-        header += f"\n[protected, kept at {ref}: {', '.join(sorted(kept_base))}]"
-    if links:
-        header += f"\n[not copied (symbolic links or special files): {', '.join(sorted(links))}]"
-    logger.info("spec %s: %s", spec_dir.name, header.splitlines()[0])
-    return tree, header
-
-
-# DEV-1084: which commit the Mac runner built, carried the same way.
+# DEV-1084: which commit the Mac runner built, as a line at the top of the output.
 RUNNER_REF_MARKER = "[runner ref]"
 _RUNNER_REF_RE = re.compile(
     re.escape(RUNNER_REF_MARKER)
@@ -872,37 +768,40 @@ def _run_local_tests(spec_dir: Path, framework: str, timeout: int,
                      protected_paths=None) -> tuple[bool, str]:
     """Run pytest/jest/vitest/node_test locally (bwrap sandbox on Linux).
 
-    LLM-generated test code runs inside a bubblewrap sandbox by default. If
-    bwrap is unavailable, the test run fails with a clear diagnostic unless
+    A spec for a repository on this host is tested in a checkout of it
+    (checkout.py); any other with its own files only. LLM-generated test code
+    runs inside a bubblewrap sandbox by default. If bwrap is unavailable, the
+    test run fails with a clear diagnostic unless
     CODING_MODEL_ALLOW_UNSANDBOXED_TESTS is explicitly set.
+    """
+    source = repository_source(repo)
+    if not repo or source is None:
+        return _run_in(spec_dir, framework, timeout)
+    ref = pinned_base_ref(spec_dir, repo, base_ref or "HEAD", source="delivery") or base_ref
+    if framework in PYTHON_FRAMEWORKS:
+        return checkout.run_python_tests(
+            spec_dir, repo, source, ref, protected_paths, timeout,
+            lambda cmd, tree, limit, env: _run_confined(
+                cmd, tree, limit, what="tests", extra_env=env))
+    with checkout.for_spec(spec_dir, repo, source, ref, protected_paths) as made:
+        if made.tree is None:
+            return False, made.header
+        folders = {Path(f).parent for f in made.written.files if NODE_TEST_FILE_RE.search(f)}
+        passed, output = _run_in(made.tree, framework, timeout, test_folders=folders)
+        return passed, made.readable(f"{made.header}\n{output}")
 
-    jest/vitest specs get a network-gated dependency-install phase first
+
+def _run_in(root: Path, framework: str, timeout: int,
+            test_folders: Collection[Path] = ()) -> tuple[bool, str]:
+    """One suite in *root*: a checkout, or a spec's folder.
+
+    jest/vitest get a network-gated dependency-install phase first
     (_provision_node_modules); the test run itself is always offline.
     """
-    if framework in PYTHON_FRAMEWORKS:
-        source = repository_source(repo)
-        if repo and source is not None:
-            return checkout.run_python_tests(
-                spec_dir, repo, source,
-                pinned_base_ref(spec_dir, repo, base_ref or "HEAD", source="delivery") or base_ref,
-                protected_paths, timeout,
-                lambda cmd, tree, limit, env: _run_confined(
-                    cmd, tree, limit, what="tests", extra_env=env))
-
-    # DEV-1019: a jest/vitest run that names a repo runs in the repository
-    # tree with the workspace written over it; everything below then treats
-    # that tree as the directory under test.
-    run_dir = spec_dir
-    tree_header = ""
     if framework in NODE_MODULES_FRAMEWORKS:
-        tree, tree_header = _materialize_node_repo_tree(
-            spec_dir, repo, base_ref, protected_paths)
-        if tree is not None:
-            run_dir = tree
-        ok, install_output = _provision_node_modules(run_dir)
+        ok, install_output = _provision_node_modules(root)
         if not ok:
-            return False, "\n".join(h for h in (tree_header, install_output) if h)
-
+            return False, install_output
     if framework == "jest":
         # The local binary, not `npx jest`: npx would try to FETCH jest when
         # it isn't installed, and the test sandbox has no network, so that
@@ -938,11 +837,13 @@ def _run_local_tests(spec_dir: Path, framework: str, timeout: int,
         # could never pass once it had retried (killed spec_54b2c1b3 on
         # 2026-07-15: a fixed `node:assert` typo kept failing from retry_0's
         # snapshot). Fall back to auto-discovery only if we find no test files.
+        # In a checkout: the spec's tests and those beside them.
         test_files = sorted(
-            p.relative_to(spec_dir).as_posix()
-            for ext in ("js", "mjs", "cjs")
-            for p in spec_dir.rglob(f"*.test.{ext}")
-            if "retry_history" not in p.relative_to(spec_dir).parts
+            rel.as_posix()
+            for folder in ([root / f for f in sorted(test_folders)] or [root])
+            for path in (folder.iterdir() if test_folders else folder.rglob("*"))
+            if NODE_TEST_FILE_RE.search(path.name) and path.is_file()
+            and "retry_history" not in (rel := path.relative_to(root)).parts
         )
         # Pin the TAP reporter explicitly. On Node >= 22 the default `--test`
         # reporter is `spec` even when stdout is piped (not a TTY), printing
@@ -974,17 +875,13 @@ def _run_local_tests(spec_dir: Path, framework: str, timeout: int,
         raw_cmd = [
             sys.executable, "-m", "pytest", "-v", "--tb=short",
             "--import-mode=importlib",
-            "--ignore", str(spec_dir / "retry_history"),
-            "--ignore", str(spec_dir / _REPO_OVERLAY_DIR),
-            str(spec_dir),
+            "--ignore", str(root / "retry_history"),
+            str(root),
         ]
 
     # No share_net: the test run itself is always offline, for every
     # framework. Only _provision_node_modules above opens the network.
-    passed, output = _run_confined(raw_cmd, run_dir, timeout, what="tests")
-    if tree_header:
-        output = tree_header + "\n" + output
-    return passed, output
+    return _run_confined(raw_cmd, root, timeout, what="tests")
 
 
 def _collect_patch_files(spec_dir: Path) -> tuple[list[dict], Optional[str]]:
@@ -1023,7 +920,7 @@ def _drop_protected(patch_files: list[dict],
     """
     if not protected_paths:
         return patch_files, []
-    protected = {p.strip().lstrip("./") for p in protected_paths if p and p.strip()}
+    protected = checkout.repository_paths(protected_paths)
     if not protected:
         return patch_files, []
     kept, dropped = [], []
