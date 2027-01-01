@@ -227,6 +227,43 @@ def change_surface(spec_md: str) -> ChangeSurface:
                          paths=change_surface_path_rows(md))
 
 
+# A row that promises the file itself: "new, given below".
+_GIVEN_ROW = re.compile(r"^\|\s*`([^`|]+?)`\s*\|.*\bgiven below\b", re.IGNORECASE | re.MULTILINE)
+
+
+def given_files(spec_md: str) -> dict[str, str]:
+    """The files a spec carries finished, by path.
+
+    Two signs are needed: the file's row in the change-surface table says
+    "given below", and a fenced block is labelled with its path (a line of
+    only the path in backticks and a colon, then the block). One without the
+    other is prose, and the model writes the file as it always did.
+    """
+    if not spec_md:
+        return {}
+    outside = _without_fenced_blocks(spec_md)
+    lines, outside_lines = spec_md.splitlines(keepends=True), outside.splitlines()
+    given: dict[str, str] = {}
+    for path in dict.fromkeys(m.group(1).strip() for m in _GIVEN_ROW.finditer(outside)):
+        labels = [n for n, line in enumerate(outside_lines) if line.strip() == f"`{path}`:"]
+        if len(labels) != 1:
+            continue
+        start = labels[0] + 1
+        while start < len(lines) and not lines[start].strip():
+            start += 1
+        opening = _FENCE_OPEN.match(lines[start].rstrip("\r\n")) if start < len(lines) else None
+        if opening is None or outside_lines[start].strip():
+            continue
+        # A closing fence is the first line of only its own character, as long
+        # as the opening one: the rule _without_fenced_blocks follows.
+        fence = opening.group(1)
+        closing = re.compile(rf"^ {{0,3}}{re.escape(fence[0])}{{{len(fence)},}}\s*$")
+        end = next((n for n in range(start + 1, len(lines)) if closing.match(lines[n])), None)
+        if end is not None:
+            given[path] = "".join(lines[start + 1:end])
+    return given
+
+
 def planned_outputs(plan: dict) -> list[str]:
     """File paths the plan's implement phase says it will write (DEV-571).
 

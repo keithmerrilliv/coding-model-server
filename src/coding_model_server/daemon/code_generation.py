@@ -9,6 +9,7 @@ import dataclasses
 import json
 import os
 import re
+from collections.abc import Collection
 from coding_model_autonomous import (
     Database,
     EventKind,
@@ -107,12 +108,18 @@ def _generate_implementation(
     # new ones — the prompt names each path's mandatory form so a NEW path
     # never draws SEARCH/REPLACE blocks (five of run 21's eleven rotations).
     new_files = view.new_files
+    # A file the spec gives finished is written from the spec, not by the
+    # model: it is neither new nor editable, and not served as an earlier
+    # attempt's file either.
+    given = _context.given_files(spec_md)
+    new_files = [p for p in new_files if p not in given]
     # DEV-790: on a retry, the previous attempt's NEW files are served as
     # editable content — a cited one-line fix becomes a one-line SEARCH/REPLACE
     # instead of a five-file regeneration by a model that never saw them.
     prior_new, new_files = core._prior_new_files_as_editable(
         spec_dir, task.retry_count, new_files)
-    editable_seed = list(view.existing_files) + prior_new
+    editable_seed = [(p, c) for p, c in list(view.existing_files) + prior_new
+                     if p not in given]
     if prior_new:
         logger.info("spec %s: retry %d — %d prior-attempt new file(s) served as "
                     "editable content: %s (DEV-790)", spec.id, task.retry_count,
@@ -139,7 +146,7 @@ def _generate_implementation(
             new_files=new_files,
             omitted_existing=omitted_e, omitted_reference=omitted_r,
             standing_rules=standing_rules or None,
-            attempt_history=history)
+            attempt_history=history, given_files=list(given))
 
     # DEV-633: budget the two file sections against the window that will
     # actually receive them, BEFORE rendering. fixed_chars is what this exact
@@ -206,11 +213,13 @@ def _generate_implementation(
     if not edit_mode:
         return parse_implementer_response(raw)
     return _resolve_edit_mode_response(raw, existing_files,
-                                       cut_off=bool(meta.get("truncated")))
+                                       cut_off=bool(meta.get("truncated")),
+                                       given=given)
 
 
 def _resolve_edit_mode_response(
     raw: str, existing_files: "list[tuple[str, str]]", *, cut_off: bool = False,
+    given: Collection[str] = (),
 ) -> "ImplementerResult | ParseError":
     """Turn a diff-based-edit response into write-ready files (DEV-581).
 
@@ -220,7 +229,8 @@ def _resolve_edit_mode_response(
     ``existing_files``. The apply is pure (apply_edits.resolve_edits) — an anchor
     that is missing or ambiguous never overwrites, drops or partially applies a
     file; it becomes an ``apply_errors`` entry that the caller routes back to the
-    implementer.
+    implementer. An edit aimed at a file in ``given`` is left out without an
+    error: that file is written from the spec.
     """
     parsed = parse_implementer_response(raw)
     whole = parsed.files if isinstance(parsed, ImplementerResult) else []
@@ -234,13 +244,15 @@ def _resolve_edit_mode_response(
         return ParseError(
             "No <<<FILE: path>>>…<<<END_FILE>>> blocks and no SEARCH/REPLACE "
             "edit blocks found", raw)
+    failed = [(error, failure) for error, failure in zip(resolved.errors, resolved.failures)
+              if failure.path not in given]
     return ImplementerResult(
         files=resolved.files, raw=raw, duplicate_paths=dup,
         marker_anomalies=marker_anomalies,
-        apply_errors=resolved.errors,
+        apply_errors=[error for error, _ in failed],
         cut_off_dropped=resolved.dropped if cut_off else None,
         # DEV-637: parallel to apply_errors, with the COMPLETE SEARCH text.
-        apply_failures=[dataclasses.asdict(f) for f in resolved.failures],
+        apply_failures=[dataclasses.asdict(f) for _, f in failed],
         # DEV-638: which ladder tier landed each block.
         edit_applies=[dataclasses.asdict(a) for a in resolved.applied])
 
@@ -322,6 +334,7 @@ def _build_from_manifest(
     failures: list = []
     stale_fallbacks: list = []
     generated = 0
+    given = _context.given_files(spec_md)
     # Fetched once for the whole manifest rather than per file: one runner call
     # instead of N, which matters on a link that drops every ~66s (DEV-518).
     # The manifest's own paths are candidates too (DEV-571): a manifest path
@@ -364,9 +377,12 @@ def _build_from_manifest(
         if current is not None and current.status is SpecStatus.CANCELLED:
             raise core.SpecCancelled(
                 f"spec cancelled after {generated} of {len(entries)} files")
-        if only is not None and entry.path not in only and prior_files \
+        if entry.path in given:
+            # Written from the spec, without a model call.
+            content: str | None = given[entry.path]
+        elif only is not None and entry.path not in only and prior_files \
                 and entry.path in prior_files:
-            content = prior_files[entry.path]  # reuse prior — not cited
+            content = prior_files[entry.path]  # reuse prior, not cited
         else:
             content = _generate_one_file(
                 db, spec, task, spec_md, design_md, entries, entry,
