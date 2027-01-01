@@ -1,6 +1,4 @@
 """Agent task orchestrator — the core tool-calling loop."""
-import json
-import os
 import re
 import threading
 from dataclasses import dataclass, field
@@ -27,90 +25,6 @@ def set_tool_functions(process_fn, extract_fn, execute_fn):
     _process_remote_commands = process_fn
     _extract_fallback_commands = extract_fn
     _execute_remote_command = execute_fn
-
-
-# ---------------------------------------------------------------------------
-# Native tool-calling (prototype)
-# ---------------------------------------------------------------------------
-# When CODING_MODEL_NATIVE_TOOLS=1 and the active model is in NATIVE_TOOLS_AGENTS,
-# we send an OpenAI `tools` array with the request and dispatch any returned
-# `tool_calls` instead of relying on <<<TAG>>> marker parsing. Only
-# REMOTE_EXEC has been migrated; every other tool still flows through markers.
-# Empty since DEV-839 retired native_implementer (GLM-4.7-Flash), the only
-# agent it was built for; add an agent here to use the prototype again.
-NATIVE_TOOLS_AGENTS: set[str] = set()
-
-_REMOTE_EXEC_TOOL_SCHEMA = {
-    "type": "function",
-    "function": {
-        "name": "remote_exec",
-        "description": (
-            "Execute a shell command on the user's machine and return its "
-            "combined stdout/stderr. Use for filesystem inspection, builds, "
-            "tests, git operations, and other shell tasks. Do NOT use this "
-            "for writing files — use the marker-based EDIT_FILE / WRITE_FILE "
-            "tools for edits so diff preview and write-loop detection work."
-        ),
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "command": {
-                    "type": "string",
-                    "description": "The exact shell command to execute.",
-                },
-            },
-            "required": ["command"],
-        },
-    },
-}
-
-
-def _native_tools_for(model: str):
-    """Return the native tools list for *model*, or None to disable.
-
-    Gated on CODING_MODEL_NATIVE_TOOLS=1 and the agent being in NATIVE_TOOLS_AGENTS.
-    """
-    if os.environ.get("CODING_MODEL_NATIVE_TOOLS") != "1":
-        return None
-    if model not in NATIVE_TOOLS_AGENTS:
-        return None
-    return [_REMOTE_EXEC_TOOL_SCHEMA]
-
-
-def _dispatch_native_tool_calls(tool_calls, agentic_ctx):
-    """Run each tool_call, return list of (tool_call_id, name, result) triples.
-
-    Only ``remote_exec`` is wired in this prototype; unknown names return an
-    error string so the model can recover. Increments the agentic budget once
-    per tool call to mirror marker-path accounting.
-    """
-    results = []
-    for tc in tool_calls:
-        tc_id = tc.get("id") or ""
-        fn = tc.get("function") or {}
-        name = fn.get("name") or ""
-        args_raw = fn.get("arguments") or "{}"
-        try:
-            args = json.loads(args_raw) if isinstance(args_raw, str) else (args_raw or {})
-        except json.JSONDecodeError as e:
-            results.append((tc_id, name,
-                            f"ERROR: malformed JSON arguments ({e}). Raw: {args_raw[:200]}"))
-            continue
-
-        if name == "remote_exec":
-            command = (args.get("command") or "").strip()
-            if not command:
-                results.append((tc_id, name, "ERROR: empty 'command' argument"))
-                continue
-            print_colored(f"\n[native tool] remote_exec: {command}", COLORS['CYAN'])
-            output = _execute_remote_command(command)
-            agentic_ctx.budget.increment()
-            results.append((tc_id, name, output if output is not None else "(no output)"))
-        else:
-            results.append((tc_id, name,
-                            f"ERROR: unknown tool '{name}'. Only remote_exec is wired for native tool-calling; "
-                            f"use marker-based tools (<<<EDIT_FILE>>>, <<<WRITE_FILE>>>, etc.) for everything else."))
-    return results
 
 
 # ---------------------------------------------------------------------------
@@ -247,7 +161,7 @@ def _check_history_budget(history, model="implementer", agent_theme=None):
 # ── One turn of the agent loop ───────────────────────────────────────────────
 #
 # process_agent_tasks used to be one 430-line function nested nine deep: the
-# per-task loop body handled completion, continuation, native tool dispatch,
+# per-task loop body handled completion, continuation,
 # loop detection, marker processing, command execution, budget and stall
 # nudges, and signalled its decisions with break/continue against locals no
 # test could reach. That body is now _run_one_turn, which takes the mutable
@@ -303,7 +217,7 @@ def _run_one_turn(state: TurnState) -> TurnOutcome:  # noqa: C901
             "content": "TURN LIMIT REACHED. Provide your final answer now based on everything gathered so far.",
         })
         save_chat_history(state.history, state.model)
-        synth_text, _, _ = get_completion(state.history, state.model, state.agent_theme)
+        synth_text, _ = get_completion(state.history, state.model, state.agent_theme)
         if synth_text:
             state.history.append({"role": "assistant", "content": synth_text})
             save_chat_history(state.history, state.model)
@@ -314,12 +228,8 @@ def _run_one_turn(state: TurnState) -> TurnOutcome:  # noqa: C901
     # ── Inject agentic context before completion ──
     injection = state.agentic_ctx.get_pre_completion_injection()
 
-    native_tools = _native_tools_for(state.model)
-    response_text, finish_reason, tool_calls = get_completion(
-        state.history, state.model, state.agent_theme, agentic_context=injection,
-        tools=native_tools,
-        tool_choice="auto" if native_tools else None,
-    )
+    response_text, finish_reason = get_completion(
+        state.history, state.model, state.agent_theme, agentic_context=injection)
     if response_text is None:
         # A refused key is terminal: there is nothing to compact, nothing to
         # count, and get_completion already explained it (DEV-1204).
@@ -384,7 +294,7 @@ def _run_one_turn(state: TurnState) -> TurnOutcome:  # noqa: C901
         })
         save_chat_history(state.history, state.model)
 
-        cont_text, finish_reason, _ = get_completion(state.history, state.model, state.agent_theme)
+        cont_text, finish_reason = get_completion(state.history, state.model, state.agent_theme)
         if cont_text is None:
             aborted = True
             break
@@ -431,35 +341,8 @@ def _run_one_turn(state: TurnState) -> TurnOutcome:  # noqa: C901
         state.history.append({"role": "assistant", "content": aggregated_response})
         save_chat_history(state.history, state.model)
     else:
-        assistant_msg = {"role": "assistant", "content": response_text}
-        if tool_calls:
-            assistant_msg["tool_calls"] = tool_calls
-        state.history.append(assistant_msg)
+        state.history.append({"role": "assistant", "content": response_text})
         save_chat_history(state.history, state.model)
-
-    # ── Native tool_calls dispatch ──
-    # When the state.model emitted OpenAI-shape tool_calls (only enabled
-    # when CODING_MODEL_NATIVE_TOOLS=1 + agent in NATIVE_TOOLS_AGENTS),
-    # dispatch them and feed results back as role:"tool" messages.
-    # Skip marker parsing entirely for this turn.
-    if tool_calls:
-        print_colored(
-            f"\n[native tools] {len(tool_calls)} call(s) — dispatching... "
-            f"[{state.agentic_ctx.budget.current}/{state.agentic_ctx.budget.max_iterations}]",
-            COLORS['CYAN']
-        )
-        results = _dispatch_native_tool_calls(tool_calls, state.agentic_ctx)
-        for tc_id, name, output in results:
-            state.history.append({
-                "role": "tool",
-                "tool_call_id": tc_id,
-                "name": name,
-                "content": output if isinstance(output, str) else str(output),
-            })
-        save_chat_history(state.history, state.model)
-        state.task_commands_executed = True
-        state.nudge_count = 0
-        return TurnOutcome.CONTINUE
 
     # ── Response-level loop detection ──
     # Catches loops where the state.model generates the same response repeatedly,
@@ -484,7 +367,7 @@ def _run_one_turn(state: TurnState) -> TurnOutcome:  # noqa: C901
             ),
         })
         save_chat_history(state.history, state.model)
-        synth_text, _, _ = get_completion(state.history, state.model, state.agent_theme)
+        synth_text, _ = get_completion(state.history, state.model, state.agent_theme)
         if synth_text:
             state.history.append({"role": "assistant", "content": synth_text})
             save_chat_history(state.history, state.model)
@@ -583,7 +466,7 @@ def _run_one_turn(state: TurnState) -> TurnOutcome:  # noqa: C901
                     ),
                 })
                 save_chat_history(state.history, state.model)
-                synth_text, _, _ = get_completion(state.history, state.model, state.agent_theme)
+                synth_text, _ = get_completion(state.history, state.model, state.agent_theme)
                 if synth_text:
                     state.history.append({"role": "assistant", "content": synth_text})
                     save_chat_history(state.history, state.model)
