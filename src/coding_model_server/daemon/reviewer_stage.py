@@ -279,6 +279,11 @@ def _extract_actionable_test_output(output: str, framework: str, max_chars: int 
         # ahead of anything else — a near-miss repair needs the named test and
         # its line, not 8,000 chars of passed-case noise.
         clean = _diagnostics.ANSI_SGR_RE.sub("", output)
+        # DEV-1239: the Mac runner ends a red Xcode run with the reason of each
+        # failed test. That block says all there is to say, and whole.
+        reasons = clean.rfind("\n[failed tests] ")
+        if reasons != -1:
+            return clean[reasons + 1:].strip()[:max_chars]
         lines = clean.splitlines()
         failures = [ln for ln in lines
                     if ("recorded an issue" in ln or "Expectation failed" in ln

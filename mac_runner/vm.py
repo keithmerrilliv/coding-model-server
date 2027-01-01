@@ -40,6 +40,7 @@ import time
 import uuid
 from pathlib import Path
 
+from . import failures
 from .config import Config
 
 logger = logging.getLogger("mac_runner.vm")
@@ -560,8 +561,13 @@ def run_tests_in_vm(worktree: Path, resolve_cmd: "list[str] | None",
                           f"failed mid-run\n{tr.stdout}\n{tr.stderr}")
         keep_boot_log = False
         _mark("test", t_test)
+        why = ""
+        if tr.returncode != 0 and failures.BUNDLE in cmd:
+            why = failures.why(lambda read: subprocess.run(
+                _guest_exec(name, _guest_sh(read, GUEST_WORKTREE)),
+                capture_output=True, text=True, timeout=failures.READ_TIMEOUT), GUEST_WORKTREE)
         return tr.returncode, (_report() + resolve_output + (tr.stdout or "") + "\n" +
-                               (tr.stderr or ""))
+                               (tr.stderr or "") + (f"\n{why}\n" if why else ""))
     finally:
         try:
             _destroy(name, boot_proc, warnings)

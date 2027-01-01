@@ -22,7 +22,7 @@ from typing import Optional
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from . import capabilities, lfs, refresh, vm
+from . import capabilities, failures, lfs, refresh, vm
 from .config import Config
 from .frameworks import (
     DEFAULT_TIMEOUTS,
@@ -742,6 +742,9 @@ def _run_tests(req: RunTestsRequest) -> RunTestsResponse:
                     req.framework, wt, derived_data, **opts)
             except FrameworkError as e:
                 raise HTTPException(400, str(e))
+            if req.framework == "xcodebuild_test":
+                # What the log leaves out: why a test failed (DEV-1239).
+                cmd[2:2] = ["-resultBundlePath", failures.BUNDLE]
             if req.on_device:
                 # Metal API validation in the test process: xcodebuild hands
                 # TEST_RUNNER_-prefixed variables to the test runner with the
@@ -903,6 +906,11 @@ def _run_on_host(req: RunTestsRequest, wt: Path, cmd: list[str],
         passed = result.returncode == 0
         output = resolve_output + (result.stdout or "") + "\n" + (result.stderr or "")
         exit_code: Optional[int] = result.returncode
+        if not passed and failures.BUNDLE in cmd:
+            if why := failures.why(lambda read: subprocess.run(
+                    read, cwd=wt, capture_output=True, text=True,
+                    timeout=failures.READ_TIMEOUT), str(wt)):
+                output += f"\n{why}\n"
     except subprocess.TimeoutExpired as e:
         passed = False
         output = (

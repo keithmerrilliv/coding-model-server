@@ -6,6 +6,7 @@
 
 ### Shipped
 
+- [DEV-1239](https://keith-merrill4.atlassian.net/browse/DEV-1239): a failed Xcode test run says why each test failed: its file, line, values and comment, read from Xcode's own report, in the virtual machine and on a headset. Until now the model was told the test's name only and had to guess. **Upgrading:** update the Mac runner; an old one keeps working without the reasons.
 - [DEV-1227](https://keith-merrill4.atlassian.net/browse/DEV-1227): cancelling a spec ends its model request at once, so the card is free for the next spec. Before, the model wrote to its end for nobody, in one case for minutes while two specs waited. A request of a cancelled spec that was still waiting for the card gets none. Requests of other specs are not touched, and the cancel command says what it ended.
 - [DEV-1204](https://keith-merrill4.atlassian.net/browse/DEV-1204): the chat client's unused way of calling tools through the API is gone, with its setting `CODING_MODEL_NATIVE_TOOLS`. No agent had used it since v0.6.0, and after a cut-off answer it could have run a call left over from before. Tools are markers in the text, as they were for every agent.
 - [DEV-1234](https://keith-merrill4.atlassian.net/browse/DEV-1234): a spec can name its repository's own checks, `checks: ["npm run lint"]` or `["python -m ruff check src tests", "python -m mypy"]`. They run beside the tests once those pass, and one the spec breaks goes back to the model before any gate. A check that fails on the unchanged repository too does not count.

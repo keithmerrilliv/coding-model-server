@@ -240,6 +240,8 @@ def test_ordinary_request_still_goes_to_the_vm(client, monkeypatch):
     assert body["on_device"] is False
     assert "TEST_RUNNER_MTL_DEBUG_LAYER=1" not in seen["cmd"]
     assert "CODE_SIGN_IDENTITY=-" in seen["cmd"]
+    # Asked for the report that says why a test failed (DEV-1239).
+    assert seen["cmd"][:4] == ["xcodebuild", "test", "-resultBundlePath", ".runner-report.xcresult"]
 
 
 def test_ordinary_host_request_gets_no_device_extras(client, monkeypatch):

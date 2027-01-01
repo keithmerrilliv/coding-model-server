@@ -67,6 +67,13 @@ not update a registered clone over a non-interactive `ssh`: that shell has no
 bundled model) stops half-way. A worktree whose LFS files are still pointers is
 refused, naming them (DEV-1085); `GET /v1/version` reports `git_lfs`.
 
+When an `xcodebuild_test` run is red, its output ends with a block that begins
+`[failed tests]`: each failure with its test, its arguments, its file and line,
+and what was expected (`failures.py`, DEV-1239). `xcodebuild` itself prints only
+the name of a failed test. The runner has it write a result bundle and reads that
+where the tests ran, in the guest or on the Mac. When it cannot be read, the block
+is missing and the verdict stands.
+
 ## Install
 
 Once per Mac.

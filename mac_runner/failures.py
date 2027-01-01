@@ -87,16 +87,18 @@ def _collect(nodes: object, case: str, arguments: str, blocks: list[str],
         if not isinstance(node, dict):
             continue
         kind = _text(node, "nodeType")
+        # Names of their own: what this node says holds below it, not for the
+        # nodes beside it.
+        below_case, below_arguments = case, arguments
         if kind == "Test Case":
             if _text(node, "result") == "Passed":
                 continue
-            case = _text(node, "nodeIdentifier") or _text(node, "name")
-            arguments = ""
+            below_case, below_arguments = _text(node, "nodeIdentifier") or _text(node, "name"), ""
         elif kind == "Arguments":
-            arguments = _text(node, "name")
+            below_arguments = _text(node, "name")
         elif kind == "Failure Message":
             blocks.append(_block(case, arguments, node, root))
-        _collect(node.get("children"), case, arguments, blocks, root)
+        _collect(node.get("children"), below_case, below_arguments, blocks, root)
 
 
 def reasons(report: str, root: str) -> str:

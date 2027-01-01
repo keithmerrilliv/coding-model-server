@@ -48,6 +48,12 @@ def test_the_arguments_of_a_failed_case_are_named():
     assert "- FlashTests/whole(place:types:) with .window, [.temporal], AppTests/FlashTests.swift:19\n  no" in text
 
 
+def test_the_arguments_hold_for_their_own_messages_only():
+    arguments = {"nodeType": "Arguments", "name": "1", "children": [message("inside")]}
+    text = failures.reasons(report(case("A/x(n:)", arguments, message("beside"))), ROOT)
+    assert "- A/x(n:) with 1, AppTests/FlashTests.swift:19\n  inside\n- A/x(n:), AppTests/FlashTests.swift:19\n  beside" in text
+
+
 def test_every_message_of_every_failed_test_is_there():
     text = failures.reasons(report(case("A/one()", message("first"), message("second", line=20)),
                                    case("A/fine()", result="Passed"), case("B/two()", message("third"))), ROOT)
