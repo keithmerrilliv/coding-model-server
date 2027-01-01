@@ -37,7 +37,7 @@ _REQUIRES_PYTHON_RE = re.compile(
     re.MULTILINE)
 
 # With or without a space after the colon; both spellings are in the wild.
-_SWIFT_TOOLS_RE = re.compile(r"//[ \t]*swift-tools-version:[ \t]*(\S+)")
+_SWIFT_TOOLS_RE = re.compile(r"//[ \t]*swift-tools-version:[ \t]*(\d[\d.]{0,9})(?![\w.])")
 
 # No version file is big. A repository that says otherwise is read as silent
 # rather than pulled into the daemon's memory.
