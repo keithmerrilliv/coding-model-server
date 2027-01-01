@@ -17,7 +17,7 @@ from coding_model_autonomous import (
 )
 from coding_model_autonomous.models import Spec
 from coding_model_autonomous import (
-    gate_output, settings, test_runner,
+    checkout, gate_output, settings, test_runner,
 )
 from coding_model_autonomous.parsers import (
     _strip_thinking,
@@ -536,6 +536,8 @@ def _run_reviewer_tests(db: Database, spec: Spec, task, spec_dir,
     ledger = ArtifactLedger.open(db, spec, spec_dir)
     ledger.note("test_output.txt", test_output)
     payload = {"passed": tests_passed, "output_chars": len(test_output)}
+    # DEV-1225: which commit the checkout on this host was made from.
+    payload.update(checkout.parse_header(test_output) or {})
     # DEV-1084: which commit the Mac runner built.
     if (runner_ref := test_runner.parse_runner_ref(test_output)) is not None:
         payload.update(runner_ref.payload())

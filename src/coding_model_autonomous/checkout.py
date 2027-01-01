@@ -1,0 +1,320 @@
+"""Where a spec's tests run on this host: a real checkout (DEV-1225).
+
+The repository at the commit the spec is judged against, as a git repository of
+one commit, with the files the spec wrote over it: what the Mac runner does with
+a worktree. Tests run from its root with the repository's own configuration, as
+they would for a person. A folder assembled from parts instead fails correct
+work on whatever part is missing, and ten such parts were added one by one
+before this.
+
+Three properties hold it together:
+
+* **One source.** The checkout, the files the models are shown and the base a
+  delivery is judged against all come from the repository's local delivery
+  remote, so they cannot drift apart (DEV-1066, DEV-1223).
+* **Outside the spec's folder, for one run.** The sandbox sees the checkout and
+  nothing else of the spec, and a test cannot change the files that are
+  delivered.
+* **No git here after the tests.** Model-written code can write into `.git`,
+  where a hook or a setting would run with the daemon's rights. Git runs in the
+  checkout only while it is built, and the checkout is deleted after the run.
+"""
+from __future__ import annotations
+
+import importlib.util
+import io
+import json
+import logging
+import os
+import re
+import subprocess
+import sys
+import tarfile
+import tempfile
+import threading
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable, Iterator, Optional
+
+from .workspace import CONTAINED_DIR, RUN_RECORDS, copy_file_nofollow, ensure_real_dir
+
+logger = logging.getLogger("orchestrator.test_runner")
+
+# (command, directory, timeout, extra environment) -> (passed, output)
+Run = Callable[[list[str], Path, int, dict[str, str]], tuple[bool, str]]
+
+CHECKOUT_MARKER = "[checkout]"
+EXISTING_MARKER = "[the repository's own tests]"
+SECOND_TRY_MARKER = "[second try]"
+OWN_MARKER = "[the spec's tests]"
+
+# At the top of a spec's folder and no part of its work.
+_NOT_THE_SPECS = RUN_RECORDS | {"retry_history", ".repo_overlay", CONTAINED_DIR, "node_modules"}
+_LITTER = frozenset({"__pycache__", ".pytest_cache", ".DS_Store"})
+
+TEST_FILE_RE = re.compile(r"(?:^|/)(?:test_[^/]*|[^/]*_test)\.py$")
+
+# The repository's whole suite, beside the time the spec's own tests get.
+SUITE_TIMEOUT = 300
+# More failures than this are no flake, and trying them one by one takes long.
+_SECOND_TRY_MAX = 30
+_WORKERS = max(1, min(6, (os.cpu_count() or 4) // 4))
+
+
+# ── building ────────────────────────────────────────────────────────────────
+
+
+def source_of(repo: Optional[str]) -> Optional[str]:
+    """The repository's git directory on this host, if its delivery remote is
+    one. None for a remote that is a URL: reading it would need the network."""
+    from .delivery import delivery_remotes   # no cycle: delivery imports only models/workspace
+    remote = delivery_remotes().get(repo or "")
+    if not remote or ":" in remote.split("/", 1)[0]:
+        return None
+    path = Path(os.path.expanduser(remote))
+    return str(path) if path.is_dir() else None
+
+
+def resolve(source: str, ref: Optional[str]) -> Optional[str]:
+    """The commit *ref* names in *source*, or None."""
+    found = subprocess.run(
+        ["git", "--git-dir", source, "rev-parse", "--verify", "--quiet",
+         "--end-of-options", f"{ref or 'HEAD'}^{{commit}}"],
+        capture_output=True, text=True, timeout=30)
+    return found.stdout.strip() or None
+
+
+@contextmanager
+def checked_out(source: str, sha: str, name: str) -> Iterator[Path]:
+    """*source* at *sha* in a folder of its own, deleted afterwards."""
+    archive = subprocess.run(["git", "--git-dir", source, "archive", "--format=tar", sha],
+                             capture_output=True, check=True, timeout=120).stdout
+    with tempfile.TemporaryDirectory(prefix=f"checkout-{name}-",
+                                     ignore_cleanup_errors=True) as tmp:
+        tree = Path(tmp).resolve() / Path(source).name.removesuffix(".git")
+        tree.mkdir()
+        with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
+            tar.extractall(path=tree, filter="data")
+        # Nobody's settings, templates or hooks: the same commit everywhere.
+        env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "HOME": tmp,
+               "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+        for args in (["init", "-q", "--template=", "-b", "main"], ["add", "-f", "-A"],
+                     ["-c", "user.name=base", "-c", "user.email=base@localhost",
+                      "commit", "-q", "--allow-empty", "-m", sha]):
+            subprocess.run(["git", *args], cwd=tree, env=env, check=True,
+                           capture_output=True, timeout=120)
+        yield tree
+
+
+@dataclass
+class Written:
+    """What of the spec's files went into the checkout."""
+    files: list[str] = field(default_factory=list)
+    kept_base: list[str] = field(default_factory=list)   # protected by the spec
+    links: list[str] = field(default_factory=list)       # never followed
+
+    @property
+    def tests(self) -> list[str]:
+        return [f for f in self.files if TEST_FILE_RE.search(f) and not f.startswith("src/")]
+
+
+def write_over(spec_dir: Path, tree: Path, protected_paths=None) -> Written:
+    """Write the spec's files over *tree*. A file the spec may not touch keeps
+    the repository's version, as on the Mac runner."""
+    protected = {p.strip().lstrip("./") for p in (protected_paths or []) if p and p.strip()}
+    out = Written()
+    for dirpath, dirnames, filenames in os.walk(spec_dir):
+        here = Path(dirpath)
+        rel_dir = here.relative_to(spec_dir)
+        skip = _LITTER | _NOT_THE_SPECS if rel_dir == Path(".") else _LITTER
+        dirnames[:] = sorted(d for d in dirnames if d not in skip)
+        for name in [d for d in dirnames if (here / d).is_symlink()]:
+            out.links.append((rel_dir / name).as_posix())
+            dirnames.remove(name)
+        for name in sorted(filenames):
+            rel = (rel_dir / name).as_posix()
+            if name in skip:
+                continue
+            if rel in protected:
+                out.kept_base.append(rel)
+                continue
+            src = here / name
+            if src.is_symlink() or not src.is_file():
+                out.links.append(rel)
+                continue
+            # A folder of the repository may be a link out of the checkout.
+            parent = tree
+            for part in rel_dir.parts:
+                parent = ensure_real_dir(parent / part)
+            copy_file_nofollow(src, parent / name)
+            out.files.append(rel)
+    return out
+
+
+# ── the tests of a Python project ───────────────────────────────────────────
+
+
+@dataclass(frozen=True)
+class BaseResult:
+    """What fails on the unchanged repository here, for want of a library, a
+    network or anything else. A spec has to answer for none of it."""
+    tests: tuple[str, ...] = ()       # failing tests
+    files: tuple[str, ...] = ()       # files that cannot be loaded
+    finished: bool = True
+
+
+_base_results: dict[tuple[str, str], BaseResult] = {}
+_base_lock = threading.Lock()
+
+_FAILED_RE = re.compile(
+    r"^(?:FAILED|ERROR) (?P<id>\S+?\.py(?:::[^\s\[]+(?:\[.*?\](?= - |$))?)?)(?: - .*)?$", re.M)
+_SUMMARY_RE = re.compile(r"^=* ?(?P<text>.*\b(?:passed|failed|errors?|no tests ran)\b.*) in [\d.]+s\b.*$", re.M)
+
+
+def failures(output: str) -> list[str]:
+    """The failing tests, and the files that could not be loaded, of a run."""
+    return list(dict.fromkeys(m.group("id") for m in _FAILED_RE.finditer(output)))
+
+
+def _environment(tree: Path) -> dict[str, str]:
+    """A package under `src/` and one beside it both import, installed or not."""
+    roots = [tree / "src", tree] if (tree / "src").is_dir() else [tree]
+    return {"PYTHONPATH": os.pathsep.join(map(str, roots))}
+
+
+def _pytest(*args: str) -> list[str]:
+    return [sys.executable, "-m", "pytest", "--tb=short", "-p", "no:cacheprovider", *args]
+
+
+def _suite(skip: BaseResult, without: list[str]) -> list[str]:
+    """The repository's whole suite as it configures it, less what fails on the
+    base and the files the spec wrote, which run by themselves. (`--deselect`
+    goes by the beginning of a name: `test_a` takes `test_ab` with it.)"""
+    cmd = _pytest("-q", "-rfE", "--continue-on-collection-errors")
+    if _WORKERS > 1 and importlib.util.find_spec("xdist"):
+        cmd += ["-n", str(_WORKERS), "--dist", "loadfile"]
+    for path in dict.fromkeys([*skip.files, *without]):
+        cmd += ["--ignore", path]
+    for test in skip.tests:
+        if test.split("::", 1)[0] not in without:
+            cmd += ["--deselect", test]
+    return cmd
+
+
+def base_result(source: str, sha: str, run: Run) -> BaseResult:
+    """Run the suite once on the unchanged commit and remember what fails.
+
+    Kept for as long as this process lives; a commit never changes."""
+    with _base_lock:
+        known = _base_results.get((source, sha))
+        if known is None:
+            with checked_out(source, sha, "base") as tree:
+                _, output = run(_suite(BaseResult(), []), tree, SUITE_TIMEOUT, _environment(tree))
+            failed = failures(output)
+            known = BaseResult(
+                tests=tuple(f for f in failed if "::" in f),
+                files=tuple(f for f in failed if "::" not in f),
+                finished=bool(_SUMMARY_RE.search(output)))
+            _base_results[(source, sha)] = known
+            logger.info("base of %s at %s: %d test(s) and %d file(s) fail here without any "
+                        "change%s", source, sha[:12], len(known.tests), len(known.files),
+                        "" if known.finished else "; the suite did not finish")
+        return known
+
+
+def run_python_tests(spec_dir: Path, repo: str, source: str, base_ref: Optional[str],
+                     protected_paths, timeout: int, run: Run) -> tuple[bool, str]:
+    """The spec's own tests and the repository's whole suite, in a checkout.
+
+    The spec's tests run by themselves, one after the other and named as they
+    start, and last, because what a model is shown of a long output is its end.
+    A test of the repository counts as broken when it passes on the base and
+    fails twice on the attempt.
+    """
+    sha = resolve(source, base_ref)
+    if sha is None:
+        return False, (f"{CHECKOUT_MARKER} {repo} has no commit {base_ref or 'HEAD'!r} in "
+                       f"{source}: no tests were run")
+    base = base_result(source, sha, run)
+    with checked_out(source, sha, spec_dir.name) as tree:
+        written = write_over(spec_dir, tree, protected_paths)
+        env = _environment(tree)
+        own = written.tests
+        parts = [header(repo, base_ref, sha, written, base)]
+
+        suite_ok, suite_ran = True, False
+        if base.finished:
+            ok, output = run(_suite(base, own), tree, max(timeout, SUITE_TIMEOUT), env)
+            suite_ran = "no tests ran" not in output
+            parts += [EXISTING_MARKER, output]
+            failed = failures(output)
+            if not ok and suite_ran:
+                suite_ok = False
+                if failed and len(failed) <= _SECOND_TRY_MAX:
+                    suite_ok, again = run(_pytest("-q", "-rfE", *failed), tree,
+                                          max(timeout, SUITE_TIMEOUT), env)
+                    parts += [f"{SECOND_TRY_MARKER} of {len(failed)}, one after the other", again]
+
+        own_ok = bool(own) or suite_ran
+        if own:
+            own_ok, output = run(_pytest("-v", *own), tree, timeout, env)
+            parts += [f"{OWN_MARKER} {json.dumps(own)}", output]
+        elif not suite_ran:
+            parts.append("no tests ran: the spec wrote none and the repository has none")
+    # Paths as the repository has them, which is how every reader knows them.
+    return suite_ok and own_ok, "\n".join(parts).replace(f"{tree}/", "").replace(str(tree), ".")
+
+
+# ── saying what ran, and reading it back ────────────────────────────────────
+
+
+def header(repo: str, ref: Optional[str], sha: str, written: Written, base: BaseResult) -> str:
+    lines = [f"{CHECKOUT_MARKER} repo={repo} ref={ref or 'HEAD'} sha={sha} written={len(written.files)}"]
+    if written.kept_base:
+        lines.append(f"[protected, the repository's version kept: {', '.join(written.kept_base)}]")
+    if written.links:
+        lines.append(f"[not copied, links or special files: {', '.join(written.links)}]")
+    if not base.finished:
+        lines.append("[the repository's own suite does not finish here even without a change: not run]")
+    unfit = [*base.files, *base.tests]
+    if unfit:
+        lines.append(f"[left out, {len(unfit)} that fail here without any change: "
+                     f"{', '.join(unfit[:8])}{', …' if len(unfit) > 8 else ''}]")
+    return "\n".join(lines)
+
+
+_HEADER_RE = re.compile(re.escape(CHECKOUT_MARKER)
+                        + r" repo=(?P<repo>\S+) ref=(?P<ref>\S+) sha=(?P<sha>[0-9a-f]{40}) written=\d+")
+
+
+def parse_header(output: str) -> Optional[dict]:
+    """What a run in a checkout was built from, for the event; None for any other run."""
+    m = _HEADER_RE.search(output or "")
+    return {"checkout_ref": m["ref"], "checkout_sha": m["sha"]} if m else None
+
+
+@dataclass
+class Results:
+    """A run's results, the spec's tests apart from the repository's."""
+    new_passed: int = 0
+    new_failed_ids: list[str] = field(default_factory=list)
+    existing_passed: int = 0
+    existing_failed_ids: list[str] = field(default_factory=list)
+
+
+def _passed(section: str) -> int:
+    return sum(int(n) for m in _SUMMARY_RE.finditer(section)
+               for n in re.findall(r"(\d+) passed", m["text"]))
+
+
+def parse_results(output: str) -> Optional[Results]:
+    """None for a run that was not made in a checkout."""
+    if not _HEADER_RE.search(output or ""):
+        return None
+    before, _, own = output.partition(f"\n{OWN_MARKER}")
+    _, _, suite = before.partition(f"\n{EXISTING_MARKER}")
+    suite, second, again = suite.partition(f"\n{SECOND_TRY_MARKER}")
+    return Results(new_passed=_passed(own), new_failed_ids=failures(own),
+                   existing_passed=_passed(suite) + _passed(again),
+                   existing_failed_ids=failures(again if second else suite))

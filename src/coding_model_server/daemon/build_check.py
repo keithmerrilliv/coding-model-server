@@ -20,7 +20,7 @@ from coding_model_autonomous import (
 )
 from coding_model_autonomous.models import Spec
 from coding_model_autonomous import (
-    delivery, languages, test_runner,
+    checkout, delivery, languages, test_runner,
 )
 from coding_model_autonomous.normalize import (
     normalize_boilerplate,
@@ -594,6 +594,8 @@ def _pre_gate_build_check(db: Database, spec: Spec, task, spec_dir: Path,
             overlay_ref = test_runner.parse_overlay_ref(build_output)
             if overlay_ref is not None:
                 build_payload.update(overlay_ref.payload())
+            # DEV-1225: which commit the checkout on this host was made from.
+            build_payload.update(checkout.parse_header(build_output) or {})
             # DEV-1084: which commit the Mac runner built.
             runner_ref = test_runner.parse_runner_ref(build_output)
             if runner_ref is not None:
