@@ -452,7 +452,7 @@ class BuildCheck:
     passed: "bool | None" = None      # None: no check ran
     framework: str = ""
     blocking_warnings: list = dataclasses.field(default_factory=list)
-    split: Any = None                 # test_runner.parse_test_split's reading
+    split: Any = None                 # checkout.parse_results' reading
     strategy: Any = None              # the plan's test_strategy
     requeued: bool = False
 
@@ -586,14 +586,9 @@ def _pre_gate_build_check(db: Database, spec: Spec, task, spec_dir: Path,
             # DEV-675: which results were the spec's own tests and which
             # were the repository's, so "the suite passed" is a count the
             # gate and the event both carry.
-            test_split = test_runner.parse_test_split(build_output)
+            test_split = checkout.parse_results(build_output)
             if test_split is not None:
                 build_payload.update(test_split.payload())
-            # DEV-681: which repository state the overlay was built from, on the
-            # event a later query reads — not only in a journal line.
-            overlay_ref = test_runner.parse_overlay_ref(build_output)
-            if overlay_ref is not None:
-                build_payload.update(overlay_ref.payload())
             # DEV-1225: which commit the checkout on this host was made from.
             build_payload.update(checkout.parse_header(build_output) or {})
             # DEV-1084: which commit the Mac runner built.

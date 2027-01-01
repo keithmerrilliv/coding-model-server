@@ -23,7 +23,7 @@ from coding_model_autonomous import (
     EventKind, GateType, SpecStatus, TaskStatus,
 )
 from coding_model_autonomous import outcome as _outcome
-from coding_model_autonomous import test_runner
+from coding_model_autonomous import checkout, test_runner
 
 from seam_fakes import (
     CollectionError, Down, Empty, Hang, Inconclusive, MissingChoices,
@@ -1474,21 +1474,16 @@ class TestExistingTestRegression:
     repository's own tests now run beside the new ones; a red one is a
     verdict before any gate, and a green run is counted at the gate."""
 
-    EXISTING = ".repo_overlay/tests/test_existing.py::test_kept"
+    EXISTING = "tests/test_existing.py::test_kept"
 
     def _outcome(self, existing_failed: bool):
         from seam_fakes import TestOutcome
-        header = (f"{test_runner.EXISTING_TESTS_MARKER} mode=imports selected=1 "
-                  "for edited pkg.mod: tests/test_existing.py")
-        lines = [header, "collected 3 items", "",
-                 f"{TEST_PATH}::test_a PASSED", f"{TEST_PATH}::test_b PASSED",
-                 f"{self.EXISTING} {'FAILED' if existing_failed else 'PASSED'}", ""]
-        if existing_failed:
-            lines += ["=========================== short test summary info ============================",
-                      f"FAILED {self.EXISTING} - AssertionError: reverted",
-                      "========================= 1 failed, 2 passed in 0.20s ========================="]
-        else:
-            lines += ["============================== 3 passed in 0.20s =============================="]
+        suite = (f"AssertionError: reverted\nFAILED {self.EXISTING} - AssertionError: reverted\n"
+                 "1 failed in 0.10s" if existing_failed else ".\n1 passed in 0.10s")
+        lines = [f"{checkout.CHECKOUT_MARKER} repo=coding-model-server ref=main sha={'a' * 40} written=2",
+                 checkout.EXISTING_MARKER, suite, f'{checkout.OWN_MARKER} ["{TEST_PATH}"]',
+                 "collected 2 items", f"{TEST_PATH}::test_a PASSED", f"{TEST_PATH}::test_b PASSED", "",
+                 "============================== 2 passed in 0.20s =============================="]
         return TestOutcome(not existing_failed, "\n".join(lines) + "\n", "existing")
 
     def test_a_red_existing_test_is_charged_before_the_gate(self, db, model, runner):
@@ -1515,6 +1510,8 @@ class TestExistingTestRegression:
         assert "broke existing tests" in notes
         assert "tests/test_existing.py::test_kept" in notes
         assert "Do NOT edit or delete the failing tests" in notes
+        assert "AssertionError: reverted" in notes          # not the end of the output
+        assert check["checkout_sha"] == "a" * 40
         # Only the second attempt reached a human.
         assert len(runner.test_calls) == 2
         # The note survives the retry wipe in the attempt snapshot.
@@ -1531,10 +1528,9 @@ class TestExistingTestRegression:
         assert out.reason == "waiting"
         assert out.task("implementer").retry_count == 0
         assert ("compiled and the suite passed — 2 new + 1 existing test(s) "
-                "(repository tests importing the edited modules)") in out.waiting_on[0].prompt_md
+                "(the whole repository suite)") in out.waiting_on[0].prompt_md
         check = events(db, spec.id, EventKind.TEST_RAN, phase="pre_gate_build_check")[0]
         assert check["passed"] is True
-        assert check["existing_tests_mode"] == "imports"
         assert check["existing_tests"] == {"passed": 1, "failed": 0}
         assert check["existing_failed"] == []
 

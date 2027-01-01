@@ -288,7 +288,7 @@ class FakeRunner:
         self.tests.extend(outcomes)
         return self
 
-    def fetch_repo_files(self, repo, paths, base_ref="HEAD"):
+    def fetch_repo_files(self, repo, paths, base_ref="HEAD", *, framework=None, **_):
         paths = list(paths)
         self.fetch_calls.append((repo, paths, base_ref))
         mode = self.fetch_mode(len(self.fetch_calls)) if callable(self.fetch_mode) else self.fetch_mode

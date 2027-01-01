@@ -1,8 +1,7 @@
 """DEV-674 — a self-target read comes from this repository's own HEAD.
 
 The Mac runner's clone of coding-model-server is at whatever commit it was
-last pulled to; the sandbox overlay is `git archive HEAD` of the daemon's own
-checkout. Run 32 fetched a pre-DEV-672 outcome.py from the Mac, edited it,
+last pulled to; its tests run in a checkout made on this host. Run 32 fetched a pre-DEV-672 outcome.py from the Mac, edited it,
 and delivered a reversion with every new test green. Self-target reads now
 answer from the local repository, in the runner's exact shape.
 """
@@ -120,9 +119,21 @@ class TestSelfTargetIsKnownByNameNotByFolder:
         assert files == [("src/pkg/mod.py", "VALUE = 1\n")]
         assert problems == []
 
-    def test_the_sandbox_overlay_is_built_from_the_deployed_copy(self, deployed_copy, tmp_path):
-        spec_dir = tmp_path / "spec"
-        spec_dir.mkdir()
-        out = test_runner._materialize_local_repo_overlay(spec_dir, "coding-model-server")
-        assert out is not None and (out / "pkg" / "mod.py").read_text() == "VALUE = 1\n"
-        assert test_runner._materialize_local_repo_overlay(spec_dir, "app") is None
+    def test_its_tests_run_on_the_same_commit_as_its_reads(self, deployed_copy):
+        """Without a local delivery remote, the copy the code runs from serves both."""
+        assert test_runner.repository_source("coding-model-server") == str(deployed_copy / ".git")
+        assert test_runner.tested_repository("coding-model-server", "pytest") == str(deployed_copy / ".git")
+        assert test_runner.repository_source("app") is None
+
+    def test_the_delivery_remote_comes_first(self, deployed_copy, tmp_path, monkeypatch):
+        """Reads, tests and the delivery's base then come from one place. Specs
+        were once shown files of ten days ago, because the deployed copy's
+        `main` stood still while its code moved on (DEV-1223)."""
+        mirror = tmp_path / "mirror.git"
+        _git(deployed_copy, "clone", "-q", "--bare", ".", str(mirror))
+        monkeypatch.setenv("AUTONOMOUS_DELIVERY_REMOTES", f"coding-model-server={mirror}")
+        assert test_runner.repository_source("coding-model-server") == str(mirror)
+        state = {}
+        files, _ = test_runner.fetch_repo_files(
+            "coding-model-server", ["src/pkg/mod.py"], "HEAD", ref_state=state)
+        assert files == [("src/pkg/mod.py", "VALUE = 1\n")] and state["remote"] == str(mirror)

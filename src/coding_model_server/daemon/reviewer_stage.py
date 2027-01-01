@@ -71,14 +71,11 @@ _ROLE_ORDER = {"architect": 0, "implementer": 1, "reviewer": 2}
 def _test_split_suffix(build_output: str) -> str:
     """" — N new + M existing tests (…)" for a self-target run (DEV-675), so
     the gate says how many of each set the check actually ran; "" otherwise."""
-    split = test_runner.parse_test_split(build_output or "")
+    split = checkout.parse_results(build_output or "")
     if split is None:
         return ""
-    what = {"imports": "repository tests importing the edited modules",
-            "all": "the whole repository suite",
-            "off": "existing tests off"}.get(split.mode, split.mode)
     return (f" — {split.new_total} new + {split.existing_total} existing "
-            f"test(s) ({what})")
+            f"test(s) (the whole repository suite)")
 
 
 # DEV-700: an explicit new-test count in the spec's acceptance criteria.

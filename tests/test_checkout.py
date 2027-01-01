@@ -151,6 +151,11 @@ def test_the_commit_asked_for_is_checked_out_and_an_unknown_one_is_named(demo):
     assert not passed and "no commit 'no-such'" in output
 
 
+def test_a_working_copys_git_folder_is_a_source_too(demo):
+    with co.checked_out(str(demo.work / ".git"), "HEAD", "t") as tree:
+        assert tree.name == "work" and (tree / "docs/guide.md").is_file()
+
+
 @pytest.mark.parametrize("repo", [None, "", "unknown", "far"])
 def test_a_repository_elsewhere_has_no_source_here(demo, repo):
     assert co.source_of(repo) is None
@@ -261,6 +266,22 @@ def test_a_package_under_src_imports_and_its_source_is_no_test(demo):
     assert passed, output
 
 
+def test_a_new_script_finds_its_neighbours(demo):
+    """spec_ed57c907: a script that imports the one beside it by its bare name."""
+    demo.commit({"scripts/helper.py": "VALUE = 3\n"})
+    demo.spec({"scripts/report.py": "import sys\nfrom pathlib import Path\n\n"
+                                    "sys.path.insert(0, str(Path(__file__).parent))\nfrom helper import VALUE\n",
+               "tests/test_new.py": "import runpy\n\ndef test_it():\n"
+                                    "    assert runpy.run_path('scripts/report.py')['VALUE'] == 3\n"})
+    passed, output = demo.run()
+    assert passed, output
+
+
+def test_a_run_elsewhere_has_no_split():
+    assert co.parse_results("tests/test_a.py::t PASSED\n1 passed in 0.01s\n") is None
+    assert co.parse_results("") is None
+
+
 def test_no_tests_at_all_is_not_a_pass(demo):
     demo.commit({"tests/test_edited.py": ""})
     demo.spec({"pkg/edited.py": "x = 1\n"})
@@ -341,8 +362,10 @@ def test_the_run_stays_on_the_commit_the_models_were_shown(demo, monkeypatch):
     passed, output = tr.run_tests(demo.ws, "pytest", repo="demo", base_ref="main")
     assert passed, output
     assert co.parse_header(output) == {"checkout_ref": shown, "checkout_sha": shown}
-    split = tr.parse_test_split(output)
-    assert (split.mode, split.new_passed, split.existing_passed) == ("all", 1, 1)
+    seen = co.parse_results(output)
+    assert (seen.new_passed, seen.existing_passed) == (1, 1)
+    assert seen.payload() == {"new_tests": {"passed": 1, "failed": 0},
+                              "existing_tests": {"passed": 1, "failed": 0}, "existing_failed": []}
 
 
 @pytest.mark.slow
@@ -356,4 +379,4 @@ def test_the_sandbox_shows_the_checkout_and_nothing_of_the_spec(demo, monkeypatc
                "    assert subprocess.run(['git', 'log', '--oneline'], capture_output=True).returncode == 0\n"})
     passed, output = tr.run_tests(demo.ws, "pytest", repo="demo", base_ref="main")
     assert passed, output
-    assert tr.parse_test_split(output).existing_passed == 1
+    assert co.parse_results(output).existing_passed == 1

@@ -17,7 +17,7 @@ three things are swapped:
   the live repo, so the protected scaffold is the one the run was shown;
 * the tests run at the commit the run was planned against, never at current
   main: the Mac runner at the ``local_sha`` the context recorded, the
-  self-target overlay at main as it stood when synthesis started.
+  self-target tests on main as it stood when synthesis started.
 
 Everything else, the prompt builder, the allocator, the normaliser, the write
 guards, the structural test guard and the one repair round, is the pipeline's
@@ -35,7 +35,6 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import io
 import json
 import logging
 import os
@@ -43,7 +42,6 @@ import shutil
 import sqlite3
 import subprocess
 import sys
-import tarfile
 import time
 from contextlib import ExitStack
 from dataclasses import dataclass, field
@@ -268,45 +266,16 @@ def pinned_ref(framework: str, repo: str | None, context_json: Path,
     """The commit a replay's tests run at, or None when none was recorded or
     none is needed.
 
-    Mac frameworks: the sha the runner reported serving the context from.
-    A local framework that overlays this repository: main as it stood when
-    synthesis started (``git archive`` of that commit replaces the overlay's
-    HEAD). Any other local framework tests the workspace alone."""
-    if framework in MAC_FRAMEWORKS:
+    This repository: main as it stood when synthesis started. Any other: the
+    commit its files were read at, in the runner's clone or in the delivery
+    repository on this host."""
+    if framework in MAC_FRAMEWORKS or repo != SELF_REPO:
         data = json.loads(context_json.read_text()) if context_json.is_file() else {}
         return ((data.get("ref_state") or {}).get("local_sha")) or None
-    if repo != SELF_REPO:
-        return None
     out = subprocess.run(
         ["git", "-C", str(REPO), "rev-list", "-1", f"--before={started_at}", "main"],
         capture_output=True, text=True)
     return out.stdout.strip() or None
-
-
-def archive_at(repo_root: Path, ref: str, into: Path, *, only: str | None = None,
-               skip: tuple[str, ...] = ()) -> None:
-    """``git archive <ref>`` of *repo_root* extracted under *into*: just *only*
-    when given, less anything under *skip*. The test runner's overlay reads
-    the repository at HEAD; a replay reads it at the commit the run used."""
-    cmd = ["git", "-C", str(repo_root), "archive", "--format=tar", ref]
-    out = subprocess.run(cmd + ([only] if only else []), capture_output=True,
-                         check=True, timeout=60)
-    into.mkdir(parents=True, exist_ok=True)
-    with tarfile.open(fileobj=io.BytesIO(out.stdout)) as tar:
-        members = [m for m in tar.getmembers()
-                   if not any(m.name.startswith(s) for s in skip)]
-        tar.extractall(path=into, members=members, filter="data")
-
-
-def _archive_pinned(repo_root: Path, ref: str, into: Path, half: str, **kw) -> None:
-    """:func:`archive_at`, saying so in the log. The test runner logs the
-    overlay as "built from HEAD <sha>" with the live tree's sha whoever did
-    the extraction, so in a replay log that line names a commit the tests
-    never ran at; this line, just before it, names the one they did (DEV-988)."""
-    archive_at(repo_root, ref, into, **kw)
-    logger.info("replay: overlay %s archived at %s (pinned: main before synthesis "
-                "started); the runner's \"built from HEAD\" line that follows names "
-                "the live tree, not this overlay", half, ref[:12])
 
 
 # ── one replay ───────────────────────────────────────────────────────────────
@@ -370,14 +339,13 @@ def replay(syn: Synthesis, agent: str, scratch: Path, *,
         framework_opts = {k: v for k, v in ts.items()
                           if k not in ("framework", "required")}
         repo = framework_opts.get("repo")
-        overlays_repo = repo == SELF_REPO and framework not in MAC_FRAMEWORKS
         ref = pinned_ref(framework, repo, spec_dir / "context.json", syn.started_at)
         row.update(framework=framework, repo=repo, pinned_ref=ref)
         if not prompt_only and ref is None and (framework in MAC_FRAMEWORKS
-                                                or overlays_repo):
+                                                or repo == SELF_REPO):
             return {**row, "status": "unreproducible",
                     "reason": "no recorded commit to pin the tests to"}
-        if framework in MAC_FRAMEWORKS:
+        if ref is not None:
             framework_opts["base_ref"] = ref
 
         def fake_call(role, messages, **kw):
@@ -414,18 +382,6 @@ def replay(syn: Synthesis, agent: str, scratch: Path, *,
             stack.enter_context(mock.patch.object(
                 test_runner, "fetch_repo_files",
                 archived_fetch(spec_dir / "context.json")))
-            if ref is not None and overlays_repo:
-                # Both halves of the overlay: src/, and the rest of the tree
-                # the existing tests are selected from (DEV-675). Pinning only
-                # src/ ran today's tests against the old source.
-                stack.enter_context(mock.patch.object(
-                    test_runner, "_extract_committed_src",
-                    lambda root, into: _archive_pinned(root, ref, into, "src/",
-                                                       only="src")))
-                stack.enter_context(mock.patch.object(
-                    test_runner, "_extract_committed_tree",
-                    lambda root, into, skip=("src/",): _archive_pinned(
-                        root, ref, into, "tree", skip=skip)))
             try:
                 passed, _output = synthesis_stage._run_synthesis(
                     db, spec, impl_task, spec_dir, framework, framework_opts)
