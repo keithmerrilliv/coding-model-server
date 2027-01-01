@@ -27,24 +27,22 @@ from typing import Optional
 import requests
 from dotenv import load_dotenv
 
-load_dotenv(Path(__file__).resolve().parents[2] / ".env")
+ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
 
 
 # ── Server config (mirrors coding_model_client/config.py conventions) ────────────────
 
-DEFAULT_HOST = os.getenv("CODING_MODEL_SERVER_IP", "127.0.0.1")
-DEFAULT_PORT = int(os.getenv("CODING_MODEL_SERVER_PORT", "5000"))
-ADMIN_API_KEY = os.getenv("ADMIN_API_KEY", "")
-
-
 def _base_url() -> str:
-    return f"http://{DEFAULT_HOST}:{DEFAULT_PORT}"
+    ip = os.getenv("CODING_MODEL_SERVER_IP", "127.0.0.1")
+    port = os.getenv("CODING_MODEL_SERVER_PORT", "5000")
+    return f"http://{ip}:{port}"
 
 
 def _headers() -> dict:
     h = {"Content-Type": "application/json"}
-    if ADMIN_API_KEY:
-        h["X-Admin-Key"] = ADMIN_API_KEY
+    key = os.getenv("ADMIN_API_KEY", "")
+    if key:
+        h["X-Admin-Key"] = key
     return h
 
 
@@ -472,6 +470,7 @@ def _build_parser() -> argparse.ArgumentParser:
 
 
 def main(argv: Optional[list[str]] = None) -> int:
+    load_dotenv(ENV_FILE)
     parser = _build_parser()
     args = parser.parse_args(argv)
     return args.func(args)
