@@ -206,6 +206,30 @@ def test_what_fails_without_any_change_is_left_out_and_named(demo):
     assert co.parse_results(output).existing_passed == 2       # test_double and test_fine
 
 
+def test_a_folder_whose_conftest_cannot_be_loaded_is_left_out(demo):
+    demo.commit({"tests/extra/conftest.py": "import no_such_library\n",
+                 "tests/extra/test_more.py": "def test_more():\n    pass\n"})
+    demo.spec({"tests/test_new.py": "def test_it():\n    pass\n"})
+    passed, output = demo.run()
+    assert passed, output
+    assert "fail here without any change: tests/extra]" in output
+    assert co.parse_results(output).existing_passed == 1
+
+
+def test_a_line_of_a_log_is_no_failing_test():
+    assert co.failures("ERROR    daemon:planning.py:675 spec x failed\nERROR something broke\n"
+                       "ERROR tests/a - ImportError\nFAILED tests/t.py::test_x[a b] - E\n") == [
+        "tests/a", "tests/t.py::test_x[a b]"]
+
+
+def test_a_change_that_keeps_a_test_file_from_loading_is_named(demo):
+    demo.spec({"pkg/edited.py": "def triple(x):\n    return 3 * x\n",
+               "tests/test_new.py": "def test_it():\n    pass\n"})
+    passed, output = demo.run()
+    assert not passed and co.SECOND_TRY_MARKER not in output
+    assert co.parse_results(output).existing_failed_ids == ["tests/test_edited.py"]
+
+
 def test_the_base_is_tried_once_per_commit(demo):
     calls = []
 

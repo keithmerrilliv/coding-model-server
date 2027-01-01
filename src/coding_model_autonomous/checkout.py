@@ -193,7 +193,7 @@ class BaseResult:
     """What fails on the unchanged repository here, for want of a library, a
     network or anything else. A spec has to answer for none of it."""
     tests: tuple[str, ...] = ()       # failing tests
-    files: tuple[str, ...] = ()       # files that cannot be loaded
+    files: tuple[str, ...] = ()       # files and folders that cannot be loaded
     finished: bool = True
 
     def lines(self) -> list[str]:
@@ -213,12 +213,14 @@ _base_results: dict[tuple[str, str], BaseResult] = {}
 _base_locks: dict[tuple[str, str], threading.Lock] = {}
 
 _FAILED_RE = re.compile(
-    r"^(?:FAILED|ERROR) (?P<id>\S+?\.py(?:::[^\s\[]+(?:\[.*?\](?= - |$))?)?)(?: - .*)?$", re.M)
+    r"^(?:FAILED|ERROR) (?P<id>\S+?\.py(?:::[^\s\[]+(?:\[.*?\](?= - |$))?)?"
+    r"|[^\s:]+/[^\s:]+)(?: - .*)?$", re.M)
 _SUMMARY_RE = re.compile(r"^=* ?(?P<text>.*\b(?:passed|failed|errors?|no tests ran)\b.*) in [\d.]+s\b.*$", re.M)
 
 
 def failures(output: str) -> list[str]:
-    """The failing tests, and the files that could not be loaded, of a run."""
+    """The failing tests of a run, and the files and folders that could not be
+    loaded: a folder when it is its conftest.py that fails."""
     return list(dict.fromkeys(m.group("id") for m in _FAILED_RE.finditer(output)))
 
 
@@ -239,8 +241,8 @@ def _pytest(*args: str) -> list[str]:
 _BRIEF = ("-q", "-rfE", "--continue-on-collection-errors")
 
 
-def _second_try(failed: list[str]) -> list[str]:
-    return _pytest(*_BRIEF, *failed)
+def _second_try(tests: list[str]) -> list[str]:
+    return _pytest(*_BRIEF, *tests)
 
 
 def _suite(skip: BaseResult, without: list[str]) -> list[str]:
@@ -271,12 +273,12 @@ def base_result(source: str, sha: str, run: Run) -> BaseResult:
                 env = _environment(tree)
                 _, output = run(_suite(BaseResult(), []), tree, SUITE_TIMEOUT, env)
                 failed = failures(output)
-                if failed and len(failed) <= _SECOND_TRY_MAX:
-                    _, again = run(_second_try(failed), tree, SUITE_TIMEOUT, env)
-                    failed = failures(again)
+                tests = [f for f in failed if "::" in f]
+                if tests and len(tests) <= _SECOND_TRY_MAX:
+                    _, again = run(_second_try(tests), tree, SUITE_TIMEOUT, env)
+                    tests = failures(again)
             known = BaseResult(
-                tests=tuple(f for f in failed if "::" in f),
-                files=tuple(f for f in failed if "::" not in f),
+                tests=tuple(tests), files=tuple(f for f in failed if "::" not in f),
                 finished=bool(_SUMMARY_RE.search(output)))
             if known.finished or "timed out after" in output:
                 _base_results[(source, sha)] = known
@@ -310,7 +312,8 @@ def run_python_tests(spec_dir: Path, repo: str, source: str, base_ref: Optional[
             failed = failures(output)
             if not ok and suite_ran:
                 suite_ok = False
-                if failed and len(failed) <= _SECOND_TRY_MAX:
+                # A file that cannot be loaded will not load the second time.
+                if failed and len(failed) <= _SECOND_TRY_MAX and all("::" in f for f in failed):
                     suite_ok, again = run(_second_try(failed), tree,
                                           max(timeout, SUITE_TIMEOUT), env)
                     parts += [f"{SECOND_TRY_MARKER} of {len(failed)}, one after the other", again]
