@@ -28,6 +28,7 @@ whatever `.env.example` happens to ship.
 | `CORS_ORIGINS` | `localhost,127.0.0.1` | CSV of allowed CORS origins. Must include port (e.g. `http://localhost:3000`) for browser dashboards. `allow_credentials` is automatically disabled when `*` is in the list. |
 | `MAC_RUNNER_URL` | `http://127.0.0.1:5050` | Where the orchestrator dispatches `swift_test` / `xcodebuild_test` jobs. Default assumes an SSH reverse tunnel from the Mac. |
 | `MAC_RUNNER_API_KEY` | *(empty)* | Shared secret — must match `CODING_MODEL_RUNNER_API_KEY` in the Mac runner's `~/.config/coding-model-runner/.env`. |
+| `MAC_RUNNERS` | *(unset)* | Several Mac runners, in order of preference: `studio=http://127.0.0.1:5051,macbook=http://127.0.0.1:5050`. Each has its key in `MAC_RUNNER_API_KEY_<NAME>` (`MAC_RUNNER_API_KEY_STUDIO`). A run goes to the first free one that has the repository and the framework, and a headset run to one that takes them; a spec stays with the Mac it was tested on, and one that is not reached is passed over for the next. Replaces the two settings above when set. |
 | `MAC_RUNNER_HTTP_HEADROOM` | `360` | Seconds the HTTP call to the runner may run past the test timeout. The runner resolves packages before the test's own timeout starts, for up to its `CODING_MODEL_RUNNER_RESOLVE_TIMEOUT` (300). Raise this if that is raised; too little reads a slow run as an unreachable runner and dispatches it again. |
 | `CODING_MODEL_SANDBOX_NODE_ROOT` | *(auto)* | Node install root bound into the test sandbox, so `node_test`/`jest`/`vitest` specs have a `node` on PATH. Usually required: the orchestrator's systemd PATH has no Node, and nvm installs it under `/home`, which the sandbox masks with tmpfs. |
 | `CODING_MODEL_NPM_INSTALL_TIMEOUT` | `300` | Seconds allowed for the `jest`/`vitest` dependency-install phase. Budgeted separately from the test timeout — a cold React install fetches a few hundred MB. |
@@ -315,6 +316,7 @@ The planner emits a `test_strategy` map that the daemon forwards to
 | `required` | optional, default `true` | Whether a failing test blocks the review gate |
 | `repo` | swift / xcode only | Symbolic repo name from `repos.yml` |
 | `base_ref` | optional, default `HEAD` | Git ref to create the worktree from |
+| `checks` | optional, frameworks on this host only | The repository's own checks, a list of commands: `npm run lint`, `python -m mypy`. They run in the checkout of the tests, in the same sandbox and without a network, once the tests have passed. No shell reads them; `python` is the one the tests run with. A check that fails only with the spec's files is a build failure; one that fails without them too is named and not counted. An operator key: only the spec sets it. |
 | `scheme` | xcodebuild only, required | Xcode scheme to test |
 | `destination` | xcodebuild only | e.g. `platform=iOS Simulator,name=iPhone 15,OS=latest`. Defaults to `platform=macOS`. |
 | `configuration` | optional | Xcode build configuration. Defaults to `Debug`. |

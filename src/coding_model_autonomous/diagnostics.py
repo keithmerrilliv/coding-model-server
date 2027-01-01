@@ -477,6 +477,17 @@ _TS_ERROR_RE = re.compile(r"^\S.*?:\d+:\d+: error: TS\d+: ", re.MULTILINE)
 BUILD_FAILURE_RES["vitest"] = _TS_ERROR_RE
 BUILD_FAILURE_RES["jest"] = _TS_ERROR_RE
 
+# A check of the repository the spec broke is a build failure for every
+# framework whose tests run beside it: the code compiled, the tests passed, and
+# the repository still refuses the code. `node_test` had no pattern of its own
+# until now.
+_CHECK_FAILED_RE = re.compile(r"^\[check\] failed: \S.*$", re.MULTILINE)
+for _framework in ("pytest", "python", "vitest", "jest"):
+    BUILD_FAILURE_RES[_framework] = re.compile(
+        f"(?:{BUILD_FAILURE_RES[_framework].pattern}|{_CHECK_FAILED_RE.pattern})",
+        re.MULTILINE)
+BUILD_FAILURE_RES["node_test"] = _CHECK_FAILED_RE
+
 
 # DEV-435: an `error:` the compiler emitted with no file:line in front of it.
 # `swift build` reports a failed emit-module job as a bare

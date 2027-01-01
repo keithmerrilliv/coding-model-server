@@ -17,9 +17,7 @@ from __future__ import annotations
 
 import dataclasses
 import logging
-import os
 import re
-import shutil
 from pathlib import Path
 from typing import Callable
 
@@ -94,26 +92,6 @@ def _tail(output: str) -> str:
     return (output or "").strip()[-_TAIL_BYTES:]
 
 
-def _relocate(frm: Path, to: Path) -> bool:
-    """Move `node_modules` from one folder into another; True when it moved.
-
-    The base run reads the same installed packages, which is the whole reason
-    for moving them instead of installing a second time.
-    """
-    src, dst = frm / "node_modules", to / "node_modules"
-    if not src.is_dir():
-        return False
-    try:
-        os.replace(src, dst)
-    except OSError:
-        try:
-            shutil.move(str(src), str(dst))
-        except OSError as exc:
-            logger.warning("%s could not be moved for the base run: %s", MARKER, exc)
-            return False
-    return True
-
-
 def check(tree: Path, source: str, sha: str, run: Run) -> tuple[bool, str]:
     """(the spec added no error, what to add to the output) for this checkout.
 
@@ -136,14 +114,8 @@ def check(tree: Path, source: str, sha: str, run: Run) -> tuple[bool, str]:
                        MARKER, _tail(output))
         return True, f"{MARKER} could not be judged\n{_tail(output)}"
 
-    with checkout.checked_out(source, sha, "types") as base:
-        moved = _relocate(tree, base)
-        try:
-            base_ok, base_output = run(command, base)
-        finally:
-            # Back for whatever runs next in *tree*, however this went.
-            if moved:
-                _relocate(base, tree)
+    with checkout.base_beside(tree, source, sha, "types") as base:
+        base_ok, base_output = run(command, base)
 
     base_errors = _parse(base_output)
     if not base_ok and not base_errors:

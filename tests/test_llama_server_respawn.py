@@ -32,6 +32,7 @@ def mgr():
     m._check_vram_or_raise = mock.Mock()
     m._gpu_free_mib = mock.Mock(return_value=99_999)
     m.start = mock.Mock()
+    m.SLOT_SAVE_ENABLED = False     # its address is the live model's
     return m
 
 

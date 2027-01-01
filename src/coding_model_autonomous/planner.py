@@ -200,6 +200,12 @@ PLANNER_SYSTEM_PROMPT = textwrap.dedent("""\
     8. If you are producing YAML, every required field above must be
        present. If you cannot fill any required field from the spec or
        from prior clarifications, switch to CLARIFY format and ask.
+       EXCEPTION: never ask for the version of a language, a runtime, a
+       compiler or a tool of an existing repository. The repository has it
+       installed, and the question stops the spec until a person answers it.
+       A `## About the repository` section gives the value of
+       target_runtime: copy it. Without that section, and for any repository
+       the spec names, write `target_runtime: "as the repository has it"`.
     9. If the input contains a `## Clarifications` section with
        operator answers, copy EACH answer VERBATIM into a top-level
        `clarifications:` list in the YAML. The implementer reads this
@@ -464,6 +470,7 @@ def parse_planner_response(text: str) -> PlannerResult:
 def build_user_message(
     spec_markdown: str,
     clarifications: list[tuple[str, str]] | None = None,
+    runtime: str = "",
 ) -> str:
     """Compose the prompt sent to the planner.
 
@@ -474,8 +481,21 @@ def build_user_message(
 
     They get appended as a `## Clarifications` section so the planner sees
     its own previous questions and the human's answers in one document.
+
+    *runtime* is what the target repository declares about its own runtime.
+    It sits between the spec and the clarifications, and says that it was read
+    from the repository and not written by the spec's author, so the planner
+    copies it instead of asking for it. Empty leaves the message as it was.
     """
     parts = [spec_markdown.strip()]
+
+    if runtime:
+        parts.append(
+            "\n\n## About the repository\n\n"
+            "These facts were read from the repository the spec names. The "
+            "spec's author did not write them.\n\n"
+            f"- target_runtime: {runtime}\n"
+        )
 
     if clarifications:
         parts.append("\n\n## Clarifications\n")
@@ -566,6 +586,7 @@ def call_planner(
     timeout: float = PLANNER_TIMEOUT,
     parse_retries: int | None = None,
     tally: "dict | None" = None,
+    runtime: str = "",
 ) -> PlannerResult:
     """Send the spec to the planner agent and parse the response.
 
@@ -586,7 +607,7 @@ def call_planner(
     a single garbled emission would otherwise hard-kill the spec. Valid results
     (PlannerYaml / PlannerClarify) short-circuit the loop immediately.
     """
-    user_msg = build_user_message(spec_markdown, clarifications)
+    user_msg = build_user_message(spec_markdown, clarifications, runtime)
     if parse_retries is None:
         parse_retries = PLANNER_PARSE_RETRIES
 

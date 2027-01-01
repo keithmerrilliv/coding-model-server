@@ -90,7 +90,7 @@ def test_delivery_after_a_passing_synthesis_verifies_the_synthesized_files(
     monkeypatch.setattr(dv, "_git", fake_git)
     seen = {}
     monkeypatch.setattr(delivery_stage, "_record_delivery_outcome",
-                        lambda db_, spec_, result, paths: seen.update(r=result))
+                        lambda db_, spec_, result, paths, more="": seen.update(r=result))
     delivery_stage._deliver_completed_spec(db, db.get_spec(spec.id))
     assert "tested-manifest divergence" not in seen["r"].detail
     assert "2 file(s) verified" in seen["r"].detail

@@ -62,16 +62,24 @@ os.environ["CODING_MODEL_TASKS_WORKSPACE"] = os.path.join(_TASKS_SCRATCH, "specs
 # a retry schedule, so without the guard such a test hangs for minutes instead
 # of failing. The suite's own app runs through TestClient, which never opens a
 # socket, so no legitimate test connects to either port.
+#
+# Behind it llama-server listens on a port of its own. A test that swaps models
+# without stubbing the slot calls had the live model save its memory, and waited
+# until that model had finished writing. The second Mac's tunnel is on :5051.
 class LiveServiceBlocked(RuntimeError):
     """Not an OSError on purpose: post_chat_completion retries connection
     errors on a 10/30/60 s backoff, so a refused connect would make a leaking
     test crawl for minutes instead of failing at once."""
 
 
-_RUNNER_PORT = 5050
+_RUNNER_PORTS = (5050, 5051)
 _LIVE_PORTS = {
-    _RUNNER_PORT: ("the live Mac runner",
-                   "stub test_runner.fetch_repo_files or patch MAC_RUNNER_URL"),
+    **dict.fromkeys(_RUNNER_PORTS, (
+        "the live Mac runner",
+        "stub test_runner.fetch_repo_files or patch MAC_RUNNER_URL")),
+    8081: (
+        "the live llama-server",
+        "stub the manager's slot calls, or set SLOT_SAVE_ENABLED to False on it"),
     int(os.getenv("CODING_MODEL_SERVER_PORT", "5000")): (
         "the live inference server",
         "stub the agent call where it is made: _http.post_chat_completion, "
@@ -88,7 +96,7 @@ def _guarded_connect(self, address):
         what = _LIVE_PORTS[address[1]][0]
         # The runner fetch fails soft by design, and tests exercise that
         # path, so the runner port keeps a plain refused connect.
-        if address[1] == _RUNNER_PORT:
+        if address[1] in _RUNNER_PORTS:
             raise ConnectionRefusedError(f"tests must not reach {what} at {address}")
         raise LiveServiceBlocked(f"tests must not reach {what} at {address}")
     return _real_connect(self, address)

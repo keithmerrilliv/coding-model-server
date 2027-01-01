@@ -20,6 +20,7 @@ from coding_model_autonomous import (
 )
 from coding_model_server.daemon import common
 from coding_model_server.daemon import core
+from coding_model_server.daemon import reviewer_tests
 from coding_model_autonomous.workspace import (
     ArtifactLedger,
 )
@@ -45,21 +46,26 @@ def _deliver_completed_spec(db: Database, spec: Spec) -> None:
         strategy = {}
     code_paths = [a.path for a in
                   db.list_artifacts(spec.id, kind=ArtifactKind.CODE)]
+    added = reviewer_tests.recorded(db, spec.id)
     result = delivery.deliver_spec(
         spec.id, spec.title, spec_dir, code_paths,
         repo_name=strategy.get("repo"),
         protected_paths=strategy.get("protected_paths") or [],
         tested_hashes=_recorded_artifact_hashes(db, spec.id),
+        extra_tests=added.delivered,
         # DEV-1050: the pre-gate check runs whenever the plan names a
         # framework, so for such a plan a missing record is a refusal.
         build_check_required=str(strategy.get("framework") or "") or None,
     )
-    _record_delivery_outcome(db, spec, result, code_paths)
+    for path, why in result.left_out.items():
+        added.leave(path, why)
+    _record_delivery_outcome(db, spec, result, code_paths,
+                             added.markdown() if result.status == "pushed" else "")
 
 
 def _record_delivery_outcome(db: Database, spec: Spec,
                              result: "delivery.DeliveryResult",
-                             code_paths: "list[str]") -> None:
+                             code_paths: "list[str]", more: str = "") -> None:
     """Write a delivery's outcome where an operator looks for it: the log,
     delivery_report.md, and the `delivery` event — which is also what settles
     the debt (see delivery.delivery_debt), so every path that ends a delivery
@@ -71,7 +77,7 @@ def _record_delivery_outcome(db: Database, spec: Spec,
         sizes = ledger.size_block(code_paths,
                                   "Delivered files vs the repository version")
         ledger.note("delivery_report.md",
-                    f"# Delivery — {result.status}\n\n{result.detail}\n{sizes}")
+                    f"# Delivery — {result.status}\n\n{result.detail}\n{sizes}{more}")
     except OSError as e:
         logger.warning("spec %s: could not write delivery_report.md: %s",
                        spec.id, e)
