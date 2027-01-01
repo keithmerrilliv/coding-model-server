@@ -139,7 +139,7 @@ class TestUnappliableEdits:
         assert out.reason == "waiting"
         gate = out.waiting_on[0]
         assert gate.gate_type == GateType.RELEASE_APPROVAL
-        assert "Synthesized after 5 failed retries" in gate.prompt_md
+        assert "Synthesized after 6 failed attempts" in gate.prompt_md
         assert [c.model for c in model.calls_for("implementer")] == [
             "implementer", "ornith", "qwen36",
             "implementer", "ornith", "qwen36"]
@@ -167,6 +167,7 @@ class TestUnappliableEdits:
 
         assert out.reason == "waiting"
         assert out.waiting_on[0].gate_type == GateType.RELEASE_APPROVAL
+        assert "Synthesized after 2 failed attempts" in out.waiting_on[0].prompt_md
         # two agents, not six — the rotation stopped as soon as the second
         # model produced the same coarse_key as the first.
         assert [c.model for c in model.calls_for("implementer")] == [

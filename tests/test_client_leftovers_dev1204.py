@@ -85,7 +85,7 @@ def test_t1_http_401_returns_key_refused(monkeypatch):
     session, prints = _completion_setup(monkeypatch, 401)
     result = completion.get_completion([{"role": "user", "content": "hi"}],
                                        "implementer", THEME)
-    assert result == (None, completion.KEY_REFUSED, None)
+    assert result == (None, completion.KEY_REFUSED)
     assert session.call_count == 1
     assert any("ADMIN_API_KEY" in p and "401" in p for p in prints)
 
@@ -94,7 +94,7 @@ def test_t2_http_403_returns_key_refused(monkeypatch):
     session, prints = _completion_setup(monkeypatch, 403)
     result = completion.get_completion([{"role": "user", "content": "hi"}],
                                        "implementer", THEME)
-    assert result == (None, completion.KEY_REFUSED, None)
+    assert result == (None, completion.KEY_REFUSED)
     assert session.call_count == 1
     assert any("ADMIN_API_KEY" in p and "403" in p for p in prints)
 
@@ -103,7 +103,7 @@ def test_t3_http_500_still_generic_failure(monkeypatch):
     session, _prints = _completion_setup(monkeypatch, 500)
     result = completion.get_completion([{"role": "user", "content": "hi"}],
                                        "implementer", THEME)
-    assert result == (None, None, None)
+    assert result == (None, None)
     assert session.call_count == 1
 
 
@@ -128,7 +128,7 @@ def _stub_turn(monkeypatch, completion_result, compact_calls):
 
 def test_t4_refused_key_aborts_without_compacting(monkeypatch):
     compact_calls = []
-    _stub_turn(monkeypatch, (None, KEY_REFUSED, None), compact_calls)
+    _stub_turn(monkeypatch, (None, KEY_REFUSED), compact_calls)
     state = _turn_state()
     outcome = _run_one_turn(state)
     assert outcome is TurnOutcome.ABORTED
@@ -138,7 +138,7 @@ def test_t4_refused_key_aborts_without_compacting(monkeypatch):
 
 def test_t5_generic_failure_still_continues(monkeypatch):
     compact_calls = []
-    _stub_turn(monkeypatch, (None, None, None), compact_calls)
+    _stub_turn(monkeypatch, (None, None), compact_calls)
     state = _turn_state()
     outcome = _run_one_turn(state)
     assert outcome is TurnOutcome.CONTINUE

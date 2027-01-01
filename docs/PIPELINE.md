@@ -877,8 +877,11 @@ again when its gate is answered.
 through a compare-and-swap no in-flight pass can overwrite, cancels the open
 gates, closes the task rows, records the reason on the events and the Jira
 epic, and a gate a late pass opens afterwards is born cancelled. A model call
-already issued runs to completion and is discarded; a manifest build stops
-between files. Killing the daemon does none of this: crash recovery re-runs
+already issued is ended (`coding_model_server/spec_requests.py`, DEV-1227): each
+request names its spec in `X-Spec-Id`, and the server that takes the cancel cuts
+that request's connection to llama-server, which stops writing at once. What the
+spec still asks for is refused with 409 and not tried again. Test runs are not
+cut; a manifest build stops between files. Killing the daemon does none of this: crash recovery re-runs
 whatever was RUNNING.
 
 **A parser that cannot tell says so.** Every guard keys on some parse or

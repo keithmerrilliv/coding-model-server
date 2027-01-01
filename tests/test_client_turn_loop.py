@@ -60,9 +60,9 @@ def turn(monkeypatch):
 
     def fake_get_completion(history, model, agent_theme, **kwargs):
         if not replies:
-            return "The task is complete.", "stop", None
+            return "The task is complete.", "stop"
         text, finish = replies.pop(0)
-        return text, finish, None
+        return text, finish
 
     monkeypatch.setattr(orchestrator, "get_completion", fake_get_completion)
 

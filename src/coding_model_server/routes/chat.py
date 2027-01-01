@@ -9,6 +9,7 @@ import logging
 import os
 import threading
 import time
+from contextlib import nullcontext
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -25,6 +26,7 @@ from coding_model_server.llama_server import (
 )
 from coding_model_server.runtime import chat_admission, llama_server_manager, verify_admin_key
 from coding_model_server.schemas import ChatCompletionRequest, ChatMessage
+from coding_model_server.spec_requests import HEADER, spec_requests
 
 logger = logging.getLogger(__name__)
 
@@ -256,6 +258,12 @@ def _release_slot_on_stream_finish(inner, release_once):
         release_once()
 
 
+def _spec_was_cancelled(raw_request: Request, spec_id: str) -> HTTPException:
+    """409, which the orchestrator does not try again."""
+    raw_request.state.error_category = "4xx_spec_cancelled"
+    return HTTPException(status_code=409, detail=f"spec {spec_id} was cancelled")
+
+
 @router.post("/v1/chat/completions", dependencies=[Depends(verify_admin_key)])
 async def chat_completions(request: ChatCompletionRequest, raw_request: Request):
     """Handle chat completion requests (OpenAI-compatible)"""
@@ -268,6 +276,12 @@ async def chat_completions(request: ChatCompletionRequest, raw_request: Request)
     if _token is not None:
         request_metrics.retag(_token, subkey=request.model)
     req_id = getattr(raw_request.state, "req_id", "req_unknown")
+
+    # A cancelled spec gets no model, also when its request was waiting for the
+    # card: each round of that wait is a new request.
+    spec_id = raw_request.headers.get(HEADER)
+    if spec_id and spec_requests.is_cancelled(spec_id):
+        raise _spec_was_cancelled(raw_request, spec_id)
 
     # Backpressure: reject early if we're already at capacity. Done before
     # any expensive setup so a retry storm doesn't spend cycles building
@@ -459,18 +473,25 @@ async def chat_completions(request: ChatCompletionRequest, raw_request: Request)
                 media_type="text/event-stream",
                 background=BackgroundTask(release_once),
             )
+        cancel = UpstreamCancel() if spec_id else None
         loop = asyncio.get_event_loop()
-        completion = await loop.run_in_executor(
-            None,
-            lambda: llama_server_manager.proxy_sync(
-                request.messages, augmented_system, request.model,
-                clamped_max, request.temperature, model_config=model_config,
-                tools=request.tools, tool_choice=request.tool_choice,
-                parallel_tool_calls=request.parallel_tool_calls,
-                chat_template_kwargs=chat_template_kwargs,
-                req_id=req_id, reserved=True)
-        )
-        return completion
+        try:
+            with spec_requests.running(spec_id, cancel) if spec_id and cancel else nullcontext():
+                return await loop.run_in_executor(
+                    None,
+                    lambda: llama_server_manager.proxy_sync(
+                        request.messages, augmented_system, request.model,
+                        clamped_max, request.temperature, model_config=model_config,
+                        tools=request.tools, tool_choice=request.tool_choice,
+                        parallel_tool_calls=request.parallel_tool_calls,
+                        chat_template_kwargs=chat_template_kwargs,
+                        req_id=req_id, reserved=True, upstream_cancel=cancel)
+                )
+        except http_requests_exceptions.ConnectionError:
+            if spec_id and cancel and cancel.closed:
+                logger.info("[%s] spec %s was cancelled: its request has ended", req_id, spec_id)
+                raise _spec_was_cancelled(raw_request, spec_id) from None
+            raise
 
     except HTTPException:
         raise

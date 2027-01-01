@@ -837,8 +837,8 @@ AGENTS = {
         _MOE_ORNITH,
         executor=True
     ),
-    # The reviewer from DEV-935 to DEV-1208; no role uses it now. Its model still
-    # serves the synthesizer below. reasoning_effort=medium as in DEV-928 and the
+    # Reviews what Muse Glimmer wrote, and nothing else (SECOND_REVIEWER_AGENT):
+    # no model judges its own code. Its model serves the synthesizer below too. reasoning_effort=medium as in DEV-928 and the
     # DEV-930/934 eval arm: the 3.8 line overthinks at the template default.
     'deep_reviewer': _create_agent_config(
         'Reviewer — Qwen3.8-Flash-Next UD-Q4_K_XL, 6B/125B+51B MoE, reviews what glimmer_implementer wrote',

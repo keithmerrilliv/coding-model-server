@@ -873,14 +873,14 @@ def _synthesize_or_fail(db: Database, spec: Spec, impl_task, reviewer_task,
         prompt_md = (
             f"## Release approval: {spec.title}\n\n"
             f"Spec ID: `{spec.id}`\n\n"
-            f"**Synthesized after {settings.MAX_RETRIES} failed retries.** This "
+            f"**Synthesized after {impl_task.retry_count + 1} failed attempts.** This "
             f"output merges the passing behaviors of every rotation "
             f"attempt; tests **PASSED** on it, but it has no reviewer "
             f"verdict.{size_block}"
             f"{declaration_diff.render_block(rewritten)}{refused_block}\n\n"
             f"{gate_output.render_for_gate(synth_output, log_path=planning._test_log_path(db, spec))}\n\n"
             f"Approve to mark this spec as DONE, or reject to fail "
-            f"the spec (implementer retries are exhausted).\n"
+            f"the spec (there is no further attempt).\n"
         )
         # One commit (DEV-919): the implementer closed, the reviewer parked
         # and the gate it is parked on. Apart, a crash between the last two

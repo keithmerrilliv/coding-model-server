@@ -48,9 +48,9 @@ def scripted(monkeypatch):
                 self.prompts.append([dict(m) for m in history])
                 if not self.replies:
                     # Nothing scripted left: end the task cleanly.
-                    return "The task is complete.", "stop", None
+                    return "The task is complete.", "stop"
                 text, finish = self.replies.pop(0)
-                return text, finish, None
+                return text, finish
 
             monkeypatch.setattr(orchestrator, "get_completion", fake_get_completion)
 

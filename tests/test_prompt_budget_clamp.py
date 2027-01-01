@@ -308,6 +308,7 @@ def test_route_converts_overflow_to_413(monkeypatch):
 
     from fastapi import HTTPException
 
+    from chat_harness import FakeRequest
     from coding_model_server.routes import chat
     from coding_model_server.schemas import ChatCompletionRequest, ChatMessage
 
@@ -316,14 +317,7 @@ def test_route_converts_overflow_to_413(monkeypatch):
     monkeypatch.setattr(chat, "llama_server_manager", fake_mgr)
     monkeypatch.setattr(chat, "chat_admission", mock.Mock())
 
-    class _State:
-        pass
-
-    class _Req:
-        def __init__(self):
-            self.state = _State()
-
-    raw = _Req()
+    raw = FakeRequest()
     request = ChatCompletionRequest(
         model="implementer",
         messages=[ChatMessage(role="user", content="hi")],
