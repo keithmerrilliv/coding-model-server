@@ -227,6 +227,75 @@ def change_surface(spec_md: str) -> ChangeSurface:
                          paths=change_surface_path_rows(md))
 
 
+def given_files(spec_md: str) -> dict[str, str]:
+    """Files the spec gives finished, as path to the file's exact text.
+
+    Two signs are needed, and one without the other gives nothing: a
+    change-surface row whose first column holds the path and whose row
+    contains the words "given below", and exactly one line outside any
+    fenced block holding only the path in backticks and a colon, with the
+    next non-empty line opening a fenced block. A model copying a given
+    file can drop an assertion and stay green, so the text is taken from
+    the spec itself.
+    """
+    if not spec_md:
+        return {}
+    marked: list[str] = []
+    for line in _without_fenced_blocks(spec_md).splitlines():
+        m = re.match(r"^\|\s*`([^`|]+?)`\s*\|", line)
+        if m and "given below" in line.lower():
+            path = m.group(1).strip()
+            if path and path.lower() != "path" and path not in marked:
+                marked.append(path)
+    if not marked:
+        return {}
+    lines = spec_md.splitlines(keepends=True)
+    out: dict[str, str] = {}
+    for path in marked:
+        label = f"`{path}`:"
+        hits: list[int] = []
+        fence = ""
+        for i, raw in enumerate(lines):
+            body = raw.rstrip("\r\n")
+            if fence:
+                stripped = body.lstrip(" ").rstrip()
+                if (len(body) - len(body.lstrip(" ")) <= 3
+                        and len(stripped) >= len(fence)
+                        and stripped == fence[0] * len(stripped)):
+                    fence = ""
+                continue
+            if body == label:
+                hits.append(i)
+            m = _FENCE_OPEN.match(body)
+            if m and not (m.group(1)[0] == "`" and "`" in m.group(2)):
+                fence = m.group(1)
+        if len(hits) != 1:
+            continue
+        j = hits[0] + 1
+        while j < len(lines) and not lines[j].strip():
+            j += 1
+        if j >= len(lines):
+            continue
+        m = _FENCE_OPEN.match(lines[j].rstrip("\r\n"))
+        if not m or (m.group(1)[0] == "`" and "`" in m.group(2)):
+            continue
+        fence = m.group(1)
+        content: list[str] = []
+        closed = False
+        for raw in lines[j + 1:]:
+            body = raw.rstrip("\r\n")
+            stripped = body.lstrip(" ").rstrip()
+            if (len(body) - len(body.lstrip(" ")) <= 3
+                    and len(stripped) >= len(fence)
+                    and stripped == fence[0] * len(stripped)):
+                closed = True
+                break
+            content.append(raw)
+        if closed:
+            out[path] = "".join(content)
+    return out
+
+
 def planned_outputs(plan: dict) -> list[str]:
     """File paths the plan's implement phase says it will write (DEV-571).
 

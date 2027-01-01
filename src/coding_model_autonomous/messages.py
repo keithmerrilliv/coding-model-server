@@ -743,6 +743,7 @@ def build_implementer_message(
     unresolved: list[str] | None = None,
     standing_rules: str | None = None,
     attempt_history: list[dict] | None = None,
+    given_files: list[str] | None = None,
 ) -> list[dict[str, str]]:
     # DEV-581: edit-mode only changes anything when there ARE existing files to
     # edit. With no existing files the response is all new whole files, so the
@@ -795,6 +796,15 @@ def build_implementer_message(
             user_parts.append(_render_file_modes(
                 existing_paths,
                 [p for p in (new_files or []) if p not in existing_paths]))
+    if given_files:
+        user_parts.append(
+            "\n\n## Files written for you\n\n"
+            "These files are written from the specification; whatever your "
+            "answer says about them does not matter. Do not write or edit "
+            "them, even when the specification asks to copy them. Write "
+            "only the other files.\n\n"
+            + "".join(f"- `{p}`\n" for p in given_files)
+            + "\n")
     import_root = render_import_root(
         [p for p, _ in (existing_files or [])] + list(new_files or []))
     if import_root:

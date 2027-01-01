@@ -61,6 +61,46 @@ def _note_baseline(db: Database, spec: Spec, files, role: str) -> None:
                 "%s fetch", spec.id, n, role)
 
 
+def _apply_given_files(spec_dir, files, role: str) -> tuple[list, list[str], list[str]]:
+    """Take a role's list through the files the spec gives finished.
+
+    A test file a model copies can come back with an assertion less and
+    still pass, so a given file is written from the spec itself. The
+    reviewer may add tests beside a given file but must not write over it,
+    so its entries for given paths are dropped. Every other role gets the
+    spec's text for a given path, and a given path nobody wrote and that is
+    not yet on disk is added. Returns the new list, the sorted paths whose
+    text differed, and the added paths.
+    """
+    try:
+        spec_path = spec_dir / "spec.md"
+        if not spec_path.is_file():
+            return list(files), [], []
+        given = _context.given_files(spec_path.read_text())
+    except OSError:
+        return list(files), [], []
+    if not given:
+        return list(files), [], []
+    if role == "reviewer":
+        return [(p, c) for p, c in files if p not in given], [], []
+    present = {p for p, _ in files}
+    replaced: list[str] = []
+    modified: list = []
+    for path, content in files:
+        if path in given:
+            if content != given[path]:
+                replaced.append(path)
+            modified.append((path, given[path]))
+        else:
+            modified.append((path, content))
+    added: list[str] = []
+    for path, text in given.items():
+        if path not in present and not (spec_dir / path).is_file():
+            modified.append((path, text))
+            added.append(path)
+    return modified, sorted(replaced), added
+
+
 def _write_role_files(db: Database, spec: Spec, task, spec_dir, files,
                       *, role: str, kind: ArtifactKind = ArtifactKind.CODE,
                       retry: "int | None" = None):
@@ -72,8 +112,14 @@ def _write_role_files(db: Database, spec: Spec, task, spec_dir, files,
     reviewer's file list and delivery all describe what is on disk. Every
     refusal and rename is recorded on one AGENT_RAN anomaly event.
     """
-    ledger = ArtifactLedger.open(db, spec, spec_dir)
     retry = task.retry_count if retry is None else retry
+    files, replaced, added = _apply_given_files(spec_dir, files, role)
+    if replaced or added:
+        db.record_event(EventKind.AGENT_RAN, spec_id=spec.id, task_id=task.id,
+                        payload={"role": role, "model_call": False,
+                                 "mode": "given_files", "replaced": replaced,
+                                 "added": added, "retry": retry})
+    ledger = ArtifactLedger.open(db, spec, spec_dir)
     landed, outcomes = [], []
     for rel_path, content in files:
         out = ledger.write(rel_path, content, role=role, kind=kind,
