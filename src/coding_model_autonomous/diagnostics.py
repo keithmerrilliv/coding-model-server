@@ -469,6 +469,14 @@ BUILD_FAILURE_RES = {
 }
 BUILD_FAILURE_RES["python"] = BUILD_FAILURE_RES["pytest"]
 
+# jest and vitest strip the types of TypeScript and never compile, so code that
+# does not compile passes their tests. type_check.py runs the repository's own
+# compiler beside them and writes each new error in the located format the other
+# compilers use here, which makes it a build failure like any other.
+_TS_ERROR_RE = re.compile(r"^\S.*?:\d+:\d+: error: TS\d+: ", re.MULTILINE)
+BUILD_FAILURE_RES["vitest"] = _TS_ERROR_RE
+BUILD_FAILURE_RES["jest"] = _TS_ERROR_RE
+
 
 # DEV-435: an `error:` the compiler emitted with no file:line in front of it.
 # `swift build` reports a failed emit-module job as a bare

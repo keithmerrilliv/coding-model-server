@@ -22,9 +22,9 @@ import time
 import requests
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Collection, Optional
+from typing import Callable, Collection, Optional
 
-from . import checkout, languages, seccomp_filter
+from . import checkout, languages, seccomp_filter, type_check
 from .workspace import (
     CONTAINED_DIR,
     scrub_escaping_symlinks,
@@ -763,6 +763,19 @@ def pinned_base_ref(spec_dir: Path, repo: str, base_ref: str, *,
     return sha
 
 
+def _type_callable(tree: Path, sha: str,
+                   source: str) -> Callable[[], tuple[bool, str]]:
+    """Runs the repository's own TypeScript compiler in *tree*.
+
+    Confined like every other run here and never with a network: the packages
+    it reads were installed before the tests started.
+    """
+    def run(cmd: list[str], folder: Path) -> tuple[bool, str]:
+        return _run_confined(cmd, folder, type_check.TIMEOUT, what="type check")
+
+    return lambda: type_check.check(tree, source, sha, run)
+
+
 def _run_local_tests(spec_dir: Path, framework: str, timeout: int,
                      repo: Optional[str] = None, base_ref: Optional[str] = None,
                      protected_paths=None) -> tuple[bool, str]:
@@ -787,12 +800,18 @@ def _run_local_tests(spec_dir: Path, framework: str, timeout: int,
         if made.tree is None:
             return False, made.header
         folders = {Path(f).parent for f in made.written.files if NODE_TEST_FILE_RE.search(f)}
-        passed, output = _run_in(made.tree, framework, timeout, test_folders=folders)
+        types: Optional[Callable[[], tuple[bool, str]]] = None
+        if framework in NODE_MODULES_FRAMEWORKS:
+            types = _type_callable(made.tree, made.sha, source)
+        passed, output = _run_in(made.tree, framework, timeout, test_folders=folders,
+                                 types=types)
         return passed, made.readable(f"{made.header}\n{output}")
 
 
 def _run_in(root: Path, framework: str, timeout: int,
-            test_folders: Collection[Path] = ()) -> tuple[bool, str]:
+            test_folders: Collection[Path] = (),
+            types: Optional[Callable[[], tuple[bool, str]]] = None,
+            ) -> tuple[bool, str]:
     """One suite in *root*: a checkout, or a spec's folder.
 
     jest/vitest get a network-gated dependency-install phase first
@@ -802,6 +821,12 @@ def _run_in(root: Path, framework: str, timeout: int,
         ok, install_output = _provision_node_modules(root)
         if not ok:
             return False, install_output
+    # The compiler runs after the packages are installed and before the tests:
+    # a test may write a file the compiler would read. node:test installs
+    # nothing, so it never gets here with a *types*.
+    types_ok, types_output = True, ""
+    if types is not None and framework in NODE_MODULES_FRAMEWORKS:
+        types_ok, types_output = types()
     if framework == "jest":
         # The local binary, not `npx jest`: npx would try to FETCH jest when
         # it isn't installed, and the test sandbox has no network, so that
@@ -881,7 +906,10 @@ def _run_in(root: Path, framework: str, timeout: int,
 
     # No share_net: the test run itself is always offline, for every
     # framework. Only _provision_node_modules above opens the network.
-    return _run_confined(raw_cmd, root, timeout, what="tests")
+    passed, output = _run_confined(raw_cmd, root, timeout, what="tests")
+    if types_output:
+        output = f"{output}\n{types_output}" if output else types_output
+    return passed and types_ok, output
 
 
 def _collect_patch_files(spec_dir: Path) -> tuple[list[dict], Optional[str]]:
