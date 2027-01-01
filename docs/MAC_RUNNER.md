@@ -123,6 +123,11 @@ MAC_RUNNER_URL=http://127.0.0.1:5050
 MAC_RUNNER_API_KEY=<the value of CODING_MODEL_RUNNER_API_KEY on the Mac>
 ```
 
+With a second Mac, `MAC_RUNNERS` takes the place of both lines; see
+[CONFIGURATION.md](CONFIGURATION.md). Test results, events and the log then name
+the Mac a run went to. A run that a Mac took and lost is not given to the other
+one: the first may still be working on it.
+
 ### Local Network permission (not needed since DEV-1097)
 
 The runner no longer needs macOS **Local Network** permission. Until DEV-1097

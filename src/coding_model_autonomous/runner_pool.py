@@ -14,6 +14,7 @@ from typing import Mapping
 __all__ = [
     "Capabilities",
     "Choice",
+    "NO_ANSWER",
     "Runner",
     "choose",
     "load_pool",
@@ -23,7 +24,7 @@ __all__ = [
 
 _NAME_RE = re.compile(r"^[a-z][a-z0-9-]*$")
 _LEGACY_URL = "http://127.0.0.1:5050"
-_NO_ANSWER = "no answer"
+NO_ANSWER = "no answer"
 
 
 @dataclass(frozen=True)
@@ -153,7 +154,7 @@ def _skip_reason(
     caps: Capabilities | None, repo: str, framework: str, on_device: bool
 ) -> str | None:
     if caps is None:
-        return _NO_ANSWER
+        return NO_ANSWER
     if caps.repos is not None and repo not in caps.repos:
         return f"does not know {repo}"
     if caps.frameworks is not None and framework not in caps.frameworks:
@@ -189,7 +190,7 @@ def choose(
             skipped.append((runner.name, reason))
 
     if not fit:
-        if not pool or all(why == _NO_ANSWER for _, why in skipped):
+        if not pool or all(why == NO_ANSWER for _, why in skipped):
             return Choice(None, False, "no runner answers", tuple(skipped))
         return Choice(None, False, "no runner is fit", tuple(skipped))
 

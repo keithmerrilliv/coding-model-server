@@ -21,10 +21,12 @@ import time
 
 import requests
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Callable, Collection, Optional
 
-from . import checkout, languages, seccomp_filter, type_check
+from . import checkout, languages, mac_pool, seccomp_filter, type_check
+from .runner_pool import NO_ANSWER, Choice, Runner
 from .workspace import (
     CONTAINED_DIR,
     scrub_escaping_symlinks,
@@ -704,7 +706,7 @@ RUNNER_REF_MARKER = "[runner ref]"
 _RUNNER_REF_RE = re.compile(
     re.escape(RUNNER_REF_MARKER)
     + r" ref=(?P<ref>\S+) sha=(?P<sha>\S+) in_sync=(?P<in_sync>\w+)"
-    r" pinned=(?P<pinned>[01])")
+    r" pinned=(?P<pinned>[01])(?: runner=(?P<runner>\S+))?")
 _SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
 
 
@@ -715,15 +717,18 @@ class RunnerRef:
     sha: str             # the commit built, or "unknown" from an older runner
     in_sync: Optional[bool]
     pinned: bool         # dispatched by the sha the spec's context was read at
+    runner: str = ""     # which Mac of a pool; empty when there is only one
 
     def header(self) -> str:
         sync = {True: "true", False: "false", None: "unknown"}[self.in_sync]
         return (f"{RUNNER_REF_MARKER} ref={self.ref} sha={self.sha} "
-                f"in_sync={sync} pinned={int(self.pinned)}")
+                f"in_sync={sync} pinned={int(self.pinned)}"
+                + (f" runner={self.runner}" if self.runner else ""))
 
     def payload(self) -> dict:
         return {"runner_ref": self.ref, "runner_sha": self.sha,
-                "runner_in_sync": self.in_sync, "runner_pinned": self.pinned}
+                "runner_in_sync": self.in_sync, "runner_pinned": self.pinned,
+                **({"runner": self.runner} if self.runner else {})}
 
 
 def parse_runner_ref(output: str) -> Optional[RunnerRef]:
@@ -732,7 +737,8 @@ def parse_runner_ref(output: str) -> Optional[RunnerRef]:
     if m is None:
         return None
     in_sync = {"true": True, "false": False}.get(m.group("in_sync"))
-    return RunnerRef(m.group("ref"), m.group("sha"), in_sync, m.group("pinned") == "1")
+    return RunnerRef(m.group("ref"), m.group("sha"), in_sync, m.group("pinned") == "1",
+                     m.group("runner") or "")
 
 
 def pinned_base_ref(spec_dir: Path, repo: str, base_ref: str, *,
@@ -1005,8 +1011,13 @@ def is_runner_unreachable(output: str) -> bool:
     return RUNNER_UNREACHABLE in (output or "")
 
 
-def runner_version() -> "dict | None":
-    """What the Mac runner is serving, or None when it cannot say (DEV-805).
+def _single_runner() -> Runner:
+    """The one of the two old settings; in a pool none of its names says "mac"."""
+    return Runner("mac", MAC_RUNNER_URL.rstrip("/"), MAC_RUNNER_API_KEY)
+
+
+def runner_version(runner: Optional[Runner] = None) -> "dict | None":
+    """What a Mac runner is serving, or None when it cannot say (DEV-805).
 
     `mac_runner/*` deploys on the Mac alone, so a merge here changes nothing
     there until somebody pulls. Twice that has been invisible: DEV-705's
@@ -1016,10 +1027,11 @@ def runner_version() -> "dict | None":
     None on any failure, including an older runner with no such route — this
     is telemetry about the dispatch and must never be able to stop one.
     """
+    runner = runner or _single_runner()
     try:
         resp = _SESSION.get(
-            f"{MAC_RUNNER_URL.rstrip('/')}/v1/version",
-            headers={"X-Runner-Key": MAC_RUNNER_API_KEY}, timeout=15,
+            f"{runner.url}/v1/version",
+            headers={"X-Runner-Key": runner.api_key}, timeout=15,
         )
     except requests.RequestException:
         return None
@@ -1032,19 +1044,25 @@ def runner_version() -> "dict | None":
 
 
 def runner_repos() -> "list[str] | None":
-    """The repositories the Mac runner has registered, or None when it
-    cannot say (DEV-1114).
+    """The repositories the Mac runners have registered, or None when none of
+    them can say (DEV-1114).
 
     None on any failure, including an older runner with no such route —
     a runner that does not answer is handled elsewhere and is no fault
     of the plan. Without a key it would only be refused, so it is not asked.
     """
-    if not MAC_RUNNER_API_KEY:
+    known = [_repos_of(runner) for runner in mac_pool.pool(_single_runner())]
+    answered = [repos for repos in known if repos is not None]
+    return list(dict.fromkeys(repo for repos in answered for repo in repos)) if answered else None
+
+
+def _repos_of(runner: Runner) -> "list[str] | None":
+    if not runner.api_key:
         return None
     try:
         resp = _SESSION.get(
-            f"{MAC_RUNNER_URL.rstrip('/')}/v1/repos",
-            headers={"X-Runner-Key": MAC_RUNNER_API_KEY}, timeout=15,
+            f"{runner.url}/v1/repos",
+            headers={"X-Runner-Key": runner.api_key}, timeout=15,
         )
     except requests.RequestException:
         return None
@@ -1062,7 +1080,7 @@ def runner_repos() -> "list[str] | None":
     return repos
 
 
-def _log_runner_version(framework: str, timeout: int) -> None:
+def _log_runner_version(framework: str, timeout: int, runner: Optional[Runner] = None) -> None:
     """One line per dispatch naming the runner's commit, and a warning when its
     timeout table disagrees with ours.
 
@@ -1070,7 +1088,7 @@ def _log_runner_version(framework: str, timeout: int) -> None:
     host alone is inert. Saying which value will actually apply costs one line
     and is the whole of what DEV-705 lost a day to.
     """
-    info = runner_version()
+    info = runner_version(runner) if runner else runner_version()
     if info is None:
         logger.info("mac-runner version: unknown (no /v1/version route — the "
                     "runner predates DEV-805, so mac_runner fixes merged since "
@@ -1090,10 +1108,11 @@ def _log_runner_version(framework: str, timeout: int) -> None:
 
 
 def _dispatch_with_retry(url: str, payload: dict, headers: dict,
-                         http_timeout: int):
+                         http_timeout: int, *, another: bool = False):
     """POST to the runner, retrying transport failures with bounded backoff.
 
-    Raises the last requests.RequestException if every attempt fails.
+    With *another* runner to turn to, one that was never reached is not waited
+    for. Raises the last requests.RequestException if every attempt fails.
     """
     read_timeouts = 0
     connect_attempt = 0
@@ -1102,6 +1121,8 @@ def _dispatch_with_retry(url: str, payload: dict, headers: dict,
             return _SESSION.post(url, json=payload, headers=headers,
                                  timeout=http_timeout)
         except requests.Timeout as e:
+            if another and mac_pool.never_arrived(e):
+                raise
             read_timeouts += 1
             if read_timeouts > _DISPATCH_READ_TIMEOUT_RETRIES:
                 raise
@@ -1109,7 +1130,8 @@ def _dispatch_with_retry(url: str, payload: dict, headers: dict,
                            "in case the runner was waking (%s)",
                            http_timeout, e)
         except requests.ConnectionError as e:
-            if connect_attempt >= len(_DISPATCH_CONNECT_BACKOFFS):
+            if (connect_attempt >= len(_DISPATCH_CONNECT_BACKOFFS)
+                    or (another and mac_pool.never_arrived(e))):
                 raise
             delay = _DISPATCH_CONNECT_BACKOFFS[connect_attempt]
             connect_attempt += 1
@@ -1117,6 +1139,71 @@ def _dispatch_with_retry(url: str, payload: dict, headers: dict,
                            type(e).__name__, connect_attempt,
                            len(_DISPATCH_CONNECT_BACKOFFS), delay)
             time.sleep(delay)
+
+
+def _send_to_a_runner(runners: list[Runner], payload: dict, http_timeout: int,
+                      ) -> "tuple[requests.Response | None, str, str]":
+    """Send a test run to the Mac that fits it best.
+
+    Returns (response, the runner's name, ""), or (None, "", the reason). The
+    name is empty for a pool of one, whose output stays what it always was.
+    A runner that was never reached is passed over for the next. One that took
+    the run and was lost may still be at work on it, so nobody else gets it.
+    """
+    framework, timeout, spec = payload["framework"], payload["timeout"], payload["spec_id"]
+    if len(runners) == 1:
+        _log_runner_version(framework, timeout)
+        resp, why_not = _post_run(runners[0], payload, http_timeout)
+        return resp, "", why_not
+
+    states = mac_pool.ask(runners, runner_version)
+    left, unreached = list(runners), ""
+    while True:
+        with mac_pool.reserved(left, states, repo=payload["repo"], framework=framework,
+                               on_device=bool(payload.get("on_device")), spec=spec) as choice:
+            runner = choice.runner
+            if runner is None:
+                return None, "", unreached or _no_runner(choice, payload)
+            left.remove(runner)
+            logger.info("spec %s: %s goes to the Mac runner %s (%s)",
+                        spec, framework, runner.name, choice.reason)
+            _log_runner_version(framework, timeout, runner)
+            try:
+                resp, why_not = _post_run(runner, payload, http_timeout, another=bool(left))
+            except requests.RequestException as e:
+                unreached = f"{RUNNER_UNREACHABLE} at {runner.url}: {e}"
+                logger.warning("the Mac runner %s was not reached, trying the next: %s", runner.name, e)
+                continue
+            if resp is not None:
+                mac_pool.remember(spec, runner)
+            return resp, runner.name, why_not
+
+
+def _no_runner(choice: Choice, payload: dict) -> str:
+    """Why a run went to nobody, in the words its callers already know."""
+    if any(why == NO_ANSWER for _, why in choice.skipped):
+        # The one that is silent may be the one that fits.
+        return f"{RUNNER_UNREACHABLE}: {mac_pool.said(choice)}"
+    if payload.get("on_device"):
+        return f"{DEVICE_UNAVAILABLE_MARKER}{mac_pool.said(choice)}"
+    # As a single runner says it, and read like that: a fault of the settings.
+    return f"mac-runner HTTP 400: {mac_pool.said(choice)}"
+
+
+def _post_run(runner: Runner, payload: dict, http_timeout: int, *, another: bool = False,
+              ) -> "tuple[requests.Response | None, str]":
+    """(response, "") or (None, why there is none). With *another* runner to
+    turn to, one that was never reached raises."""
+    url = f"{runner.url}/v1/run_tests"
+    logger.info("dispatching %s to mac-runner %s (timeout=%ds, %d files)",
+                payload["framework"], url, payload["timeout"], len(payload["patch_files"]))
+    send = partial(_dispatch_with_retry, another=True) if another else _dispatch_with_retry
+    try:
+        return send(url, payload, {"X-Runner-Key": runner.api_key}, http_timeout), ""
+    except requests.RequestException as e:
+        if another and mac_pool.never_arrived(e):
+            raise
+        return None, f"{RUNNER_UNREACHABLE} at {url}: {e}"
 
 
 def _run_mac_runner_tests(
@@ -1143,7 +1230,8 @@ def _run_mac_runner_tests(
     gate; they are not sent, so the worktree keeps base_ref's version (or
     nothing) at each.
     """
-    if not MAC_RUNNER_API_KEY:
+    runners = mac_pool.pool(_single_runner())
+    if not any(runner.api_key for runner in runners):
         return False, (
             "MAC_RUNNER_API_KEY is not set on the orchestrator. Configure "
             "MAC_RUNNER_URL and MAC_RUNNER_API_KEY in ~/.config/coding-model-server/.env "
@@ -1192,9 +1280,6 @@ def _run_mac_runner_tests(
         # Absent unless set, so every other payload is what it always was.
         payload["on_device"] = True
 
-    url = f"{MAC_RUNNER_URL.rstrip('/')}/v1/run_tests"
-    headers = {"X-Runner-Key": MAC_RUNNER_API_KEY}
-    _log_runner_version(framework, timeout)
     # The runner spends up to its resolve budget BEFORE the test's own
     # timeout starts, then packages the response. With only 30s of headroom a
     # slow resolve followed by a long test outlived the HTTP call, which read
@@ -1202,12 +1287,9 @@ def _run_mac_runner_tests(
     # (DEV-920).
     http_timeout = timeout + MAC_RUNNER_HTTP_HEADROOM
 
-    logger.info("dispatching %s to mac-runner %s (timeout=%ds, %d files)",
-                framework, url, timeout, len(patch_files))
-    try:
-        resp = _dispatch_with_retry(url, payload, headers, http_timeout)
-    except requests.RequestException as e:
-        return False, f"{RUNNER_UNREACHABLE} at {url}: {e}"
+    resp, runner, why_not = _send_to_a_runner(runners, payload, http_timeout)
+    if resp is None:
+        return False, why_not
 
     if resp.status_code != 200:
         return False, f"mac-runner HTTP {resp.status_code}: {resp.text[:2000]}"
@@ -1238,7 +1320,7 @@ def _run_mac_runner_tests(
     state = data.get("ref_state")
     if isinstance(state, dict):
         built = RunnerRef(ref=base_ref, sha=str(state.get("local_sha") or "unknown"),
-                          in_sync=state.get("in_sync"), pinned=bool(pinned))
+                          in_sync=state.get("in_sync"), pinned=bool(pinned), runner=runner)
         if state.get("note"):
             logger.info("spec %s: runner: %s", spec_dir.name, state["note"])
         output = built.header() + "\n" + output
@@ -1342,6 +1424,29 @@ def _read_local_repo_files(root: Path, paths: list[str], base_ref: str,
     return files, problems
 
 
+def _read_from_a_runner(payload: dict, timeout: int) -> requests.Response:
+    """Ask for files at the first Mac that has the repository and answers.
+
+    Raises the last transport failure. When no runner knows the repository,
+    the first one is asked and says so itself.
+    """
+    runners = mac_pool.pool(_single_runner())
+    if len(runners) > 1:
+        states = mac_pool.ask(runners, runner_version)
+        knows = [r for r in runners if (caps := states[r.name]) and (
+            caps.repos is None or payload["repo"] in caps.repos)]
+        runners = knows or runners[:1]
+    for n, runner in enumerate(runners, start=1):
+        try:
+            return _SESSION.post(f"{runner.url}/v1/read_files", json=payload,
+                                 headers={"X-Runner-Key": runner.api_key}, timeout=timeout)
+        except requests.RequestException as e:
+            if n == len(runners):
+                raise
+            logger.warning("read_files: the Mac runner %s did not answer, trying the next: %s", runner.name, e)
+    raise AssertionError("a pool has at least one runner")
+
+
 def fetch_repo_files(
     repo: str,
     paths: list[str],
@@ -1406,13 +1511,9 @@ def fetch_repo_files(
                     repo, sha[:12] or "?", base_ref, len(paths),
                     len(local_files), len(local_problems))
         return local_files, local_problems
-    url = f"{MAC_RUNNER_URL.rstrip('/')}/v1/read_files"
     payload = {"repo": repo, "base_ref": base_ref, "paths": list(paths)}
     try:
-        resp = _SESSION.post(
-            url, json=payload,
-            headers={"X-Runner-Key": MAC_RUNNER_API_KEY}, timeout=timeout,
-        )
+        resp = _read_from_a_runner(payload, timeout)
     except requests.RequestException as e:
         problem = f"could not reach the runner's read path: {e}"
         logger.warning("read_files: repo=%s ref=%s requested=%d FAILED — %s",
