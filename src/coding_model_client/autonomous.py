@@ -262,9 +262,10 @@ def cmd_cancel(args: argparse.Namespace) -> int:
     if result.get("tasks_closed"):
         print(f"  tasks closed:    {len(result['tasks_closed'])}")
     if result.get("in_flight"):
-        print(_color(f"  an in-flight {', '.join(result['in_flight'])} pass will finish "
-                     f"and be discarded; a leaked model slot is reaped automatically "
-                     f"(or run `swap-reset`)", _C.DIM))
+        ended = (f"its model request was ended; the {', '.join(result['in_flight'])} pass stops"
+                 if result.get("requests_ended") else
+                 f"an in-flight {', '.join(result['in_flight'])} pass will finish and be discarded")
+        print(_color(f"  {ended}", _C.DIM))
     return 0
 
 

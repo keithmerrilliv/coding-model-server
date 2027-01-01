@@ -11,6 +11,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException
 
 from coding_model_server.runtime import get_autonomous_db, require_own_kind, verify_admin_key
+from coding_model_server.spec_requests import spec_requests
 from coding_model_autonomous import delivery, gate_policy, spend
 from coding_model_autonomous.db import GateAlreadyDecidedError, SpecAlreadyTerminal
 from coding_model_autonomous.models import SpecStatus
@@ -99,8 +100,8 @@ def get_autonomous_spec(spec_id: str) -> SpecSummary:
 def cancel_spec(spec_id: str, request: Optional[CancelSpecRequest] = None) -> dict:
     """Cancel a running spec (DEV-583, DEV-493): CANCELLED survives any pass
     still in flight (DEV-567), open gates are cancelled, task rows closed,
-    the reason recorded. A model call already issued runs to completion and
-    is discarded; a leaked slot is reaped by the model server (DEV-582)."""
+    the reason recorded. A model call already issued is ended, so that the card
+    is free for the next spec; ``requests_ended`` says how many there were."""
     db = get_autonomous_db()
     reason = request.reason if request else None
     try:
@@ -109,6 +110,7 @@ def cancel_spec(spec_id: str, request: Optional[CancelSpecRequest] = None) -> di
         raise HTTPException(status_code=404, detail=f"spec {spec_id} not found")
     except SpecAlreadyTerminal as e:
         raise HTTPException(status_code=409, detail=str(e))
+    summary["requests_ended"] = spec_requests.cancel(spec_id)
     logger.warning("Spec %s cancelled by operator: %s", spec_id, reason or "no reason")
     return summary
 

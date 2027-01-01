@@ -6,6 +6,7 @@
 
 ### Shipped
 
+- [DEV-1227](https://keith-merrill4.atlassian.net/browse/DEV-1227): cancelling a spec ends its model request at once, so the card is free for the next spec. Before, the model wrote to its end for nobody, in one case for minutes while two specs waited. A request of a cancelled spec that was still waiting for the card gets none. Requests of other specs are not touched, and the cancel command says what it ended.
 - [DEV-1204](https://keith-merrill4.atlassian.net/browse/DEV-1204): the chat client's unused way of calling tools through the API is gone, with its setting `CODING_MODEL_NATIVE_TOOLS`. No agent had used it since v0.6.0, and after a cut-off answer it could have run a call left over from before. Tools are markers in the text, as they were for every agent.
 - [DEV-1234](https://keith-merrill4.atlassian.net/browse/DEV-1234): a spec can name its repository's own checks, `checks: ["npm run lint"]` or `["python -m ruff check src tests", "python -m mypy"]`. They run beside the tests once those pass, and one the spec breaks goes back to the model before any gate. A check that fails on the unchanged repository too does not count.
 - [DEV-1236](https://keith-merrill4.atlassian.net/browse/DEV-1236): the planner no longer stops a spec to ask which Python, Node or Swift version a repository uses. It is told what the repository's own files say, and "as the repository has it" otherwise. Of 49 planner questions on record, 43 asked for a version. Six old specs planned again got the true version and no question.

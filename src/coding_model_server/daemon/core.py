@@ -35,11 +35,6 @@ from coding_model_server.daemon import common
 logger = logging.getLogger("orchestrator")
 
 
-class SpecCancelled(RuntimeError):
-    """The operator cancelled the spec while a pass was in flight (DEV-583).
-    Classified like a shutdown: the work stops, nothing is judged."""
-
-
 class ShutdownRequested(RuntimeError):
     """Raised between per-file manifest calls when SIGTERM arrived; the
     task is reset to PENDING so the next daemon start re-runs it."""

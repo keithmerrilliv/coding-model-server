@@ -17,7 +17,9 @@ from __future__ import annotations
 import logging
 import os
 import time
-from typing import Optional
+from contextlib import contextmanager
+from contextvars import ContextVar
+from typing import Iterator, Optional
 
 import requests
 
@@ -85,11 +87,41 @@ def is_reasoning_only(resp) -> bool:
             and "reasoning-only response" in (getattr(resp, "text", "") or ""))
 
 
+class SpecCancelled(RuntimeError):
+    """The operator cancelled the spec while a pass was in flight (DEV-583).
+    Classified like a shutdown: the work stops, nothing is judged."""
+
+
+# Whose work this thread does. The server needs it to end the request of a spec
+# that is cancelled, and no caller of a model has to pass it on.
+_SPEC: ContextVar[Optional[str]] = ContextVar("spec_id", default=None)
+
+
+@contextmanager
+def for_spec(spec_id: str) -> Iterator[None]:
+    """Requests made in the block are this spec's."""
+    token = _SPEC.set(spec_id)
+    try:
+        yield
+    finally:
+        _SPEC.reset(token)
+
+
 def _headers() -> dict:
     headers = {"Content-Type": "application/json"}
     if ADMIN_API_KEY:
         headers["X-Admin-Key"] = ADMIN_API_KEY
+    if spec_id := _SPEC.get():
+        headers["X-Spec-Id"] = spec_id
     return headers
+
+
+def _unless_cancelled(resp: requests.Response) -> requests.Response:
+    """*resp*, or ``SpecCancelled``: the server answers 409 for the request of
+    a spec that was cancelled, and for nothing else."""
+    if resp.status_code == 409:
+        raise SpecCancelled(resp.text[:200])
+    return resp
 
 
 def post_chat_completion(model, messages, *, timeout, retry_5xx=False,
@@ -113,7 +145,7 @@ def post_chat_completion(model, messages, *, timeout, retry_5xx=False,
     headers = _headers()
 
     if not retry_5xx:
-        return _SESSION.post(API_URL, json=payload, headers=headers, timeout=timeout)
+        return _unless_cancelled(_SESSION.post(API_URL, json=payload, headers=headers, timeout=timeout))
 
     resp = None
     n_attempts = len(_BACKOFFS) + 1
@@ -153,7 +185,7 @@ def post_chat_completion(model, messages, *, timeout, retry_5xx=False,
             )
             attempt += 1
             continue
-        if resp.status_code < 500:
+        if _unless_cancelled(resp).status_code < 500:
             break
         # Honor Retry-After, bounded (DEV-137). Every autonomous stage
         # transition is a model swap; the server's busy-swap 503 says

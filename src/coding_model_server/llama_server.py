@@ -68,6 +68,10 @@ class UpstreamCancel:
         self._resp = None
         self._closed = False
 
+    @property
+    def closed(self) -> bool:
+        return self._closed
+
     def register(self, resp) -> None:
         with self._lock:
             self._resp = resp
@@ -95,6 +99,7 @@ _STATE_IDLE = "idle"
 _STATE_STARTING = "starting"
 _STATE_RUNNING = "running"
 _STATE_STOPPING = "stopping"
+from coding_model_server.spec_requests import post_json
 from coding_model_server.streaming import (
     ThinkingStripper, build_completion_response,
     build_stream_chunk, strip_thinking,
@@ -1542,7 +1547,8 @@ class LlamaServerManager:
         return count
 
     def _post_with_recovery(self, url: str, payload: dict, *, stream: bool,
-                            model_config: Optional[dict], rid: str):
+                            model_config: Optional[dict], rid: str,
+                            cancel: Optional[UpstreamCancel] = None):
         """POST to llama-server with one-shot crash recovery.
 
         If the request fails with a ConnectionError AND the child process
@@ -1553,16 +1559,23 @@ class LlamaServerManager:
 
         Caller is responsible for closing/iterating the returned response
         and for the active_requests bookkeeping.
+
+        With *cancel* the request can be ended from another thread while it
+        waits for its answer; that is no crash and is not tried again.
         """
         last_exc = None
         for attempt in range(2):
             try:
+                if cancel is not None:
+                    return post_json(url, payload, Config.LLAMA_SERVER_REQUEST_TIMEOUT, cancel)
                 return self._session.post(
                     url, json=payload, stream=stream,
                     timeout=Config.LLAMA_SERVER_REQUEST_TIMEOUT,
                 )
             except http_requests.ConnectionError as e:
                 last_exc = e
+                if cancel is not None and cancel.closed:
+                    raise
                 with self.lock:
                     child_dead = (
                         self.process is None or self.process.poll() is not None
@@ -1837,7 +1850,8 @@ class LlamaServerManager:
                    parallel_tool_calls: Optional[bool] = None,
                    chat_template_kwargs: Optional[Dict[str, Any]] = None,
                    req_id: Optional[str] = None,
-                   reserved: bool = False) -> dict:
+                   reserved: bool = False,
+                   upstream_cancel: Optional[UpstreamCancel] = None) -> dict:
         """Synchronous chat completion via the llama-server subprocess.
 
         ``reserved`` — see proxy_stream: the caller already holds this
@@ -1867,7 +1881,7 @@ class LlamaServerManager:
             while True:
                 resp = self._post_with_recovery(
                     url, payload, stream=False,
-                    model_config=model_config, rid=rid,
+                    model_config=model_config, rid=rid, cancel=upstream_cancel,
                 )
                 if resp.status_code != 200:
                     logger.error(

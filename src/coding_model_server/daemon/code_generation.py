@@ -375,7 +375,7 @@ def _build_from_manifest(
         # — between files — rather than after every remaining call.
         current = db.get_spec(spec.id)
         if current is not None and current.status is SpecStatus.CANCELLED:
-            raise core.SpecCancelled(
+            raise _http.SpecCancelled(
                 f"spec cancelled after {generated} of {len(entries)} files")
         if entry.path in given:
             # Written from the spec, without a model call.

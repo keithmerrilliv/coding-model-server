@@ -17,10 +17,11 @@ class FakeState:
 
 
 class FakeRequest:
-    """The handler only touches ``request.state``."""
+    """The handler only touches ``request.state`` and ``request.headers``."""
 
     def __init__(self):
         self.state = FakeState()
+        self.headers = {}
 
 
 def fake_llama_manager():

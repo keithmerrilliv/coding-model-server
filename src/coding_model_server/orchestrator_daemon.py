@@ -67,6 +67,7 @@ from coding_model_autonomous.jira_client import (
     JiraClient,
 )
 from coding_model_autonomous.jira_sync import JiraSync
+from coding_model_autonomous import _http
 from coding_model_autonomous.gate_notify import build_gate_notifier
 from coding_model_autonomous import (
     test_runner,
@@ -151,7 +152,11 @@ class SpecScheduler:
         """Queue one pass for a spec; refused while a pass is in flight."""
         if spec_id in self._in_flight:
             return False
-        fut = self._pool.submit(fn, *args)
+        def for_its_spec():
+            with _http.for_spec(spec_id):
+                return fn(*args)
+
+        fut = self._pool.submit(for_its_spec)
         now = time.monotonic()
         self._in_flight[spec_id] = [fut, label, now, now]
         return True
