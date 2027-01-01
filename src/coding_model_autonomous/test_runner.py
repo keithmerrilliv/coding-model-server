@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Collection, Iterable, Optional
 
-from . import languages, seccomp_filter
+from . import checkout, languages, seccomp_filter
 from .workspace import (
     CONTAINED_DIR,
     copy_file_nofollow,
@@ -292,6 +292,7 @@ NODE_MODULES_FRAMEWORKS: frozenset[str] = frozenset({"jest", "vitest"})
 # Budget for `npm ci`/`npm install`. Separate from the test timeout: a cold
 # React install fetches a few hundred MB and would otherwise eat the budget
 # the tests themselves need.
+PYTHON_FRAMEWORKS: frozenset[str] = frozenset({"pytest", "python"})
 NPM_INSTALL_TIMEOUT = int(os.getenv("CODING_MODEL_NPM_INSTALL_TIMEOUT", "300"))
 
 KNOWN_FRAMEWORKS: frozenset[str] = frozenset(DEFAULT_TIMEOUTS) | {"none"}
@@ -693,36 +694,20 @@ _NODE_TREE_SKIP = frozenset({"retry_history", _REPO_OVERLAY_DIR, CONTAINED_DIR,
                              "node_modules", ".pytest_cache", "__pycache__"})
 
 
-def _local_repo_source(repo: str) -> Optional[str]:
-    """The repository's local git directory, if its delivery remote is one.
-
-    The tree comes from the same place delivery pushes to, so the base a run
-    tests against is the base its delivery is judged against. A remote that
-    is a URL (GitHub over ssh) gives no tree: fetching one would need the
-    network, and the run keeps the workspace-only behaviour it had before.
-    """
-    from .delivery import delivery_remotes   # no cycle: delivery imports only models/workspace
-    remote = delivery_remotes().get(repo)
-    if not remote or ":" in remote.split("/", 1)[0]:
-        return None
-    path = Path(os.path.expanduser(remote))
-    return str(path) if path.is_dir() else None
-
-
 def tested_repository(repo: Optional[str], framework: Optional[str]) -> Optional[str]:
     """The git directory a *framework* run of *repo* is tested against on this
     host, or None when its tests run somewhere else.
 
-    A jest/vitest run that names a repository runs in a tree archived from the
-    repository's local delivery remote (_materialize_node_repo_tree). The files
+    A Python or jest/vitest run that names a repository on this host runs in a
+    checkout of its local delivery remote (checkout.py). The files
     a role is shown must come from that same place: shown from the Mac runner's
     clone instead, an anchored edit lands on whatever commit that clone was
     last pulled to, and the written file silently drops everything merged
     since while the suite stays green (DEV-1066).
     """
-    if not repo or framework not in NODE_MODULES_FRAMEWORKS:
+    if not repo or framework not in NODE_MODULES_FRAMEWORKS | PYTHON_FRAMEWORKS:
         return None
-    return _local_repo_source(repo)
+    return checkout.source_of(repo)
 
 
 def _materialize_node_repo_tree(spec_dir: Path, repo: Optional[str],
@@ -749,7 +734,7 @@ def _materialize_node_repo_tree(spec_dir: Path, repo: Optional[str],
     """
     if not repo:
         return None, ""
-    source = _local_repo_source(repo)
+    source = checkout.source_of(repo)
     if source is None:
         logger.info("spec %s: no local source for repo %r; the %s run sees "
                     "only the workspace (DEV-1019)", spec_dir.name, repo,
@@ -1376,7 +1361,8 @@ def parse_runner_ref(output: str) -> Optional[RunnerRef]:
     return RunnerRef(m.group("ref"), m.group("sha"), in_sync, m.group("pinned") == "1")
 
 
-def pinned_base_ref(spec_dir: Path, repo: str, base_ref: str) -> Optional[str]:
+def pinned_base_ref(spec_dir: Path, repo: str, base_ref: str, *,
+                    source: str = "runner") -> Optional[str]:
     """The commit this spec's context was read at, when a test run should use it.
 
     DEV-701's hazard, kept closed now that the runner fetches (DEV-1084): if
@@ -1394,9 +1380,10 @@ def pinned_base_ref(spec_dir: Path, repo: str, base_ref: str) -> Optional[str]:
         return None
     state = data.get("ref_state") or {}
     sha = state.get("local_sha")
-    # Only a runner-served read names a commit the runner's clone holds, and a
-    # context read from a diverged or ahead clone is not one to lock in.
-    if state.get("source") != "runner" or state.get("in_sync") is False \
+    # Only a read served by *source* names a commit the tests' own repository
+    # holds: the runner's clone, or the delivery repository for a checkout on
+    # this host. One from a diverged or ahead clone is not one to lock in.
+    if state.get("source") != source or state.get("in_sync") is False \
             or not isinstance(sha, str) or not _SHA40_RE.match(sha):
         return None
     return sha
@@ -1408,7 +1395,16 @@ def parse_test_split(output: str) -> Optional[TestSplit]:
     carried no DEV-675 header (a foreign repo, or a faked run)."""
     m = _EXISTING_TESTS_HEADER_RE.search(output or "")
     if m is None:
-        return None
+        seen = checkout.parse_results(output)
+        if seen is None:
+            return None
+        return TestSplit(
+            mode="all", selected=seen.existing_passed + len(seen.existing_failed_ids),
+            new_passed=seen.new_passed, new_failed=len(seen.new_failed_ids),
+            existing_passed=seen.existing_passed,
+            existing_failed=len(seen.existing_failed_ids),
+            new_failed_ids=seen.new_failed_ids,
+            existing_failed_ids=seen.existing_failed_ids)
     split = TestSplit(mode=m.group("mode"), selected=int(m.group("n")))
     results: dict[str, str] = {}
     for hit in _PYTEST_VERBOSE_RE.finditer(output):
@@ -1447,6 +1443,16 @@ def _run_local_tests(spec_dir: Path, framework: str, timeout: int,
     jest/vitest specs get a network-gated dependency-install phase first
     (_provision_node_modules); the test run itself is always offline.
     """
+    if framework in PYTHON_FRAMEWORKS and repo and repo != SELF_REPO_NAME:
+        source = checkout.source_of(repo)
+        if source is not None:
+            return checkout.run_python_tests(
+                spec_dir, repo, source,
+                pinned_base_ref(spec_dir, repo, base_ref or "HEAD", source="delivery") or base_ref,
+                protected_paths, timeout,
+                lambda cmd, tree, limit, env: _run_confined(
+                    cmd, tree, limit, what="tests", extra_env=env))
+
     # DEV-1019: a jest/vitest run that names a repo runs in the repository
     # tree with the workspace written over it; everything below then treats
     # that tree as the directory under test.

@@ -32,6 +32,7 @@ from .models import EventKind
 from .context import CONTEXT_FILE, fits
 from .workspace import (
     LEDGER_FILE,
+    RUN_RECORDS,
     attempt_files_from_ledger,
     copy_tree_nofollow,
     ensure_real_dir,
@@ -64,14 +65,7 @@ _PRESERVE_ON_RETRY: frozenset[str] = frozenset({
 # the 700K-char context.json was the whole "attempt" of every snapshot whose
 # attempt wrote nothing). Dotted top-level directories (.repo_overlay,
 # .pytest_cache) are excluded by shape.
-_CORPUS_DENYLIST: frozenset[str] = _PRESERVE_ON_RETRY | frozenset({
-    "spec.md", "plan.yaml", "design.md", "complexity.json",
-    "review_report.md", "failure_report.md", "implementer_response.md",
-    "build_check_output.txt", "build_failure.txt", "build_warnings.txt",
-    "design_review.md", "design_review_feedback.md", "human_design_feedback.md",
-    "tested_manifest.json", "manifest.json", "delivery_report.md",
-    "reviewer_failed_response.txt", LEDGER_FILE,
-})
+_CORPUS_DENYLIST: frozenset[str] = _PRESERVE_ON_RETRY | RUN_RECORDS
 
 
 def _snapshot_into(spec_dir: Path, label: str) -> None:

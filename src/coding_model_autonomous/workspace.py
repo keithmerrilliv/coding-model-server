@@ -301,6 +301,19 @@ def _count_declarations(content: str) -> int:
 
 LEDGER_FILE = "ledger.json"
 
+# What the pipeline itself keeps at the top of a spec's folder: never an
+# attempt's output, whatever reads the folder as one (DEV-639, DEV-987), and
+# never written over a repository (DEV-1225).
+RUN_RECORDS: frozenset[str] = frozenset({
+    "spec.md", "plan.yaml", "design.md", "complexity.json", "context.json",
+    LEDGER_FILE, "manifest.json", "tested_manifest.json", "delivery_base.json",
+    "delivery_report.md", "review_report.md", "failure_report.md",
+    "implementer_response.md", "test_output.txt", "build_check_output.txt",
+    "build_failure.txt", "build_warnings.txt", "existing_test_failures.txt",
+    "design_review.md", "design_review_feedback.md", "human_design_feedback.md",
+    "reviewer_failed_response.txt",
+})
+
 
 class CollisionPolicy(str, Enum):
     RENAME = "rename"
