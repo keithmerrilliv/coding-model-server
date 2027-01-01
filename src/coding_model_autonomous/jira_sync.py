@@ -125,11 +125,8 @@ class JiraSync:
         self._thread.start()
         logger.info("jira-sync thread started (poll=%.1fs, client=%s)",
                     self.poll_interval, type(self.client).__name__)
-        logger.info(
-            "jira-sync: to REJECT a gate from a stock workflow (no Rejected "
-            "status), add a comment starting with REJECT and close the issue "
-            "— a plain close reads as approval (DEV-149)"
-        )
+        logger.info("jira-sync: one way. Closing or commenting on an issue "
+                    "answers no gate; `coding-model-autonomous review` does")
 
     def stop(self, timeout: float = 5.0) -> None:
         self._shutdown.set()

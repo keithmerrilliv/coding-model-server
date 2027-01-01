@@ -25,9 +25,11 @@ A challenger takes an incumbent's slot only if one of these holds:
 
 1. **Better.** Its pass-rate 95 % interval (Wilson) lies entirely above the
    incumbent's.
-2. **As good and cheaper.** Its pass rate is within noise of the incumbent's
-   (the two intervals overlap), and its median model minutes per case are at
-   least 25 % lower.
+2. **Not worse, and cheaper.** Compared case by case with 5 runs of each case
+   (`scripts/eval_paired.py --margin 10`), the 95 % interval of the difference
+   does not reach below **10 points** worse, and its median model minutes per
+   case are at least 25 % lower. *Decided by Keith 2027-01-02* (DEV-1059); why
+   10 is below.
 
 Otherwise the challenger is retired and its GGUF deleted.
 
@@ -58,6 +60,26 @@ The v0.7.0 repoints were decided on 4-2 and 5-2-1 splits over 8 tasks. At
 that size the intervals span most of [0, 1], so those splits could not tell
 two agents apart. This rule makes "could not tell" an explicit outcome, not
 a coin flip read as a win.
+
+### Why a margin of 10 points, and 5 runs (2027-01-02, DEV-1059)
+
+Until then the second way in asked only that the two intervals overlap, which
+lets a clearly worse challenger in. The margin is a compromise with what 40
+cases can show. The incumbent against itself, in two batches of 3 runs, came
+out at -0.8 points with an interval from -9.2 to +8.3.
+
+Simulated from the incumbent's real pass rates on set v2, 5 runs a case, how
+often a challenger would be let in:
+
+| The challenger is really | Margin 5 | Margin 10 | Margin 15 |
+| --- | --- | --- | --- |
+| as good | 30 % | 82 % | 99 % |
+| 5 points worse | 3 % | 28 % | 76 % |
+| 10 points worse | 0 % | 3 % | 26 % |
+| 15 points worse | 0 % | 0 % | 2 % |
+
+With 3 runs a margin of 10 lets in only 59 % of the challengers that are as
+good, so a look with 3 runs can rule one out and not decide for it.
 
 ## Version 2 (2026-12-29, DEV-1048)
 

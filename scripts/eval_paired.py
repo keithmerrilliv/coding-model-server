@@ -8,12 +8,12 @@ each case instead: the challenger's pass rate on a case minus the incumbent's,
 over the cases both agents have a scored run for.
 
     venv/bin/python scripts/eval_paired.py var/eval_runs/golden_v1.jsonl \
-        --challenger challenger-a --incumbent incumbent-b [--margin 5]
+        --challenger challenger-a --incumbent incumbent-b [--margin 10]
 
-It calculates and prints; it decides nothing. No margin is built in as a
-default: whether a challenger may be a little worse, and by how much, is
-Keith's decision. ``eval/DECISION_RULE.md`` is applied by a person reading
-that report and this one.
+It calculates and prints; it decides nothing. The roster's margin is 10 points
+at 5 runs a case (``eval/DECISION_RULE.md``, which a person applies reading that
+report and this one). It is not the default here, so that a report says which
+margin it was read with only when somebody asked for one.
 """
 from __future__ import annotations
 
