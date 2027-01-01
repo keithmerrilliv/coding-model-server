@@ -167,8 +167,6 @@ again can help (`docs/PIPELINE.md` sections 6 and 8):
 | `AUTONOMOUS_SHRINK_MIN_BASELINE_LINES` | `40` | Baselines smaller than this are never shrink-checked. |
 | `AUTONOMOUS_BLOCK_ON_BUILD_WARNINGS` | `1` | Treat a blocking compiler warning (a defined-but-unused binding, unreachable code) as a failed attempt (DEV-547). `0` records them without blocking. |
 | `AUTONOMOUS_DERIVE_ACTOR_ISOLATION` | `1` | When an `xcodebuild_test` spec does not declare `default_actor_isolation`, read `<scheme>.xcodeproj/project.pbxproj` at the spec's `base_ref` and apply the default-isolation Swift rules if the project sets `SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor` (DEV-1047). A declared value is never overridden. `0` uses only what the spec declares. |
-| `AUTONOMOUS_OVERLAY_FROM_WORKING_TREE` | *(unset)* | Self-target runs sandbox the *committed* `src/` (`git archive HEAD`), so editing the tree during a run is safe (DEV-654). `1` overlays the working tree instead — an explicit opt-in that a warning names. |
-| `AUTONOMOUS_SELF_TARGET_EXISTING_TESTS` | `imports` | Which of this repository's own tests the self-target pre-gate check runs beside the spec's new tests (DEV-675): `imports` — every `tests/` file that imports an edited module; `all` — the whole `tests/` tree; `off` — only the spec's tests, as before. Existing tests run from the committed tree (`git archive HEAD`, everything but `src/`, which the overlay already carries; the working tree only under `AUTONOMOUS_OVERLAY_FROM_WORKING_TREE=1`), with the workspace's edits to tracked files outside `src/` shadowing it; a test file the spec itself modified runs only in its workspace version. A red existing test is a `tests_failed` verdict naming the test ids, charged before any human gate; the gate line and the `TEST_RAN` payload carry the new/existing counts. |
 
 **Delivery** — pushing a delivered spec to a `pipeline/<spec>` branch:
 
@@ -359,6 +357,22 @@ writing `ignore-scripts=false` into an `.npmrc` beside its `package.json`
 (pinned by a test). The cost is packages needing a native build step
 (node-gyp); React, react-dom, vitest, jest, jsdom and Testing Library are all
 pure JS and unaffected.
+
+**A Python spec is tested in a real checkout (DEV-1225).** When the
+`test_strategy` names a `repo` whose `AUTONOMOUS_DELIVERY_REMOTES` entry is a
+local git directory, its tests run in that repository at the commit whose files
+the models were shown, as a git folder of one commit in `/tmp`, with the spec's
+files written over it (`checkout.py`). This repository has a checkout without an
+entry as well, made from the copy the code runs from. Two things run there: the
+spec's own tests, one after the other, and the repository's whole suite in
+parallel. What already fails on the unchanged commit, for want of a library or a
+network, is found by running the suite on it once, and is left out and named in
+the output. A test of the repository counts as broken when it then fails twice:
+a `tests_failed` verdict that names it, before any human gate. The sandbox shows
+the checkout and nothing else of the spec, nothing runs git in it after the
+tests, and it is deleted after the run. The `TEST_RAN` event carries the commit
+(`checkout_sha`) and both counts. A Python spec without such a repository is
+tested with its own files only.
 
 **A spec on an existing repository runs in that repository (DEV-1019).** When
 the `test_strategy` names a `repo` whose `AUTONOMOUS_DELIVERY_REMOTES` entry is

@@ -92,7 +92,8 @@ def checked_out(source: str, sha: str, name: str) -> Iterator[Path]:
                              capture_output=True, check=True, timeout=120).stdout
     with tempfile.TemporaryDirectory(prefix=f"checkout-{name}-",
                                      ignore_cleanup_errors=True) as tmp:
-        tree = Path(tmp).resolve() / Path(source).name.removesuffix(".git")
+        where = Path(source).resolve()       # `demo.git`, or `demo/.git`
+        tree = Path(tmp).resolve() / (where.name.removesuffix(".git") or where.parent.name)
         tree.mkdir()
         with tarfile.open(fileobj=io.BytesIO(archive)) as tar:
             tar.extractall(path=tree, filter="data")
@@ -165,7 +166,7 @@ class BaseResult:
 
 
 _base_results: dict[tuple[str, str], BaseResult] = {}
-_base_lock = threading.Lock()
+_base_locks: dict[tuple[str, str], threading.Lock] = {}
 
 _FAILED_RE = re.compile(
     r"^(?:FAILED|ERROR) (?P<id>\S+?\.py(?:::[^\s\[]+(?:\[.*?\](?= - |$))?)?)(?: - .*)?$", re.M)
@@ -206,7 +207,7 @@ def base_result(source: str, sha: str, run: Run) -> BaseResult:
     """Run the suite once on the unchanged commit and remember what fails.
 
     Kept for as long as this process lives; a commit never changes."""
-    with _base_lock:
+    with _base_locks.setdefault((source, sha), threading.Lock()):
         known = _base_results.get((source, sha))
         if known is None:
             with checked_out(source, sha, "base") as tree:
@@ -296,11 +297,25 @@ def parse_header(output: str) -> Optional[dict]:
 
 @dataclass
 class Results:
-    """A run's results, the spec's tests apart from the repository's."""
+    """A run's results, the spec's tests apart from the repository's own."""
     new_passed: int = 0
     new_failed_ids: list[str] = field(default_factory=list)
     existing_passed: int = 0
     existing_failed_ids: list[str] = field(default_factory=list)
+
+    @property
+    def new_total(self) -> int:
+        return self.new_passed + len(self.new_failed_ids)
+
+    @property
+    def existing_total(self) -> int:
+        return self.existing_passed + len(self.existing_failed_ids)
+
+    def payload(self) -> dict:
+        return {"new_tests": {"passed": self.new_passed, "failed": len(self.new_failed_ids)},
+                "existing_tests": {"passed": self.existing_passed,
+                                   "failed": len(self.existing_failed_ids)},
+                "existing_failed": self.existing_failed_ids[:20]}
 
 
 def _passed(section: str) -> int:
@@ -308,13 +323,24 @@ def _passed(section: str) -> int:
                for n in re.findall(r"(\d+) passed", m["text"]))
 
 
+def _parts(output: str) -> tuple[str, str, str]:
+    """The repository's suite, its second try and the spec's tests."""
+    before, _, own = output.partition(f"\n{OWN_MARKER}")
+    suite, _, again = before.partition(f"\n{EXISTING_MARKER}")[2].partition(f"\n{SECOND_TRY_MARKER}")
+    return suite, again, own
+
+
+def existing_output(output: str) -> str:
+    """What the repository's own tests printed, the second try if there was one."""
+    suite, again, _ = _parts(output)
+    return again or suite
+
+
 def parse_results(output: str) -> Optional[Results]:
     """None for a run that was not made in a checkout."""
     if not _HEADER_RE.search(output or ""):
         return None
-    before, _, own = output.partition(f"\n{OWN_MARKER}")
-    _, _, suite = before.partition(f"\n{EXISTING_MARKER}")
-    suite, second, again = suite.partition(f"\n{SECOND_TRY_MARKER}")
+    suite, again, own = _parts(output)
     return Results(new_passed=_passed(own), new_failed_ids=failures(own),
                    existing_passed=_passed(suite) + _passed(again),
-                   existing_failed_ids=failures(again if second else suite))
+                   existing_failed_ids=failures(again or suite))

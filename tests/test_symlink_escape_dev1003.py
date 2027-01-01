@@ -72,36 +72,6 @@ def test_cleanup_removes_a_link_not_what_it_names(host):
     assert (victim / "keep.txt").read_text() == "host file"
 
 
-def test_the_committed_tree_overlay_does_not_clear_a_linked_repo(host, monkeypatch):
-    spec, victim, _ = host
-    (victim / "var").mkdir()
-    (spec / tr._REPO_OVERLAY_DIR).symlink_to(victim)
-    monkeypatch.setattr(tr, "_extract_committed_tree", lambda *a, **k: None)
-    tr._materialize_committed_tree(spec, spec / tr._REPO_OVERLAY_DIR)
-    assert sorted(p.name for p in victim.iterdir()) == ["keep.txt", "var"]
-    assert not (spec / tr._REPO_OVERLAY_DIR).is_symlink()
-
-
-def test_the_src_overlay_neither_follows_a_linked_root_nor_copies_a_linked_file(host, monkeypatch):
-    spec, victim, secret = host
-    (victim / "src").mkdir()
-    (victim / "src" / "live.py").write_text("live")
-    (spec / tr._REPO_OVERLAY_DIR).symlink_to(victim)
-    (spec / "src" / "pkg").mkdir(parents=True)
-    (spec / "src" / "pkg" / "mod.py").write_text("candidate")
-    (spec / "src" / "pkg" / "key").symlink_to(secret)
-
-    def fake_extract(repo_root, into):
-        (into / "src" / "pkg").mkdir(parents=True)
-        (into / "src" / "pkg" / "mod.py").write_text("head")
-    monkeypatch.setattr(tr, "_extract_committed_src", fake_extract)
-    monkeypatch.setattr(tr, "_src_tree_state", lambda root: ("abc123", []))
-    out = tr._materialize_local_repo_overlay(spec, tr.SELF_REPO_NAME)
-    assert (victim / "src" / "live.py").read_text() == "live"
-    assert out is not None and (out / "pkg" / "mod.py").read_text() == "candidate"
-    assert not (out / "pkg" / "key").exists()
-
-
 def test_scrub_removes_links_that_leave_the_tree_and_keeps_internal_ones(host):
     spec, victim, secret = host
     (spec / "node_modules" / ".bin").mkdir(parents=True)

@@ -20,15 +20,14 @@ import threading
 import time
 
 import requests
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Collection, Iterable, Optional
+from typing import Optional
 
 from . import checkout, languages, seccomp_filter
 from .workspace import (
     CONTAINED_DIR,
     copy_file_nofollow,
-    copy_tree_nofollow,
     ensure_real_dir,
     scrub_escaping_symlinks,
 )
@@ -337,15 +336,6 @@ _SPEC_SKIP_PATTERNS = (".pytest_cache", "__pycache__", ".DS_Store",
                        # it here is what makes that true for every framework
                        # at once, rather than per-language in the ledger.
                        CONTAINED_DIR)
-# DEV-688: the workspace's own source tree. Never a pytest collection
-# target — the overlay puts it on PYTHONPATH instead.
-_WORKSPACE_SRC_DIR = "src"
-# DEV-689: a repository test that spawns its own bwrap sandbox, git checkout
-# or npm install cannot run INSIDE the pre-gate sandbox — no network, and the
-# nested confinement fails. Such a file declares this identifier at module
-# level and the existing-tests selection skips it, so it never reds an
-# attempt for something the model did not do.
-NOT_IN_SANDBOX_MARKER = "PREGATE_SANDBOX_UNSAFE"
 
 
 # Cap on captured output. Without this, a runaway test that prints a
@@ -694,6 +684,16 @@ _NODE_TREE_SKIP = frozenset({"retry_history", _REPO_OVERLAY_DIR, CONTAINED_DIR,
                              "node_modules", ".pytest_cache", "__pycache__"})
 
 
+def repository_source(repo: Optional[str]) -> Optional[str]:
+    """The git directory on this host that *repo*'s checkouts are made from:
+    its local delivery remote. This repository has one without a remote as
+    well, the one the code runs from."""
+    source = checkout.source_of(repo)
+    if source is None and _is_self_target_repo(repo or ""):
+        return str(_SERVER_REPO_ROOT / ".git")
+    return source
+
+
 def tested_repository(repo: Optional[str], framework: Optional[str]) -> Optional[str]:
     """The git directory a *framework* run of *repo* is tested against on this
     host, or None when its tests run somewhere else.
@@ -707,7 +707,7 @@ def tested_repository(repo: Optional[str], framework: Optional[str]) -> Optional
     """
     if not repo or framework not in NODE_MODULES_FRAMEWORKS | PYTHON_FRAMEWORKS:
         return None
-    return checkout.source_of(repo)
+    return repository_source(repo)
 
 
 def _materialize_node_repo_tree(spec_dir: Path, repo: Optional[str],
@@ -803,137 +803,6 @@ def _materialize_node_repo_tree(spec_dir: Path, repo: Optional[str],
     return tree, header
 
 
-def _extract_committed_src(repo_root: Path, into: Path) -> None:
-    """`git archive HEAD src` extracted under *into* (yielding into/src).
-
-    Raises on any failure — a missing git, a directory that is not a
-    checkout, an unborn HEAD — so the caller can fall back loudly.
-    """
-    import io
-    import tarfile
-    out = subprocess.run(["git", "-C", str(repo_root), "archive", "--format=tar",
-                          "HEAD", "src"], capture_output=True, check=True, timeout=60)
-    into.mkdir(parents=True, exist_ok=True)
-    with tarfile.open(fileobj=io.BytesIO(out.stdout)) as tar:
-        tar.extractall(path=into, filter="data")
-
-
-def _src_tree_state(repo_root: Path) -> tuple[str, list[str]]:
-    """(short HEAD sha, paths under src/ with uncommitted changes)."""
-    sha = subprocess.run(["git", "-C", str(repo_root), "rev-parse", "--short", "HEAD"],
-                         capture_output=True, text=True, timeout=30).stdout.strip()
-    status = subprocess.run(["git", "-C", str(repo_root), "status", "--porcelain",
-                             "--", "src"], capture_output=True, text=True, timeout=30)
-    dirty = [line[3:].strip() for line in status.stdout.splitlines() if line.strip()]
-    return sha, dirty
-
-
-def _materialize_local_repo_overlay(spec_dir: Path, repo: Optional[str]) -> Optional[Path]:
-    """Make a self-target repo's package importable inside the sandbox (DEV-626).
-
-    The sandbox binds only the venv and the spec workspace, so a pytest spec
-    whose test_strategy.repo names this repo itself collects straight to
-    `ModuleNotFoundError: No module named 'coding_model_autonomous'` — every
-    attempt, however good, reds the same way (run 20 burned its whole retry
-    rotation against that wall).
-
-    Pure PYTHONPATH layering cannot fix it: the workspace holds only the
-    EDITED files, and the first regular package dir found shadows the whole
-    package. So build a merged tree — copy the repo's src/ packages, then
-    overlay the workspace's own src/ files on top. The ordering is the point:
-    the workspace copy must shadow the repo copy, or the pre-gate check tests
-    shipped code instead of the candidate (the DEV-602 tested-vs-shipped
-    concern in miniature). The tree lives inside spec_dir, which is already
-    RW-bound into the sandbox; callers put the returned path on PYTHONPATH.
-
-    Returns None when the spec doesn't target this repo, or when the repo
-    layout is unrecognisable.
-    """
-    if not repo or repo != SELF_REPO_NAME:
-        return None
-    repo_src = _SERVER_REPO_ROOT / "src"
-    if not repo_src.is_dir():
-        return None
-    # spec_dir is writable from the sandbox, so `.repo_overlay` or its src/
-    # may be a planted symlink to the live repo: removed as links, never
-    # followed into (DEV-1003).
-    overlay_src = ensure_real_dir(spec_dir / _REPO_OVERLAY_DIR) / "src"
-    if overlay_src.is_symlink():
-        overlay_src.unlink()
-    elif overlay_src.exists():
-        shutil.rmtree(overlay_src)  # rebuilt fresh each run — never stale
-    # DEV-654: the overlay is the COMMITTED tree, not the working tree. This
-    # checkout is the one a human (or another Claude instance) edits while a
-    # run is in flight; copying it meant an uncommitted edit to a file the
-    # spec never touched became what the candidate was tested against — a
-    # half-finished daemon edit reds an executor.py spec, and an uncommitted
-    # fix can green a candidate that fails at HEAD. Nothing recorded which.
-    # `git archive HEAD src` is exactly the state the spec was planned
-    # against; the working tree is an explicit opt-in.
-    if os.getenv("AUTONOMOUS_OVERLAY_FROM_WORKING_TREE", "") == "1":
-        shutil.copytree(repo_src, overlay_src,
-                        ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-        logger.warning("repo overlay built from the WORKING TREE by explicit "
-                       "opt-in (AUTONOMOUS_OVERLAY_FROM_WORKING_TREE=1) — the "
-                       "sandbox sees uncommitted edits (DEV-654)")
-        try:
-            sha, dirty = _src_tree_state(_SERVER_REPO_ROOT)
-        except Exception:
-            sha, dirty = "unknown", []
-        note_overlay_ref(overlay_src.parent, "working_tree", sha, dirty)
-    else:
-        try:
-            _extract_committed_src(_SERVER_REPO_ROOT, overlay_src.parent)
-        except Exception as exc:  # not a git checkout, or git missing
-            logger.warning("repo overlay: could not read the committed src/ "
-                           "(%s) — falling back to the working tree (DEV-654)",
-                           exc)
-            if overlay_src.exists():
-                shutil.rmtree(overlay_src)
-            shutil.copytree(repo_src, overlay_src,
-                            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-            note_overlay_ref(overlay_src.parent, "fallback", "unknown", [])
-        else:
-            sha, dirty = _src_tree_state(_SERVER_REPO_ROOT)
-            if dirty:
-                logger.warning(
-                    "repo overlay built from HEAD %s; the working tree has %d "
-                    "uncommitted change(s) under src/ that the sandbox will "
-                    "NOT see: %s (DEV-654)", sha, len(dirty),
-                    ", ".join(dirty[:6]) + (" …" if len(dirty) > 6 else ""))
-            else:
-                logger.info("repo overlay built from HEAD %s (working tree clean)", sha)
-            note_overlay_ref(overlay_src.parent, "committed", sha, dirty)
-    workspace_src = spec_dir / "src"
-    if workspace_src.is_dir() and not workspace_src.is_symlink():
-        skipped = copy_tree_nofollow(workspace_src, overlay_src)
-        if skipped:
-            logger.warning("repo overlay: skipped %d symlink(s) in the workspace "
-                           "src/, not followed (DEV-1003): %s", len(skipped),
-                           ", ".join(skipped[:8]))
-    logger.info("repo overlay materialized for self-target spec: %s", overlay_src)
-    return overlay_src
-
-
-# ── DEV-675: existing tests that import an edited module ────────────────────
-#
-# The self-target pre-gate check ran the spec's NEW test files and nothing
-# else, so an artifact that reverted merged behaviour reached the code-review
-# gate under "compiled and the suite passed" — run 32 reverted DEV-672's
-# `repo_relative()` with 8/8 green, and only a hand diff at the gate caught
-# it. The repository's own tests are the cheapest reviewer there is: the ones
-# that import an edited module run alongside the new ones, in ONE pytest
-# invocation, and the output says which set each result belongs to.
-EXISTING_TESTS_MODE_ENV = "AUTONOMOUS_SELF_TARGET_EXISTING_TESTS"
-EXISTING_TESTS_MODES = ("imports", "all", "off")
-EXISTING_TESTS_MARKER = "[self-target existing tests]"
-# DEV-681: which repository state a self-target sandbox overlay was built from,
-# carried as one header line of the test output and parsed onto TEST_RAN.
-OVERLAY_REF_MARKER = "[repo overlay]"
-OVERLAY_REF_FILE = "OVERLAY_REF.json"
-_OVERLAY_REF_RE = re.compile(
-    re.escape(OVERLAY_REF_MARKER)
-    + r" source=(?P<source>\w+) head=(?P<head>\S+) dirty=(?P<dirty>\d+)")
 # DEV-1084: which commit the Mac runner built, carried the same way.
 RUNNER_REF_MARKER = "[runner ref]"
 _RUNNER_REF_RE = re.compile(
@@ -941,397 +810,6 @@ _RUNNER_REF_RE = re.compile(
     + r" ref=(?P<ref>\S+) sha=(?P<sha>\S+) in_sync=(?P<in_sync>\w+)"
     r" pinned=(?P<pinned>[01])")
 _SHA40_RE = re.compile(r"^[0-9a-f]{40}$")
-_EXISTING_TESTS_HEADER_RE = re.compile(
-    re.escape(EXISTING_TESTS_MARKER) + r" mode=(?P<mode>\w+) selected=(?P<n>\d+)")
-_TEST_FILE_RE = re.compile(r"(?:^|/)(?:test_[^/]*|[^/]*_test)\.py$")
-# pytest -v result lines ("tests/test_x.py::test_a PASSED") and the short
-# summary ("FAILED tests/test_x.py::test_a - AssertionError").
-_PYTEST_VERBOSE_RE = re.compile(
-    r"^(?P<id>\S+\.py::\S+)\s+(?P<res>PASSED|FAILED|ERROR|SKIPPED|XFAIL|XPASS)\b", re.M)
-_PYTEST_SHORT_RE = re.compile(r"^(?P<res>FAILED|ERROR)\s+(?P<id>\S+\.py::\S+)", re.M)
-
-
-def existing_tests_mode() -> str:
-    """imports (default): run the repository tests that import an edited
-    module; all: the whole tests/ tree; off: only the spec's own tests."""
-    mode = (os.getenv(EXISTING_TESTS_MODE_ENV, "imports") or "imports").strip().lower()
-    if mode not in EXISTING_TESTS_MODES:
-        logger.warning("%s=%r is not one of %s — using 'imports' (DEV-675)",
-                       EXISTING_TESTS_MODE_ENV, mode, "/".join(EXISTING_TESTS_MODES))
-        return "imports"
-    return mode
-
-
-def edited_modules(spec_dir: Path) -> list[str]:
-    """Dotted names of the workspace's non-test modules: under src/, and in
-    this repository's packages beside it (`mac_runner`, DEV-1167).
-
-    `src/coding_model_autonomous/outcome.py` → `coding_model_autonomous.outcome`;
-    a package `__init__.py` names the package itself. Test files are the
-    spec's own suite, not modules anything imports.
-    """
-    ws = spec_dir / _WORKSPACE_SRC_DIR
-    trees = [(ws, ws)] if ws.is_dir() else []
-    trees += [(spec_dir / name, spec_dir) for name in _root_packages()
-              if (spec_dir / name).is_dir()]
-    out: list[str] = []
-    for tree, base in trees:
-        for path in sorted(tree.rglob("*.py")):
-            rel = path.relative_to(base).as_posix()
-            # Everything under src/ is a module, including one whose name
-            # happens to match `test_*.py` — this repository ships
-            # `test_runner.py` (DEV-688). Only a tests/ subtree inside the
-            # package is test code.
-            if "tests/" in rel:
-                continue
-            parts = rel[:-3].split("/")
-            if parts[-1] == "__init__":
-                parts = parts[:-1]
-            if parts:
-                out.append(".".join(parts))
-    return out
-
-
-def _root_packages() -> list[str]:
-    """This repository's importable packages outside src/."""
-    return sorted(p.parent.name for p in _SERVER_REPO_ROOT.glob("*/__init__.py")
-                  if p.parent.name not in (_WORKSPACE_SRC_DIR, "tests"))
-
-
-def test_imports_module(text: str, module: str) -> bool:
-    """Does a test module import *module* directly?
-
-    Matches `from pkg.mod import …`, `from pkg.mod.sub import …`,
-    `import pkg.mod` / `import pkg.mod as m`, and `from pkg import mod`
-    (bare, aliased, or inside a parenthesised list). Indirect imports — a
-    helper that imports the module — are not followed; `all` mode is the
-    answer when that matters.
-    """
-    esc = re.escape(module)
-    if re.search(rf"^\s*from\s+{esc}(?:[.\s]|$)", text, re.M):
-        return True
-    if re.search(rf"^\s*import\s+{esc}(?:[.\s,]|$)", text, re.M):
-        return True
-    pkg, _, name = module.rpartition(".")
-    if not pkg:
-        return False
-    for m in re.finditer(rf"^\s*from\s+{re.escape(pkg)}\s+import\s+"
-                         rf"(?:\(([^)]*)\)|([^\n]*))", text, re.M):
-        names = re.findall(r"\b\w+\b", m.group(1) or m.group(2) or "")
-        if name in names:
-            return True
-    return False
-
-
-def existing_tests_importing(edited: Iterable[str], tests_root: Path,
-                             exclude: Collection[str] = ()) -> list[str]:
-    """Test files under *tests_root* that import any module in *edited*.
-
-    Returns paths relative to tests_root's parent (`tests/test_x.py`), so
-    they compare directly with workspace paths. *exclude* names such paths
-    the caller will run from the workspace instead — a test file the spec
-    itself modified must not also run in its base_ref version.
-    """
-    modules = [m for m in edited if m]
-    if not modules or not tests_root.is_dir():
-        return []
-    excluded = {str(e).strip().lstrip("./") for e in exclude}
-    selected: list[str] = []
-    for path in sorted(tests_root.rglob("*.py")):
-        rel = path.relative_to(tests_root.parent).as_posix()
-        if not _TEST_FILE_RE.search(rel) or rel in excluded:
-            continue
-        try:
-            text = path.read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            continue
-        if NOT_IN_SANDBOX_MARKER in text:
-            logger.info("existing tests: %s declares %s — not run inside the "
-                        "sandbox (DEV-689)", rel, NOT_IN_SANDBOX_MARKER)
-            continue
-        if any(test_imports_module(text, m) for m in modules):
-            selected.append(rel)
-    return selected
-
-
-def _all_tests_under(tests_root: Path, exclude: Collection[str] = ()) -> list[str]:
-    excluded = {str(e).strip().lstrip("./") for e in exclude}
-    out = []
-    for path in sorted(tests_root.rglob("*.py")):
-        rel = path.relative_to(tests_root.parent).as_posix()
-        if not _TEST_FILE_RE.search(rel) or rel in excluded:
-            continue
-        try:
-            if NOT_IN_SANDBOX_MARKER in path.read_text(encoding="utf-8",
-                                                       errors="replace"):
-                continue   # DEV-689
-        except OSError:
-            continue
-        out.append(rel)
-    return out
-
-
-def _collection_targets(spec_dir: Path) -> list[str]:
-    """spec_dir's top-level entries as explicit pytest arguments — the set
-    `pytest <spec_dir>` would walk: no dot-directories, none of the dirs the
-    run ignores, not `src/`, and top-level .py files.
-
-    `src/` is excluded because it holds the attempt's SOURCE, which the
-    overlay puts on PYTHONPATH for the tests to import — it is never a test
-    target. Collecting it is not merely wasteful: a source file whose name
-    matches `test_*.py` (this repository has `test_runner.py`) is imported as
-    a test module under a synthesized `src.<pkg>` namespace package, its own
-    relative imports fail, and every attempt reds identically at collection
-    with a failure no model can fix (DEV-688).
-    """
-    out = []
-    for entry in sorted(spec_dir.iterdir()):
-        if entry.name.startswith(".") or entry.name in _SPEC_SKIP_PATTERNS:
-            continue
-        if entry.name == _WORKSPACE_SRC_DIR:
-            continue
-        if entry.is_dir() or entry.suffix == ".py":
-            out.append(str(entry))
-    return out
-
-
-def _workspace_test_files(spec_dir: Path) -> list[str]:
-    """Test files the spec itself wrote or modified (workspace-relative)."""
-    out = []
-    for path in sorted(spec_dir.rglob("*.py")):
-        rel = path.relative_to(spec_dir).as_posix()
-        if any(skip in rel.split("/") for skip in _SPEC_SKIP_PATTERNS):
-            continue
-        if _TEST_FILE_RE.search(rel):
-            out.append(rel)
-    return out
-
-
-def _extract_committed_tree(repo_root: Path, into: Path,
-                            skip: tuple[str, ...] = ("src/",)) -> None:
-    """`git archive HEAD` extracted under *into*, minus the members under
-    *skip* (src/ is the DEV-626 overlay's business). Raises on failure."""
-    import io
-    import tarfile
-    out = subprocess.run(["git", "-C", str(repo_root), "archive", "--format=tar",
-                          "HEAD"], capture_output=True, check=True, timeout=60)
-    into.mkdir(parents=True, exist_ok=True)
-    with tarfile.open(fileobj=io.BytesIO(out.stdout)) as tar:
-        members = [m for m in tar.getmembers()
-                   if not any(m.name.startswith(s) for s in skip)]
-        tar.extractall(path=into, members=members, filter="data")
-
-
-def _copy_working_tree(repo_root: Path, into: Path,
-                       skip: tuple[str, ...] = ("src/",)) -> None:
-    """The tracked files as the working tree has them, minus *skip* — the
-    AUTONOMOUS_OVERLAY_FROM_WORKING_TREE=1 opt-in's version of the above."""
-    listed = subprocess.run(["git", "-C", str(repo_root), "ls-files", "-z"],
-                            capture_output=True, check=True, timeout=60).stdout
-    for rel in filter(None, listed.decode("utf-8", "replace").split("\0")):
-        if any(rel.startswith(s) for s in skip):
-            continue
-        src = repo_root / rel
-        if not src.is_file():
-            continue
-        dst = into / rel
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, dst)
-
-
-def _shadow_workspace_edits(spec_dir: Path, overlay_root: Path) -> list[str]:
-    """Workspace files that edit a tracked file OUTSIDE src/ replace the
-    committed copy in the overlay — the same rule the src/ overlay applies,
-    so an existing test that reads `docs/PIPELINE.md` or `.env.example` sees
-    the candidate's edit, not HEAD's. A new Python file goes in as well when
-    the repository has its folder: an edited `mac_runner/server.py` imports the
-    new module beside it (DEV-1224). Everything else that is new stays out: the
-    workspace's own artifacts (design.md, plan.json, manifest.json …) are not
-    repository files, and a new test runs from the workspace. Returns the
-    shadowed paths."""
-    shadowed: list[str] = []
-    for top in sorted(spec_dir.iterdir()):
-        if top.name in ("src", _REPO_OVERLAY_DIR, "retry_history") or \
-                top.name in _SPEC_SKIP_PATTERNS or top.name.startswith("."):
-            continue
-        if top.is_symlink():
-            continue  # planted by sandboxed code; never followed (DEV-1003)
-        for path in ([top] if top.is_file() else sorted(top.rglob("*"))):
-            if path.is_symlink() or not path.is_file():
-                continue
-            rel = path.relative_to(spec_dir).as_posix()
-            if any(skip in rel.split("/") for skip in _SPEC_SKIP_PATTERNS):
-                continue
-            target = overlay_root / rel
-            known = target.is_file() and not target.is_symlink()
-            new_module = (path.suffix == ".py" and "/" in rel and top.name != "tests"
-                          and not target.exists() and not target.is_symlink()
-                          and target.parent.is_dir()
-                          and target.parent.resolve().is_relative_to(overlay_root.resolve()))
-            if known or new_module:
-                copy_file_nofollow(path, target)
-                shadowed.append(rel)
-    return shadowed
-
-
-def script_folders(spec_dir: Path, overlay_root: Path) -> list[str]:
-    """Folders of the overlay whose files import each other by bare name, as
-    `scripts/` does, for each such folder the workspace writes into.
-
-    A script started from the checkout finds its neighbours because Python puts
-    its own folder on the path. The spec's copy of it lies alone in the
-    workspace, so the overlay's folder has to be on the path instead (DEV-1224).
-    """
-    found: set[str] = set()
-    for path in spec_dir.rglob("*.py"):
-        rel = path.relative_to(spec_dir)
-        if (len(rel.parts) < 2 or rel.parts[0] in (_WORKSPACE_SRC_DIR, "tests")
-                or any(part in _SPEC_SKIP_PATTERNS or part.startswith(".")
-                       for part in rel.parts)):
-            continue
-        folder = overlay_root / rel.parent
-        if folder.is_dir() and not (folder / "__init__.py").exists():
-            found.add(str(folder))
-    return sorted(found)
-
-
-def _materialize_committed_tree(spec_dir: Path, overlay_root: Path) -> Optional[Path]:
-    """The repository's committed tree — everything but src/, which the
-    DEV-626 overlay already carries — under the overlay (DEV-675), with the
-    workspace's edits to tracked files shadowing it.
-
-    The whole tree, not just tests/: existing tests read the repository by
-    path (`docs/PIPELINE.md` for the event-kind docs check, `.env.example`
-    for knob coverage, README.md …), and a tests-only overlay reds them
-    with FileNotFoundError on a correct attempt. Same source rule as the
-    src/ overlay (DEV-654): the committed tree, the working tree only by
-    the same explicit opt-in. Returns the tests dir, or None (with a
-    warning) when the tree cannot be read.
-    """
-    if not (_SERVER_REPO_ROOT / "tests").is_dir():
-        return None
-    # A planted symlink here would make the clearing loop below delete the
-    # live repository's tree (DEV-1003); entries are removed as links.
-    ensure_real_dir(overlay_root)
-    for entry in overlay_root.iterdir():
-        if entry.name == "src":
-            continue
-        if entry.is_symlink() or not entry.is_dir():
-            entry.unlink()
-        else:
-            shutil.rmtree(entry)
-    try:
-        if os.getenv("AUTONOMOUS_OVERLAY_FROM_WORKING_TREE", "") == "1":
-            _copy_working_tree(_SERVER_REPO_ROOT, overlay_root)
-        else:
-            _extract_committed_tree(_SERVER_REPO_ROOT, overlay_root)
-    except Exception as exc:
-        logger.warning("repo overlay: could not read the committed tree (%s) "
-                       "— existing tests will NOT run against this attempt "
-                       "(DEV-675)", exc)
-        return None
-    shadowed = _shadow_workspace_edits(spec_dir, overlay_root)
-    if shadowed:
-        logger.info("repo overlay: %d workspace edit(s) outside src/ shadow the "
-                    "committed copy: %s (DEV-675)", len(shadowed),
-                    ", ".join(shadowed[:8]) + (" …" if len(shadowed) > 8 else ""))
-    overlay_tests = overlay_root / "tests"
-    return overlay_tests if overlay_tests.is_dir() else None
-
-
-def select_existing_tests(spec_dir: Path, overlay_root: Path) -> tuple[str, list[str]]:
-    """(mode, repo-relative test files) to run beside the spec's own tests."""
-    mode = existing_tests_mode()
-    if mode == "off":
-        return mode, []
-    tests_root = _materialize_committed_tree(spec_dir, overlay_root)
-    if tests_root is None:
-        return mode, []
-    exclude = _workspace_test_files(spec_dir)
-    if mode == "all":
-        return mode, _all_tests_under(tests_root, exclude)
-    return mode, existing_tests_importing(edited_modules(spec_dir), tests_root, exclude)
-
-
-def existing_tests_header(mode: str, selected: list[str],
-                          edited: Collection[str] = ()) -> str:
-    """The line that heads the test output, naming what ran beside the new
-    tests. Short on purpose: it shares the first 2000 chars of the output
-    with the DEV-536 reconstruction marker."""
-    shown = ", ".join(selected[:12]) + (f", … (+{len(selected) - 12} more)"
-                                        if len(selected) > 12 else "")
-    edited_note = (f" for edited {', '.join(list(edited)[:6])}"
-                   if edited and mode == "imports" else "")
-    return (f"{EXISTING_TESTS_MARKER} mode={mode} selected={len(selected)}"
-            f"{edited_note}: {shown or 'none'}")
-
-
-@dataclass
-class TestSplit:
-    """New-vs-existing results parsed from a self-target pytest run."""
-    mode: str
-    selected: int
-    new_passed: int = 0
-    new_failed: int = 0
-    existing_passed: int = 0
-    existing_failed: int = 0
-    new_failed_ids: list[str] = field(default_factory=list)
-    existing_failed_ids: list[str] = field(default_factory=list)
-
-    @property
-    def new_total(self) -> int:
-        return self.new_passed + self.new_failed
-
-    @property
-    def existing_total(self) -> int:
-        return self.existing_passed + self.existing_failed
-
-    def payload(self) -> dict:
-        return {"existing_tests_mode": self.mode,
-                "existing_tests_selected": self.selected,
-                "new_tests": {"passed": self.new_passed, "failed": self.new_failed},
-                "existing_tests": {"passed": self.existing_passed,
-                                   "failed": self.existing_failed},
-                "existing_failed": self.existing_failed_ids[:20]}
-
-
-@dataclass
-class OverlayRef:
-    """Which repository state a self-target sandbox overlay was built from (DEV-681)."""
-    source: str          # committed | working_tree | fallback
-    head: str            # short sha, or "unknown"
-    dirty: int           # uncommitted paths under src/ the sandbox did not see
-
-    def header(self) -> str:
-        return f"{OVERLAY_REF_MARKER} source={self.source} head={self.head} dirty={self.dirty}"
-
-    def payload(self) -> dict:
-        return {"overlay_source": self.source, "overlay_head": self.head,
-                "overlay_dirty": self.dirty}
-
-
-def note_overlay_ref(overlay_root: Path, source: str, head: str, dirty: list[str]) -> None:
-    """Record, inside the overlay directory, which repository state built it."""
-    overlay_root.mkdir(parents=True, exist_ok=True)
-    (overlay_root / OVERLAY_REF_FILE).write_text(
-        json.dumps({"source": source, "head": head, "dirty": dirty}, indent=2))
-
-
-def read_overlay_ref(overlay_root: Path) -> Optional[OverlayRef]:
-    """The note note_overlay_ref wrote, or None when it is missing or unreadable."""
-    try:
-        data = json.loads((overlay_root / OVERLAY_REF_FILE).read_text())
-        return OverlayRef(str(data["source"]), str(data["head"]), len(data["dirty"]))
-    except (OSError, ValueError, KeyError, TypeError):
-        return None
-
-
-def parse_overlay_ref(output: str) -> Optional[OverlayRef]:
-    """The overlay header line of a test output, or None when there is none."""
-    m = _OVERLAY_REF_RE.search(output or "")
-    if m is None:
-        return None
-    return OverlayRef(m.group("source"), m.group("head"), int(m.group("dirty")))
 
 
 @dataclass
@@ -1389,48 +867,6 @@ def pinned_base_ref(spec_dir: Path, repo: str, base_ref: str, *,
     return sha
 
 
-def parse_test_split(output: str) -> Optional[TestSplit]:
-    """Split a self-target run's results into the spec's tests and the
-    repository's, by the overlay path in each node id. None when the run
-    carried no DEV-675 header (a foreign repo, or a faked run)."""
-    m = _EXISTING_TESTS_HEADER_RE.search(output or "")
-    if m is None:
-        seen = checkout.parse_results(output)
-        if seen is None:
-            return None
-        return TestSplit(
-            mode="all", selected=seen.existing_passed + len(seen.existing_failed_ids),
-            new_passed=seen.new_passed, new_failed=len(seen.new_failed_ids),
-            existing_passed=seen.existing_passed,
-            existing_failed=len(seen.existing_failed_ids),
-            new_failed_ids=seen.new_failed_ids,
-            existing_failed_ids=seen.existing_failed_ids)
-    split = TestSplit(mode=m.group("mode"), selected=int(m.group("n")))
-    results: dict[str, str] = {}
-    for hit in _PYTEST_VERBOSE_RE.finditer(output):
-        results[hit.group("id")] = hit.group("res")
-    for hit in _PYTEST_SHORT_RE.finditer(output):
-        results[hit.group("id")] = hit.group("res")
-    marker = _REPO_OVERLAY_DIR + "/"
-    for node_id, res in results.items():
-        existing = marker in node_id.split("::", 1)[0]
-        if res in ("SKIPPED", "XFAIL"):
-            continue
-        failed = res in ("FAILED", "ERROR", "XPASS")
-        if existing:
-            if failed:
-                split.existing_failed += 1
-                split.existing_failed_ids.append(node_id)
-            else:
-                split.existing_passed += 1
-        elif failed:
-            split.new_failed += 1
-            split.new_failed_ids.append(node_id)
-        else:
-            split.new_passed += 1
-    return split
-
-
 def _run_local_tests(spec_dir: Path, framework: str, timeout: int,
                      repo: Optional[str] = None, base_ref: Optional[str] = None,
                      protected_paths=None) -> tuple[bool, str]:
@@ -1443,9 +879,9 @@ def _run_local_tests(spec_dir: Path, framework: str, timeout: int,
     jest/vitest specs get a network-gated dependency-install phase first
     (_provision_node_modules); the test run itself is always offline.
     """
-    if framework in PYTHON_FRAMEWORKS and repo and repo != SELF_REPO_NAME:
-        source = checkout.source_of(repo)
-        if source is not None:
+    if framework in PYTHON_FRAMEWORKS:
+        source = repository_source(repo)
+        if repo and source is not None:
             return checkout.run_python_tests(
                 spec_dir, repo, source,
                 pinned_base_ref(spec_dir, repo, base_ref or "HEAD", source="delivery") or base_ref,
@@ -1467,9 +903,6 @@ def _run_local_tests(spec_dir: Path, framework: str, timeout: int,
         if not ok:
             return False, "\n".join(h for h in (tree_header, install_output) if h)
 
-    extra_env: Optional[dict[str, str]] = None
-    existing_header = ""
-    overlay_header = ""
     if framework == "jest":
         # The local binary, not `npx jest`: npx would try to FETCH jest when
         # it isn't installed, and the test sandbox has no network, so that
@@ -1538,76 +971,19 @@ def _run_local_tests(spec_dir: Path, framework: str, timeout: int,
         # `_snapshot_retry` dirs so a retry's tests aren't double-collected
         # against the live ones (the snapshots feed the synthesis pass, not
         # a re-run).
-        # `--ignore .repo_overlay` keeps pytest from double-collecting any
-        # test modules that ship inside the copied repo tree (DEV-626).
         raw_cmd = [
             sys.executable, "-m", "pytest", "-v", "--tb=short",
             "--import-mode=importlib",
             "--ignore", str(spec_dir / "retry_history"),
             "--ignore", str(spec_dir / _REPO_OVERLAY_DIR),
-            # DEV-688: and never the attempt's own source tree. This covers
-            # the whole-directory target below; an --ignore does not override
-            # an explicitly passed path, which is why _collection_targets
-            # drops it as well.
-            "--ignore", str(spec_dir / _WORKSPACE_SRC_DIR),
+            str(spec_dir),
         ]
-        targets = [str(spec_dir)]
-        overlay_src = _materialize_local_repo_overlay(spec_dir, repo)
-        if overlay_src is not None:
-            extra_env = {"PYTHONPATH": str(overlay_src)}
-            # Read now: select_existing_tests clears everything but src/
-            # under the overlay root, this note included (DEV-681).
-            ref = read_overlay_ref(overlay_src.parent)
-            if ref is not None:
-                overlay_header = ref.header()
-            # DEV-675: the repository's own tests for the modules this
-            # attempt edited run in the same invocation, as explicit paths.
-            overlay_root = overlay_src.parent
-            mode, selected = select_existing_tests(spec_dir, overlay_root)
-            paths = [str(overlay_src)]
-            if (overlay_root / "tests").is_dir():
-                # The committed tree is there. The repository's packages beside
-                # src/ (mac_runner) import from its root, as in a checkout.
-                paths.append(str(overlay_root))
-                paths += script_folders(spec_dir, overlay_root)
-            shared = overlay_root / "tests" / "conftest.py"
-            if shared.is_file() and not (spec_dir / "tests" / "conftest.py").exists():
-                # The spec's own tests sit outside the repository's tests/, so
-                # pytest never finds its fixtures for them: twelve tests that
-                # used `db` failed on a correct attempt (DEV-1130). Loaded as a
-                # plugin, they are there wherever a test file lives.
-                raw_cmd += ["-p", "conftest"]
-                paths.append(str(shared.parent))
-            if selected:
-                # Named beside spec_dir's top-level entries, not beside
-                # spec_dir itself: when the directory is an argument, pytest
-                # meets `.repo_overlay` on that walk, never recurses into a
-                # dot-directory, and then silently drops the explicit file
-                # under it as already visited. The entries are what the
-                # directory walk collected anyway. `--rootdir` keeps every
-                # node id relative to the workspace, so the overlay prefix
-                # is what tells the two sets apart.
-                targets = _collection_targets(spec_dir) + [
-                    str(overlay_root / p) for p in selected]
-                raw_cmd += ["--rootdir", str(spec_dir)]
-                # Each selected file's own directory joins PYTHONPATH: that
-                # is what pytest's default prepend mode does for a conftest's
-                # sibling imports (tests/seams/conftest.py imports seam_fakes)
-                # and importlib mode does not.
-                paths += sorted({str((overlay_root / p).parent) for p in selected})
-            extra_env["PYTHONPATH"] = os.pathsep.join(dict.fromkeys(paths))
-            existing_header = existing_tests_header(mode, selected,
-                                                    edited_modules(spec_dir))
-            logger.info("spec %s: %s (DEV-675)", spec_dir.name, existing_header)
-        raw_cmd += targets
 
     # No share_net: the test run itself is always offline, for every
     # framework. Only _provision_node_modules above opens the network.
-    passed, output = _run_confined(raw_cmd, run_dir, timeout, what="tests",
-                                   extra_env=extra_env)
-    header = "\n".join(h for h in (tree_header, existing_header, overlay_header) if h)
-    if header:
-        output = header + "\n" + output
+    passed, output = _run_confined(raw_cmd, run_dir, timeout, what="tests")
+    if tree_header:
+        output = tree_header + "\n" + output
     return passed, output
 
 
@@ -1974,14 +1350,6 @@ def _is_self_target_repo(repo: str) -> bool:
         (_SERVER_REPO_ROOT / ".git").exists()
 
 
-def _local_head(root: Path) -> str:
-    try:
-        return subprocess.run(["git", "-C", str(root), "rev-parse", "--short", "HEAD"],
-                              capture_output=True, text=True, check=False).stdout.strip() or "?"
-    except OSError:
-        return "?"
-
-
 def _reject_unsafe_read_path(rel: str) -> Optional[str]:
     """Mirror of the runner's check: `git show ref:path` cannot leave the
     tree anyway, but a clear refusal beats a confusing git error."""
@@ -2097,24 +1465,10 @@ def fetch_repo_files(
         # and not as a runner outage to wait out.
         logger.warning("read_files: repo=%s refused — %s", repo, ref_err)
         return [], [f"{rel}: {ref_err}" for rel in paths]
-    if _is_self_target_repo(repo):
-        # DEV-674: a self-target read must come from the tree the sandbox
-        # overlay is built from — this repository's own HEAD — never from the
-        # Mac's clone of it, which is at whatever commit it was last pulled to.
-        # Run 32 edited a pre-DEV-672 outcome.py fetched from the Mac and its
-        # artifact reverted the merged fix with every new test green.
-        local_files, local_problems = _read_local_repo_files(_SERVER_REPO_ROOT, paths, base_ref)
-        head = _local_head(_SERVER_REPO_ROOT)
-        if ref_state is not None:
-            # A self-target read is served from this repository's own working
-            # tree, so it cannot lag a remote the way the Mac's clone can.
-            ref_state.update({"ref": base_ref, "local_sha": head,
-                              "source": "local", "in_sync": True})
-        logger.info("read_files: repo=%s source=local sha=%s ref=%s requested=%d got=%d problems=%d",
-                    repo, head, base_ref, len(paths),
-                    len(local_files), len(local_problems))
-        return local_files, local_problems
-    tested = tested_repository(repo, framework)
+    # Where its tests run, and for this repository always here: a read from the
+    # Mac's clone of it once gave back a file from before a merged fix (DEV-674).
+    tested = tested_repository(repo, framework) or (
+        repository_source(repo) if _is_self_target_repo(repo) else None)
     if tested is not None:
         local_files, local_problems = _read_local_repo_files(Path(tested), paths, base_ref)
         sha = _git_in(Path(tested), "rev-parse", "--verify", "--quiet",

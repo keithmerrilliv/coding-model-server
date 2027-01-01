@@ -18,7 +18,7 @@ from coding_model_autonomous import (
 )
 from coding_model_autonomous.models import Spec
 from coding_model_autonomous import (
-    apply_edits, citations, languages, settings, test_runner,
+    apply_edits, checkout, citations, languages, settings,
 )
 from coding_model_autonomous.retry_policy import (
     _clean_spec_dir_for_retry,
@@ -1279,16 +1279,14 @@ def _route_missing_planned_outputs(db: Database, spec: Spec, task,
 
 def _route_existing_test_regression(db: Database, spec: Spec, task, spec_dir,
                                     build_output: str, framework: str,
-                                    split: "test_runner.TestSplit") -> None:
+                                    split: "checkout.Results") -> None:
     """An attempt that reds a repository test which passes at base_ref broke
     behaviour the repository already relies on (DEV-675). Charged as a
     TESTS_FAILED verdict with the failing test ids named, before any human
     gate — the reviewer has nothing to decide about a regression the
     repository's own suite has already decided.
     """
-    overlay = test_runner._REPO_OVERLAY_DIR + "/"
-    ids = split.existing_failed_ids
-    named = [i.split(overlay, 1)[-1] if overlay in i else i for i in ids]
+    named = split.existing_failed_ids
     ArtifactLedger.open(db, spec, spec_dir).note(
         "existing_test_failures.txt", build_output)
     listed = "\n".join(f"- `{i}`" for i in named[:20])
@@ -1296,7 +1294,7 @@ def _route_existing_test_regression(db: Database, spec: Spec, task, spec_dir,
         listed += f"\n- … and {len(named) - 20} more"
     feedback = (
         "## Your change broke existing tests\n\n"
-        f"{len(ids)} test(s) that already exist in the repository and pass at "
+        f"{len(named)} test(s) that already exist in the repository and pass at "
         f"base_ref fail on this attempt ({split.existing_passed} other existing "
         f"test(s) passed; {split.new_passed} of {split.new_total} of the spec's "
         f"own tests passed). These tests pin behaviour the repository relies "
@@ -1304,14 +1302,14 @@ def _route_existing_test_regression(db: Database, spec: Spec, task, spec_dir,
         f"Restore that behaviour while keeping the planned change. Do NOT edit "
         f"or delete the failing tests — they are not yours to change.\n\n"
         f"{listed}\n\n"
-        f"```\n{reviewer_stage._extract_actionable_test_output(build_output, framework)}\n```\n"
+        f"```\n{reviewer_stage._extract_actionable_test_output(checkout.existing_output(build_output), framework)}\n```\n"
     )
     logger.error("spec %s: attempt broke %d existing repository test(s) — %s; "
-                 "charging the implementer (DEV-675)", spec.id, len(ids),
+                 "charging the implementer (DEV-675)", spec.id, len(named),
                  ", ".join(named[:5]) + (" …" if len(named) > 5 else ""))
     core._dispose(db, spec, task, Failure(
         FailureClass.TESTS_FAILED, "implementer", "tests",
-        f"{len(ids)} existing test(s) failed: "
+        f"{len(named)} existing test(s) failed: "
         + ", ".join(named[:3]) + (" …" if len(named) > 3 else ""),
         feedback=feedback, phase="pre_gate_build_check",
         extra={"existing_failed": named[:20],

@@ -7,7 +7,6 @@ one written after, and a release gate that records the synthesis passed.
 """
 import importlib.util
 import json
-import logging
 import os
 import sqlite3
 import subprocess
@@ -203,25 +202,20 @@ def _commit_at(root, when, message):
                     "commit", "-q", "-m", message], check=True, capture_output=True, env=env)
 
 
-def test_a_self_target_overlay_is_the_pinned_commit_both_halves(archive, tmp_path,
-                                                               monkeypatch, caplog):
-    """The overlay's src/ AND the tree the existing tests come from are read at
-    the commit synthesis ran against (main as of 2026-09-01 here), never at
-    HEAD, and the replay log names that commit for each half (DEV-988: the
-    runner's own line names the live HEAD). The repository is a throwaway one
-    with backdated commits: CI checks out one commit deep, so the real history
-    cannot stand in for it."""
-    caplog.set_level(logging.INFO, logger="replay_synthesis")
+def test_a_self_target_replay_is_tested_on_the_pinned_commit(archive, tmp_path, monkeypatch):
+    """Its tests run on the commit synthesis ran against (main as of 2026-09-01
+    here), never on today's. The repository is a throwaway one with backdated
+    commits: CI checks out one commit deep, so the real history cannot stand in
+    for it."""
     root, spec_id = archive
     repo = tmp_path / "app"      # as a deployment's folder is called (DEV-1196)
     (repo / "src" / "pkg").mkdir(parents=True)
-    (repo / "tests").mkdir()
     subprocess.run(["git", "init", "-q", "-b", "main", str(repo)], check=True)
     (repo / "src" / "pkg" / "old.py").write_text("OLD\n")
-    (repo / "tests" / "test_old.py").write_text("def test_old(): pass\n")
     _commit_at(repo, "2026-08-31T00:00:00+00:00", "before synthesis")
+    before = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"],
+                            capture_output=True, text=True, check=True).stdout.strip()
     (repo / "src" / "pkg" / "settings.py").write_text("NEW\n")
-    (repo / "tests" / "test_new.py").write_text("def test_new(): pass\n")
     _commit_at(repo, "2026-09-02T00:00:00+00:00", "after synthesis")
     monkeypatch.setattr(rs, "REPO", repo)
     # The daemon reads the plan from the spec row, not from plan.yaml.
@@ -233,24 +227,12 @@ def test_a_self_target_overlay_is_the_pinned_commit_both_halves(archive, tmp_pat
     seen = {}
 
     def fake_synthesis(db, spec, task, spec_dir, framework, opts):
-        from coding_model_autonomous import test_runner
-        out = tmp_path / "o"
-        test_runner._extract_committed_src(repo, out)
-        test_runner._extract_committed_tree(repo, out)
-        seen["old_src"] = (out / "src/pkg/old.py").exists()
-        seen["new_src"] = (out / "src/pkg/settings.py").exists()
-        seen["old_test"] = (out / "tests/test_old.py").exists()
-        seen["new_test"] = (out / "tests/test_new.py").exists()
+        seen.update(opts)
         return False, ""
 
     with mock.patch.object(synthesis_stage, "_run_synthesis", fake_synthesis):
         row = _replay(root, tmp_path)
-    assert row["pinned_ref"]
-    assert seen == {"old_src": True, "new_src": False, "old_test": True, "new_test": False}
-    pinned = [r.getMessage() for r in caplog.records
-              if r.getMessage().startswith("replay: overlay ")]
-    assert [m.split()[2] for m in pinned] == ["src/", "tree"]
-    assert all(f"archived at {row['pinned_ref'][:12]} " in m for m in pinned), pinned
+    assert row["pinned_ref"] == before and seen["base_ref"] == before
 
 
 def test_the_scratch_database_holds_only_what_preceded_synthesis(archive, tmp_path):
