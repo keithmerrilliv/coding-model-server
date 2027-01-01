@@ -126,19 +126,13 @@ def _compress_history(messages, keep_recent=6, summary_len=200):
 KEY_REFUSED = "key_refused"
 
 
-def get_completion(history, model, agent_theme, agentic_context=None,  # noqa: C901
-                   tools=None, tool_choice=None):
+def get_completion(history, model, agent_theme, agentic_context=None):  # noqa: C901
     """Get a streaming completion from the server.
 
-    Returns ``(response_text, finish_reason, tool_calls)`` on success, or
-    ``(None, None, None)`` on failure.  ``finish_reason`` is ``"stop"`` for
-    normal completion, ``"length"`` for truncation, ``"tool_calls"`` when
-    the model emitted a native tool invocation.  A refused key returns
-    ``(None, KEY_REFUSED, None)`` so the caller can abort instead of retrying.
-
-    ``tool_calls`` is a list of OpenAI-shape dicts (``{id, type, function:{
-    name, arguments}}``) reassembled from streaming deltas, or ``None`` when
-    the model did not call any tools.
+    Returns ``(response_text, finish_reason)`` on success, or ``(None, None)``
+    on failure.  ``finish_reason`` is ``"stop"`` for normal completion and
+    ``"length"`` for truncation.  A refused key returns ``(None, KEY_REFUSED)``
+    so the caller can abort instead of retrying.
 
     If *agentic_context* is provided it is appended as an additional user
     message in the **sanitized copy only** — the actual *history* list is
@@ -151,7 +145,6 @@ def get_completion(history, model, agent_theme, agentic_context=None,  # noqa: C
     # as a clean finish (DEV-130).
     finish_reason_received = False
     server_error_occurred = False
-    tool_calls_acc = {}  # index -> {id, type, function:{name, arguments}}
 
     # Sanitize history — strip internal flags, filter invalid messages.
     # "tool" messages are valid OpenAI roles for tool-result turns; assistant
@@ -198,10 +191,6 @@ def get_completion(history, model, agent_theme, agentic_context=None,  # noqa: C
         "stream": True,
         "max_tokens": 30000,
     }
-    if tools:
-        payload["tools"] = tools
-    if tool_choice is not None:
-        payload["tool_choice"] = tool_choice
 
     # Progress tracking
     start_time = time.time()
@@ -277,7 +266,7 @@ def get_completion(history, model, agent_theme, agentic_context=None,  # noqa: C
                         f"the server's value and start the client again.",
                         COLORS['FAIL']
                     )
-                    return None, KEY_REFUSED, None
+                    return None, KEY_REFUSED
                 error_text = response.text
                 if _is_context_error(error_text) and _try_trim_and_retry():
                     stop_progress = threading.Event()
@@ -285,7 +274,7 @@ def get_completion(history, model, agent_theme, agentic_context=None,  # noqa: C
                     progress_thread.start()
                     continue
                 print_colored(f"\nError: {error_text}", COLORS['FAIL'])
-                return None, None, None
+                return None, None
 
             # ── TTFT watchdog ──
             # iter_lines() blocks during the entire prefill stage waiting for the
@@ -338,28 +327,6 @@ def get_completion(history, model, agent_theme, agentic_context=None,  # noqa: C
                                         print(content, end="", flush=True)
                                         full_response += content
                                         chunk_count += 1
-                                    # Native tool_calls arrive as indexed deltas:
-                                    # {index, id?, type?, function:{name?, arguments?}}.
-                                    # Reassemble by index so parallel calls stay separate.
-                                    for tc in delta.get("tool_calls") or []:
-                                        if not first_token_time:
-                                            first_token_time = time.time()
-                                            stop_progress.set()
-                                        idx = tc.get("index", 0)
-                                        slot = tool_calls_acc.setdefault(
-                                            idx, {"id": "", "type": "function",
-                                                  "function": {"name": "", "arguments": ""}}
-                                        )
-                                        if "id" in tc:
-                                            slot["id"] = tc["id"]
-                                        if "type" in tc:
-                                            slot["type"] = tc["type"]
-                                        fn = tc.get("function", {})
-                                        if "name" in fn:
-                                            slot["function"]["name"] += fn["name"]
-                                        if "arguments" in fn:
-                                            slot["function"]["arguments"] += fn["arguments"]
-                                        chunk_count += 1
                                     if choice.get("finish_reason"):
                                         finish_reason = choice["finish_reason"]
                                         finish_reason_received = True
@@ -387,7 +354,7 @@ def get_completion(history, model, agent_theme, agentic_context=None,  # noqa: C
                     finish_reason = "interrupted"
                     break
                 else:
-                    return None, None, None
+                    return None, None
             except (requests.exceptions.ChunkedEncodingError, urllib3.exceptions.ProtocolError):
                 # Watchdog killed the connection on TTFT timeout — abort cleanly
                 # rather than retrying (the underlying issue is server-side).
@@ -402,7 +369,7 @@ def get_completion(history, model, agent_theme, agentic_context=None,  # noqa: C
                         "  Check `top`, `free -h`, and `nvidia-smi` on the server.",
                         COLORS['FAIL']
                     )
-                    return None, None, None
+                    return None, None
                 # Real connection drop — bubble to outer handler which retries
                 raise
 
@@ -411,10 +378,6 @@ def get_completion(history, model, agent_theme, agentic_context=None,  # noqa: C
                 full_response = ""
                 chunk_count = 0
                 finish_reason_received = False
-                # The fresh stream re-emits every tool_call delta from index
-                # 0; stale slots would concatenate two copies of the name and
-                # arguments (DEV-344).
-                tool_calls_acc = {}
                 start_time = time.time()
                 first_token_time = None
                 stop_progress = threading.Event()
@@ -447,7 +410,7 @@ def get_completion(history, model, agent_theme, agentic_context=None,  # noqa: C
                 progress_thread = threading.Thread(target=show_progress, daemon=True)
                 progress_thread.start()
                 continue
-            return None, None, None
+            return None, None
         except (requests.exceptions.ChunkedEncodingError, urllib3.exceptions.ProtocolError) as e:
             stop_progress.set()
             print_colored(f"\n[Client] Connection interrupted: {e}. Retrying...", COLORS['WARNING'])
@@ -455,9 +418,6 @@ def get_completion(history, model, agent_theme, agentic_context=None,  # noqa: C
                 full_response = ""
                 chunk_count = 0
                 finish_reason_received = False
-                # As above: the retry replays the stream, so stale tool_call
-                # slots would double-accumulate (DEV-344).
-                tool_calls_acc = {}
             start_time = time.time()
             stop_progress = threading.Event()
             progress_thread = threading.Thread(target=show_progress, daemon=True)
@@ -466,7 +426,7 @@ def get_completion(history, model, agent_theme, agentic_context=None,  # noqa: C
         except Exception as e:
             stop_progress.set()
             print_colored(f"\nUnexpected error: {e}", COLORS['FAIL'])
-            return None, None, None
+            return None, None
 
     stop_progress.set()
     print()
@@ -485,8 +445,4 @@ def get_completion(history, model, agent_theme, agentic_context=None,  # noqa: C
     if finish_reason == "length":
         print_colored("[Truncated] Response hit token limit — continuation needed.", COLORS['WARNING'])
 
-    tool_calls_list = (
-        [tool_calls_acc[i] for i in sorted(tool_calls_acc)]
-        if tool_calls_acc else None
-    )
-    return full_response, finish_reason, tool_calls_list
+    return full_response, finish_reason
