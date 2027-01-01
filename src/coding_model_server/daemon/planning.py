@@ -25,6 +25,7 @@ from coding_model_autonomous.planner import (
 )
 from coding_model_autonomous import (
     plan_paths,
+    repository_facts,
     target_preflight,
     test_runner,
 )
@@ -43,6 +44,7 @@ from coding_model_autonomous import plan_criteria as _plan_criteria
 from coding_model_autonomous import context as _context
 from coding_model_autonomous.test_strategy import (  # DEV-837: moved out
     overlay_operator_test_strategy as _overlay_operator_test_strategy,
+    parse_spec_test_strategy,
     validate_test_strategy as _validate_test_strategy,
 )
 from coding_model_autonomous.context import RunnerOutage, SpecContext
@@ -60,6 +62,24 @@ logger = logging.getLogger("orchestrator")
 # discarded. HTTPError (a real 4xx/5xx the server returned) is deliberately NOT
 # here — that is a genuine failure and still fails the spec.
 _TRANSPORT_ERRORS = (requests.ConnectionError, requests.Timeout)
+
+
+def _spec_runtime(markdown: str) -> str:
+    """What the spec's own repository says about its runtime (DEV-1236).
+
+    Read from the spec's test-strategy block, which is the operator's own
+    declaration of where this work lands. A spec that names no repository is a
+    new project with nothing to read, and the planner is then told nothing it
+    did not already have: the message stays exactly as it was.
+    """
+    keys = parse_spec_test_strategy(markdown).keys
+    repo = keys.get("repo")
+    if not isinstance(repo, str) or not repo.strip():
+        return ""
+    declared_ref = keys.get("base_ref")
+    ref = declared_ref.strip() if isinstance(declared_ref, str) else ""
+    return repository_facts.runtime(test_runner.repository_source(repo),
+                                    ref or "HEAD")
 
 
 def _process_pending_plan(db: Database, spec: Spec) -> None:
@@ -88,8 +108,12 @@ def _process_pending_plan(db: Database, spec: Spec) -> None:
     # never returned — a plan that died after burning two generations is the
     # case most worth costing, and it was previously the emptiest record.
     tally: dict = {}
+    # Told before the call, not from the plan: the plan is what the planner
+    # writes, and the version is one of the things it is not to ask for.
+    runtime = _spec_runtime(markdown)
     try:
-        result = call_planner(markdown, clarifications=rounds, tally=tally)
+        result = call_planner(markdown, clarifications=rounds, tally=tally,
+                              runtime=runtime)
     except _TRANSPORT_ERRORS as e:
         # Couldn't reach the server (redeploy race, or a read timeout). Leave the
         # spec in PENDING_PLAN so the next tick re-runs the planner rather than
