@@ -214,12 +214,12 @@ def _generate_implementation(
         return parse_implementer_response(raw)
     return _resolve_edit_mode_response(raw, existing_files,
                                        cut_off=bool(meta.get("truncated")),
-                                       given=frozenset(given))
+                                       given=given)
 
 
 def _resolve_edit_mode_response(
     raw: str, existing_files: "list[tuple[str, str]]", *, cut_off: bool = False,
-    given: Collection[str] = frozenset(),
+    given: Collection[str] = (),
 ) -> "ImplementerResult | ParseError":
     """Turn a diff-based-edit response into write-ready files (DEV-581).
 
@@ -229,7 +229,8 @@ def _resolve_edit_mode_response(
     ``existing_files``. The apply is pure (apply_edits.resolve_edits) — an anchor
     that is missing or ambiguous never overwrites, drops or partially applies a
     file; it becomes an ``apply_errors`` entry that the caller routes back to the
-    implementer.
+    implementer. An edit aimed at a file in ``given`` is left out without an
+    error: that file is written from the spec.
     """
     parsed = parse_implementer_response(raw)
     whole = parsed.files if isinstance(parsed, ImplementerResult) else []
@@ -237,34 +238,21 @@ def _resolve_edit_mode_response(
     marker_anomalies = (parsed.marker_anomalies
                         if isinstance(parsed, ImplementerResult) else [])
     resolved = apply_edits.resolve_edits(whole, raw, dict(existing_files), cut_off=cut_off)
-    errors = resolved.errors
-    failures = resolved.failures
-    if given:
-        # A given file is written from the spec, so an edit aimed at it
-        # that did not apply is not a failure of this attempt. Drop it from
-        # both lists by index so they stay parallel.
-        given_set = set(given)
-        if len(errors) == len(failures) and failures:
-            keep = [i for i, f in enumerate(failures)
-                    if getattr(f, "path", None) not in given_set]
-            errors = [errors[i] for i in keep]
-            failures = [failures[i] for i in keep]
-        else:
-            errors = [e for e in errors if not any(p in str(e) for p in given_set)]
-            failures = [f for f in failures if getattr(f, "path", None) not in given_set]
-    if not resolved.files and not errors and not resolved.errors:
+    if not resolved.files and not resolved.errors:
         # No whole-file blocks and no edit blocks: genuinely unparseable, same as
         # the whole-file path's "no blocks" ParseError (drives rotation-retry).
         return ParseError(
             "No <<<FILE: path>>>…<<<END_FILE>>> blocks and no SEARCH/REPLACE "
             "edit blocks found", raw)
+    failed = [(error, failure) for error, failure in zip(resolved.errors, resolved.failures)
+              if failure.path not in given]
     return ImplementerResult(
         files=resolved.files, raw=raw, duplicate_paths=dup,
         marker_anomalies=marker_anomalies,
-        apply_errors=errors,
+        apply_errors=[error for error, _ in failed],
         cut_off_dropped=resolved.dropped if cut_off else None,
         # DEV-637: parallel to apply_errors, with the COMPLETE SEARCH text.
-        apply_failures=[dataclasses.asdict(f) for f in failures],
+        apply_failures=[dataclasses.asdict(f) for _, f in failed],
         # DEV-638: which ladder tier landed each block.
         edit_applies=[dataclasses.asdict(a) for a in resolved.applied])
 

@@ -327,6 +327,29 @@ The Xcode path expects a project that is **committed to the repo** — the runne
 only materializes a git worktree and applies patches; nothing regenerates an
 `.xcodeproj` on the Mac side.
 
+### Files a spec gives finished
+
+A spec can carry a whole file, usually its tests, and have the pipeline write it
+instead of a model. It takes two signs: the file's row in the change-surface table
+says "given below", and outside every other code block stands the path in backticks
+with a colon, followed by a fenced block with the file's text:
+
+````markdown
+`tests/test_add.py`:
+
+```python
+def test_add(): ...
+```
+
+| Path | Action |
+|---|---|
+| `tests/test_add.py` | new, given below |
+````
+
+The implementer is told not to write these files, and whatever it says about them
+is not used. Use a longer fence for a text that holds fences itself. With only one
+of the signs, the model writes the file as usual.
+
 ### Where a spec's tests run
 
 On this host they run in a real checkout of the spec's repository (DEV-1225). When the

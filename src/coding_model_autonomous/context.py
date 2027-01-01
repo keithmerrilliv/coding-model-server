@@ -227,73 +227,41 @@ def change_surface(spec_md: str) -> ChangeSurface:
                          paths=change_surface_path_rows(md))
 
 
-def given_files(spec_md: str) -> dict[str, str]:
-    """Files the spec gives finished, as path to the file's exact text.
+# A row that promises the file itself: "new, given below".
+_GIVEN_ROW = re.compile(r"^\|\s*`([^`|]+?)`\s*\|.*\bgiven below\b", re.IGNORECASE | re.MULTILINE)
 
-    Two signs are needed, and one without the other gives nothing: a
-    change-surface row whose first column holds the path and whose row
-    contains the words "given below", and exactly one line outside any
-    fenced block holding only the path in backticks and a colon, with the
-    next non-empty line opening a fenced block. A model copying a given
-    file can drop an assertion and stay green, so the text is taken from
-    the spec itself.
+
+def given_files(spec_md: str) -> dict[str, str]:
+    """The files a spec carries finished, by path.
+
+    Two signs are needed: the file's row in the change-surface table says
+    "given below", and a fenced block is labelled with its path (a line of
+    only the path in backticks and a colon, then the block). One without the
+    other is prose, and the model writes the file as it always did.
     """
     if not spec_md:
         return {}
-    marked: list[str] = []
-    for line in _without_fenced_blocks(spec_md).splitlines():
-        m = re.match(r"^\|\s*`([^`|]+?)`\s*\|", line)
-        if m and "given below" in line.lower():
-            path = m.group(1).strip()
-            if path and path.lower() != "path" and path not in marked:
-                marked.append(path)
-    if not marked:
-        return {}
-    lines = spec_md.splitlines(keepends=True)
-    out: dict[str, str] = {}
-    for path in marked:
-        label = f"`{path}`:"
-        hits: list[int] = []
-        fence = ""
-        for i, raw in enumerate(lines):
-            body = raw.rstrip("\r\n")
-            if fence:
-                stripped = body.lstrip(" ").rstrip()
-                if (len(body) - len(body.lstrip(" ")) <= 3
-                        and len(stripped) >= len(fence)
-                        and stripped == fence[0] * len(stripped)):
-                    fence = ""
-                continue
-            if body == label:
-                hits.append(i)
-            m = _FENCE_OPEN.match(body)
-            if m and not (m.group(1)[0] == "`" and "`" in m.group(2)):
-                fence = m.group(1)
-        if len(hits) != 1:
+    outside = _without_fenced_blocks(spec_md)
+    lines, outside_lines = spec_md.splitlines(keepends=True), outside.splitlines()
+    given: dict[str, str] = {}
+    for path in dict.fromkeys(m.group(1).strip() for m in _GIVEN_ROW.finditer(outside)):
+        labels = [n for n, line in enumerate(outside_lines) if line.strip() == f"`{path}`:"]
+        if len(labels) != 1:
             continue
-        j = hits[0] + 1
-        while j < len(lines) and not lines[j].strip():
-            j += 1
-        if j >= len(lines):
+        start = labels[0] + 1
+        while start < len(lines) and not lines[start].strip():
+            start += 1
+        opening = _FENCE_OPEN.match(lines[start].rstrip("\r\n")) if start < len(lines) else None
+        if opening is None or outside_lines[start].strip():
             continue
-        m = _FENCE_OPEN.match(lines[j].rstrip("\r\n"))
-        if not m or (m.group(1)[0] == "`" and "`" in m.group(2)):
-            continue
-        fence = m.group(1)
-        content: list[str] = []
-        closed = False
-        for raw in lines[j + 1:]:
-            body = raw.rstrip("\r\n")
-            stripped = body.lstrip(" ").rstrip()
-            if (len(body) - len(body.lstrip(" ")) <= 3
-                    and len(stripped) >= len(fence)
-                    and stripped == fence[0] * len(stripped)):
-                closed = True
-                break
-            content.append(raw)
-        if closed:
-            out[path] = "".join(content)
-    return out
+        # A closing fence is the first line of only its own character, as long
+        # as the opening one: the rule _without_fenced_blocks follows.
+        fence = opening.group(1)
+        closing = re.compile(rf"^ {{0,3}}{re.escape(fence[0])}{{{len(fence)},}}\s*$")
+        end = next((n for n in range(start + 1, len(lines)) if closing.match(lines[n])), None)
+        if end is not None:
+            given[path] = "".join(lines[start + 1:end])
+    return given
 
 
 def planned_outputs(plan: dict) -> list[str]:

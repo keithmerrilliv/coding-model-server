@@ -73,12 +73,9 @@ def _apply_given_files(spec_dir, files, role: str) -> tuple[list, list[str], lis
     text differed, and the added paths.
     """
     try:
-        spec_path = spec_dir / "spec.md"
-        if not spec_path.is_file():
-            return list(files), [], []
-        given = _context.given_files(spec_path.read_text())
+        given = _context.given_files((spec_dir / "spec.md").read_text())
     except OSError:
-        return list(files), [], []
+        given = {}
     if not given:
         return list(files), [], []
     if role == "reviewer":
