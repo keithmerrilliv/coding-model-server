@@ -18,7 +18,7 @@ from coding_model_autonomous import (
 )
 from coding_model_autonomous.models import Spec
 from coding_model_autonomous import (
-    apply_edits, checkout, citations, languages, settings,
+    apply_edits, checkout, citations, languages, repository_checks, settings,
 )
 from coding_model_autonomous.retry_policy import (
     _clean_spec_dir_for_retry,
@@ -622,6 +622,12 @@ def _build_failure_feedback(build_output: str, build_reason: str,
     bare `error: SwiftCompile … failed` line for the same reason.
     """
     clean = _diagnostics.ANSI_SGR_RE.sub("", build_output or "")
+    check_note = repository_checks.feedback(clean)
+    if check_note is not None:
+        # A check of the repository is not a compiler saying anything, so the
+        # compile wording below would send the retry after an error that was
+        # never reported.
+        return check_note
     cited = _diagnostics.located_diagnostics(clean, artifact_paths)
     headline = (f"{cited[0].located()}: error: {cited[0].message}"
                 if cited else build_reason)

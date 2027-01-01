@@ -316,6 +316,7 @@ The planner emits a `test_strategy` map that the daemon forwards to
 | `required` | optional, default `true` | Whether a failing test blocks the review gate |
 | `repo` | swift / xcode only | Symbolic repo name from `repos.yml` |
 | `base_ref` | optional, default `HEAD` | Git ref to create the worktree from |
+| `checks` | optional, frameworks on this host only | The repository's own checks, a list of commands: `npm run lint`, `python -m mypy`. They run in the checkout of the tests, in the same sandbox and without a network, once the tests have passed. No shell reads them; `python` is the one the tests run with. A check that fails only with the spec's files is a build failure; one that fails without them too is named and not counted. An operator key: only the spec sets it. |
 | `scheme` | xcodebuild only, required | Xcode scheme to test |
 | `destination` | xcodebuild only | e.g. `platform=iOS Simulator,name=iPhone 15,OS=latest`. Defaults to `platform=macOS`. |
 | `configuration` | optional | Xcode build configuration. Defaults to `Debug`. |

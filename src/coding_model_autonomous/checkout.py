@@ -108,6 +108,26 @@ def checked_out(source: str, sha: str, name: str) -> Iterator[Path]:
         yield tree
 
 
+@contextmanager
+def base_beside(tree: Path, source: str, sha: str, name: str) -> Iterator[Path]:
+    """The repository without a spec's files, beside *tree*, its checkout with them.
+
+    What fails there too is not the spec's fault. The packages installed in
+    *tree* are moved over for the time, not installed again. Git is not run in
+    *tree*: what ran there may have changed its settings.
+    """
+    with checked_out(source, sha, name) as base:
+        packages = tree / "node_modules"
+        moved = packages.is_dir() and not packages.is_symlink()
+        if moved:
+            packages.rename(base / "node_modules")
+        try:
+            yield base
+        finally:
+            if moved:
+                (base / "node_modules").rename(packages)
+
+
 @dataclass
 class Written:
     """What of the spec's files went into the checkout."""
@@ -224,7 +244,7 @@ def failures(output: str) -> list[str]:
     return list(dict.fromkeys(m.group("id") for m in _FAILED_RE.finditer(output)))
 
 
-def _environment(tree: Path) -> dict[str, str]:
+def environment(tree: Path) -> dict[str, str]:
     """A package under `src/` and one beside it both import, installed or not."""
     roots = [tree / "src", tree] if (tree / "src").is_dir() else [tree]
     return {"PYTHONPATH": os.pathsep.join(map(str, roots))}
@@ -270,7 +290,7 @@ def base_result(source: str, sha: str, run: Run) -> BaseResult:
         known = _base_results.get((source, sha))
         if known is None:
             with checked_out(source, sha, "base") as tree:
-                env = _environment(tree)
+                env = environment(tree)
                 _, output = run(_suite(BaseResult(), []), tree, SUITE_TIMEOUT, env)
                 failed = failures(output)
                 tests = [f for f in failed if "::" in f]
@@ -289,7 +309,9 @@ def base_result(source: str, sha: str, run: Run) -> BaseResult:
 
 
 def run_python_tests(spec_dir: Path, repo: str, source: str, base_ref: Optional[str],
-                     protected_paths, timeout: int, run: Run) -> tuple[bool, str]:
+                     protected_paths, timeout: int, run: Run,
+                     then: Optional[Callable[[Path, str], tuple[bool, str]]] = None,
+                     ) -> tuple[bool, str]:
     """The spec's own tests and the repository's whole suite, in a checkout.
 
     The spec's tests run by themselves, one after the other and named as they
@@ -301,7 +323,7 @@ def run_python_tests(spec_dir: Path, repo: str, source: str, base_ref: Optional[
         if made.tree is None:
             return False, made.header
         base = base_result(source, made.sha, run)
-        tree, own, env = made.tree, made.written.tests, _environment(made.tree)
+        tree, own, env = made.tree, made.written.tests, environment(made.tree)
         parts = [made.header, *base.lines()]
 
         suite_ok, suite_ran = True, False
@@ -324,6 +346,14 @@ def run_python_tests(spec_dir: Path, repo: str, source: str, base_ref: Optional[
             parts += [f"{OWN_MARKER} {json.dumps(own)}", output]
         elif not suite_ran:
             parts.append("no tests ran: the spec wrote none and the repository has none")
+        if suite_ok and own_ok and then is not None:
+            # The repository's own checks are run once the tests are green. A
+            # red suite already sends the code back, and judging a tree nobody
+            # would deliver says nothing about the attempt.
+            ok, said = then(made.tree, made.sha)
+            if said:
+                parts.append(said)
+            return ok, made.readable("\n".join(parts))
         return suite_ok and own_ok, made.readable("\n".join(parts))
 
 

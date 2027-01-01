@@ -25,7 +25,7 @@ from functools import partial
 from pathlib import Path
 from typing import Callable, Collection, Optional
 
-from . import checkout, languages, mac_pool, seccomp_filter, type_check
+from . import checkout, languages, mac_pool, repository_checks, seccomp_filter, type_check
 from .runner_pool import NO_ANSWER, Choice, Runner
 from .workspace import (
     CONTAINED_DIR,
@@ -782,9 +782,24 @@ def _type_callable(tree: Path, sha: str,
     return lambda: type_check.check(tree, source, sha, run)
 
 
+def _check_run(checks: list[str], source: str,
+               ) -> Callable[[Path, str], tuple[bool, str]]:
+    """(folder, commit) -> what the repository's own checks say of that folder.
+
+    Confined like every other run here and never with a network: whatever a
+    check reads was installed before the tests ran.
+    """
+    def run(cmd: list[str], folder: Path) -> tuple[bool, str]:
+        return _run_confined(cmd, folder, repository_checks.TIMEOUT, what="check",
+                             extra_env=checkout.environment(folder))
+
+    return lambda tree, sha: repository_checks.run_checks(tree, source, sha, checks, run)
+
+
 def _run_local_tests(spec_dir: Path, framework: str, timeout: int,
                      repo: Optional[str] = None, base_ref: Optional[str] = None,
-                     protected_paths=None) -> tuple[bool, str]:
+                     protected_paths=None,
+                     checks: Optional[list[str]] = None) -> tuple[bool, str]:
     """Run pytest/jest/vitest/node_test locally (bwrap sandbox on Linux).
 
     A spec for a repository on this host is tested in a checkout of it
@@ -801,7 +816,8 @@ def _run_local_tests(spec_dir: Path, framework: str, timeout: int,
         return checkout.run_python_tests(
             spec_dir, repo, source, ref, protected_paths, timeout,
             lambda cmd, tree, limit, env: _run_confined(
-                cmd, tree, limit, what="tests", extra_env=env))
+                cmd, tree, limit, what="tests", extra_env=env),
+            then=_check_run(checks, source) if checks else None)
     with checkout.for_spec(spec_dir, repo, source, ref, protected_paths) as made:
         if made.tree is None:
             return False, made.header
@@ -811,6 +827,13 @@ def _run_local_tests(spec_dir: Path, framework: str, timeout: int,
             types = _type_callable(made.tree, made.sha, source)
         passed, output = _run_in(made.tree, framework, timeout, test_folders=folders,
                                  types=types)
+        if passed and checks:
+            # The tests are green, so what the repository's own checks say of
+            # this tree decides the run now.
+            ok, said = _check_run(checks, source)(made.tree, made.sha)
+            passed = ok
+            if said:
+                output = f"{output}\n{said}"
         return passed, made.readable(f"{made.header}\n{output}")
 
 
@@ -1754,7 +1777,8 @@ def run_tests(
         passed, output = _run_local_tests(spec_dir, framework, effective_timeout,
                                           repo=framework_opts.get("repo"),
                                           base_ref=framework_opts.get("base_ref"),
-                                          protected_paths=framework_opts.get("protected_paths"))
+                                          protected_paths=framework_opts.get("protected_paths"),
+                                          checks=framework_opts.get("checks"))
 
     logger.info("test result: %s (%d chars output)",
                 "PASS" if passed else "FAIL", len(output))
