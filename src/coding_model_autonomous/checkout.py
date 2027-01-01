@@ -108,6 +108,46 @@ def checked_out(source: str, sha: str, name: str) -> Iterator[Path]:
         yield tree
 
 
+def _move_packages(frm: Path, to: Path) -> bool:
+    """Move `node_modules` from one folder into another; True when it moved.
+
+    The base run reads the same installed packages the tests ran with, which is
+    the whole reason for moving them instead of installing a second time.
+    """
+    src, dst = frm / "node_modules", to / "node_modules"
+    if not src.is_dir():
+        return False
+    try:
+        os.replace(src, dst)
+    except OSError as exc:
+        # A different filesystem, or something in the way: the base run then
+        # reads no packages, which says nothing about the spec either way.
+        logger.warning("%s node_modules could not be moved: %s", CHECKOUT_MARKER, exc)
+        return False
+    return True
+
+
+@contextmanager
+def base_beside(tree: Path, source: str, sha: str, name: str) -> Iterator[Path]:
+    """*source* at *sha* in a folder of its own, without *tree*'s spec files.
+
+    A check that fails in *tree* is tried here once: a repository that already
+    refused that code is not the spec's doing. Git never runs in *tree*, which
+    the tests have written to.
+    """
+    packages = tree / "node_modules"
+    moved = packages.is_dir() and not packages.is_symlink()
+    with checked_out(source, sha, name) as base:
+        if moved:
+            moved = _move_packages(tree, base)
+        try:
+            yield base
+        finally:
+            # Back for whatever runs next in *tree*, however this went.
+            if moved:
+                _move_packages(base, tree)
+
+
 @dataclass
 class Written:
     """What of the spec's files went into the checkout."""
@@ -224,7 +264,7 @@ def failures(output: str) -> list[str]:
     return list(dict.fromkeys(m.group("id") for m in _FAILED_RE.finditer(output)))
 
 
-def _environment(tree: Path) -> dict[str, str]:
+def environment(tree: Path) -> dict[str, str]:
     """A package under `src/` and one beside it both import, installed or not."""
     roots = [tree / "src", tree] if (tree / "src").is_dir() else [tree]
     return {"PYTHONPATH": os.pathsep.join(map(str, roots))}
@@ -270,7 +310,7 @@ def base_result(source: str, sha: str, run: Run) -> BaseResult:
         known = _base_results.get((source, sha))
         if known is None:
             with checked_out(source, sha, "base") as tree:
-                env = _environment(tree)
+                env = environment(tree)
                 _, output = run(_suite(BaseResult(), []), tree, SUITE_TIMEOUT, env)
                 failed = failures(output)
                 tests = [f for f in failed if "::" in f]
@@ -289,7 +329,9 @@ def base_result(source: str, sha: str, run: Run) -> BaseResult:
 
 
 def run_python_tests(spec_dir: Path, repo: str, source: str, base_ref: Optional[str],
-                     protected_paths, timeout: int, run: Run) -> tuple[bool, str]:
+                     protected_paths, timeout: int, run: Run,
+                     then: Optional[Callable[[Path, str], tuple[bool, str]]] = None,
+                     ) -> tuple[bool, str]:
     """The spec's own tests and the repository's whole suite, in a checkout.
 
     The spec's tests run by themselves, one after the other and named as they
@@ -301,7 +343,7 @@ def run_python_tests(spec_dir: Path, repo: str, source: str, base_ref: Optional[
         if made.tree is None:
             return False, made.header
         base = base_result(source, made.sha, run)
-        tree, own, env = made.tree, made.written.tests, _environment(made.tree)
+        tree, own, env = made.tree, made.written.tests, environment(made.tree)
         parts = [made.header, *base.lines()]
 
         suite_ok, suite_ran = True, False
@@ -324,6 +366,14 @@ def run_python_tests(spec_dir: Path, repo: str, source: str, base_ref: Optional[
             parts += [f"{OWN_MARKER} {json.dumps(own)}", output]
         elif not suite_ran:
             parts.append("no tests ran: the spec wrote none and the repository has none")
+        if suite_ok and own_ok and then is not None:
+            # The repository's own checks are run once the tests are green. A
+            # red suite already sends the code back, and judging a tree nobody
+            # would deliver says nothing about the attempt.
+            ok, said = then(made.tree, made.sha)
+            if said:
+                parts.append(said)
+            return ok, made.readable("\n".join(parts))
         return suite_ok and own_ok, made.readable("\n".join(parts))
 
 

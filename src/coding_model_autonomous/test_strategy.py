@@ -15,6 +15,7 @@ import re
 import textwrap
 from typing import NamedTuple
 
+from coding_model_autonomous import repository_checks
 from coding_model_autonomous.context import change_surface
 from coding_model_autonomous.test_runner import SELF_REPO_NAME, unsafe_ref_reason
 
@@ -179,17 +180,23 @@ OPERATOR_STRATEGY_KEYS = ("repo", "protected_paths", "base_ref", "filter",
                            "default_actor_isolation",   # DEV-784
                            "device_destination",        # DEV-850
                            "compile_destination",       # DEV-846
-                           "required")                  # DEV-1052
+                           "required",                  # DEV-1052
+                           "checks")                    # DEV-1234
 
 
 def _add_what_the_plan_left_out(plan: dict, wanted: dict) -> None:
     """Two keys the spec did not declare and the plan may not decide alone.
 
     ``repo``: a plan that names this repository as its output location and not
-    in its test strategy got a sandbox without the repository's own packages,
-    so every attempt failed at `import coding_model_autonomous` (spec_fb0facb8,
+    in its test strategy got a sandbox without the repository's own packages, so
+    every attempt failed at `import coding_model_autonomous` (spec_fb0facb8,
     DEV-1130). Only this repository is filled in: another output location is
-    free text ("new project").
+    free text ("new project"). ``required``: only the spec waives its tests
+    (DEV-1052).
+
+    ``checks`` is the other way round: one only the planner invented may name a
+    script or a binary that exists on no host, and it would then fail every
+    attempt of a spec that never asked for it.
 
     ``required``: only the spec waives its tests (DEV-1052).
     """
@@ -200,6 +207,8 @@ def _add_what_the_plan_left_out(plan: dict, wanted: dict) -> None:
         wanted["repo"] = repo
     if "required" not in wanted and strategy.get("required", True) is not True:
         wanted["required"] = True
+    if "checks" not in wanted and strategy.get("checks"):
+        wanted["checks"] = None
 
 
 def overlay_operator_test_strategy(yaml_text: str, spec_md: str,
@@ -318,6 +327,15 @@ def validate_test_strategy(yaml_text: str, spec_md: str) -> list[str]:
                 f"`base_ref` is not a usable git revision: {ref_err}. Name a "
                 f"branch, tag or commit sha.")
     framework = str(strategy.get("framework") or "").strip()
+    for key in FRAMEWORK_REQUIRED_KEYS.get(framework, ()):
+        if not strategy.get(key):
+            reported.add(key)
+    problems.extend(repository_checks.problems(strategy.get("checks")))
+    if strategy.get("checks") and framework in FRAMEWORK_REQUIRED_KEYS:
+        problems.append(
+            f"`checks` cannot run beside `framework: {framework}`: those tests "
+            "run on the Mac, while a check runs on this host. Name the checks "
+            "of the repository on this host, or none.")
     for key in FRAMEWORK_REQUIRED_KEYS.get(framework, ()):
         if not strategy.get(key):
             reported.add(key)
