@@ -15,7 +15,7 @@ import uuid
 from collections import OrderedDict
 from pathlib import Path
 from threading import Lock, Thread
-from typing import Any, Dict, Iterator, List, Optional
+from typing import Any, Dict, Iterator, List, NoReturn, Optional
 
 import requests as http_requests
 from requests.adapters import HTTPAdapter
@@ -23,6 +23,7 @@ from fastapi import HTTPException
 
 from coding_model_server import amdgpu
 from coding_model_server import nvml as gpu_nvml
+from coding_model_server.card_queue import CardQueue
 from coding_model_server.config import Config
 
 
@@ -198,6 +199,7 @@ class LlamaServerManager:
         #   acquisitions in the other order.
         self.lock = Lock()
         self._swap_lock = Lock()
+        self._queue = CardQueue()   # read and written under _swap_lock
         self._state = _STATE_IDLE
         self.process: Optional[subprocess.Popen] = None
         self.current_model_path: Optional[str] = None
@@ -1113,6 +1115,10 @@ class LlamaServerManager:
                     and self.current_runtime_signature == signature
                 )
                 if already_correct:
+                    # Requests for the loaded model could follow each other for
+                    # as long as there are any, while another model waits.
+                    if ahead := self._queue.ahead_of_the_loaded(signature):
+                        self._turn_away(signature, agent_id, f"{ahead} has waited longer for the card")
                     self.last_request_time = time.time()
                     if agent_id is not None:
                         self.current_agent_id = agent_id
@@ -1128,38 +1134,43 @@ class LlamaServerManager:
                     and self.current_model_path == model_config.get('path')
                 )
 
+            # Refuse to swap out a LIVE child while another request is in
+            # flight against it. _shutdown_unlocked() SIGTERMs the shared
+            # child, which would drop that request's stream mid-token. The
+            # idle watchdog already skips its kill while _active_requests > 0
+            # (see _idle_watchdog); this mirrors that guard on the swap path,
+            # surfacing a retryable busy signal the caller turns into a
+            # 503 + Retry-After rather than a blocking wait (which would pin
+            # _swap_lock for another agent's full generation).
+            #
+            # Gated on child_alive so it never blocks the two paths that
+            # legitimately swap with a request "active":
+            #   * the caller's own request is only counted AFTER this guard
+            #     passes (the reserve_slot increment below) — so this sees
+            #     only *other* requests: earlier reservations and in-flight
+            #     proxies.
+            #   * crash recovery (_post_with_recovery) reaches here only with
+            #     a dead child, so child_alive is False and there is no live
+            #     stream left to protect.
+            if child_alive and self.has_active_requests():
+                # DEV-582: distinguish a real in-flight request from a
+                # LEAKED reservation. A live request always has a proxy_*
+                # executing behind it; an abandoned one (its spec was
+                # cancelled, the route's release hook never ran) has none,
+                # and nothing else ever clears the count — the swap guard
+                # then defers every subsequent swap forever and the whole
+                # pipeline stalls until the server is restarted.
+                if not self._reap_orphaned_slots(agent_id):
+                    self._turn_away(signature, agent_id,
+                                    "another request is in flight against the current model")
+            # The card is free, and this request may not be the one that
+            # has waited longest for it. A dead child with a request behind
+            # it is a crash being recovered: that request had its turn.
+            if child_alive or not self.has_active_requests():
+                if ahead := self._queue.ahead_for_a_swap(signature):
+                    self._turn_away(signature, agent_id, f"{ahead} has waited longer for the card")
+
             if need_swap:
-                # Refuse to swap out a LIVE child while another request is in
-                # flight against it. _shutdown_unlocked() SIGTERMs the shared
-                # child, which would drop that request's stream mid-token. The
-                # idle watchdog already skips its kill while _active_requests > 0
-                # (see _idle_watchdog); this mirrors that guard on the swap path,
-                # surfacing a retryable busy signal the caller turns into a
-                # 503 + Retry-After rather than a blocking wait (which would pin
-                # _swap_lock for another agent's full generation).
-                #
-                # Gated on child_alive so it never blocks the two paths that
-                # legitimately swap with a request "active":
-                #   * the caller's own request is only counted AFTER this guard
-                #     passes (the reserve_slot increment below) — so this sees
-                #     only *other* requests: earlier reservations and in-flight
-                #     proxies.
-                #   * crash recovery (_post_with_recovery) reaches here only with
-                #     a dead child, so child_alive is False and there is no live
-                #     stream left to protect.
-                if child_alive and self.has_active_requests():
-                    # DEV-582: distinguish a real in-flight request from a
-                    # LEAKED reservation. A live request always has a proxy_*
-                    # executing behind it; an abandoned one (its spec was
-                    # cancelled, the route's release hook never ran) has none,
-                    # and nothing else ever clears the count — the swap guard
-                    # then defers every subsequent swap forever and the whole
-                    # pipeline stalls until the server is restarted.
-                    if not self._reap_orphaned_slots(agent_id):
-                        raise ModelBusyError(
-                            f"model swap for {agent_id or '?'} deferred: another "
-                            f"request is in flight against the current model — retry shortly"
-                        )
                 # Runtime drift — even if the GGUF file is the same, n_ctx
                 # / sampler bias / server flags can differ between agents
                 # that share a path. Shut down and reload to honor the new
@@ -1188,6 +1199,7 @@ class LlamaServerManager:
 
             try:
                 self.start(model_config)
+                self._queue.loaded(signature)
                 # If a prior run of this exact runtime parked its KV, reload
                 # it now (DEV-408) — the next request with a matching prefix
                 # then skips its prefill entirely.
@@ -1244,6 +1256,11 @@ class LlamaServerManager:
             if reserve_slot:
                 with self.lock:
                     self._active_requests += 1
+
+    def _turn_away(self, signature, agent_id: Optional[str], why: str) -> NoReturn:
+        """Refuse for now, and remember that somebody waits. Holds ``_swap_lock``."""
+        self._queue.turned_away(signature, agent_id)
+        raise ModelBusyError(f"model swap for {agent_id or '?'} deferred: {why} — retry shortly")
 
     def _reap_orphaned_slots(self, agent_id: "str | None") -> bool:
         """Clear ``_active_requests`` when it is leaked, not busy (DEV-582).
@@ -1362,6 +1379,7 @@ class LlamaServerManager:
                 'pid': pid,
                 'idle_timeout_s': self.IDLE_TIMEOUT,
                 'active_requests': active_requests,
+                'waiting': self._queue.waiting(),
                 'last_request_seconds_ago': None,
                 'uptime_seconds': None,
                 'config': None,
@@ -1389,6 +1407,7 @@ class LlamaServerManager:
             'pid': pid,
             'idle_timeout_s': self.IDLE_TIMEOUT,
             'active_requests': active_requests,
+            'waiting': self._queue.waiting(),
             'last_request_seconds_ago': (
                 int(now - last_request_time) if last_request_time else None
             ),
