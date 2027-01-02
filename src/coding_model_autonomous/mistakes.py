@@ -50,6 +50,8 @@ _ARITHMETIC = {"+": "-", "-": "+", "*": "/", "/": "*", "+=": "-=", "-=": "+="}
 _TELLING = re.compile(r"^\s*(?:self\.)?_?(?:log|logger|logging|console|print|warnings)\b")
 _DECLARES_TYPE = re.compile(r"^\s*(?:export\s+)?(?:declare\s+)?(?:type|interface)\s+\w+")
 _RETURN = re.compile(r"^(\s*)return\b[ \t]*(.+?)(;?)[ \t]*$")
+# What `return {};` gives back as well, so putting it there changes nothing.
+_C_ZERO = re.compile(r"\{\}|0[uUlL]*|0?\.0+f?|0\.f?|false|nullptr|\"\"|std::nullopt")
 _CALL = re.compile(r"^(\s*)(?!return\b|throw\b|await\s+import\b|raise\b|delete\b|using\b|else\b|new\b)"
                    r"(?:await\s+)?[A-Za-z_$][\w$.\[\]>-]*(?:::\w+)*\(.*\);$")
 _PY_CALL = re.compile(r"^(\s*)(?!return\b|raise\b|yield\b|assert\b|del\b|super\b)(?:await\s+)?"
@@ -154,7 +156,9 @@ def _whole_line(language: str, line: str) -> Optional[str]:
         return None
     nothing = {"python": "None", "script": "undefined", "c": "{}"}[language]
     given = _RETURN.match(line)
-    if given and (language == "python" or given[3]) and given[2].strip() not in ("None", "null", "undefined", "{}", nothing):
+    same = given and (given[2].strip() in ("None", "null", "undefined", nothing)
+                      or language == "c" and _C_ZERO.fullmatch(given[2].strip()))
+    if given and not same and (language == "python" or given[3]):
         if not (language == "python" and given[2].rstrip().endswith(("\\", ","))):
             return f"{given[1]}return {nothing}{given[3]}"
     call = (_PY_CALL if language == "python" else _CALL).match(line)
