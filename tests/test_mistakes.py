@@ -54,6 +54,12 @@ def test_c_and_cpp(line, after):
     assert _made("src/a.cpp", f"void g() {{\n  {line}\n") == ([(2, after)] if after else [])
 
 
+@pytest.mark.parametrize("value", ["0.0", "0.f", ".0f", "false", "nullptr", '""', "std::nullopt"])
+def test_a_cpp_return_of_nothing_is_not_replaced_by_nothing(value):
+    """`return {};` is the same value, so no test could notice it (DEV-1256)."""
+    assert all("return {};" not in m.after for m in mistakes("a.cpp", f"double f() {{\n    return {value};\n}}\n"))
+
+
 def test_one_mistake_to_a_line_and_the_most_telling_one():
     assert _made("a.py", "if a == 1 and b + 2 > 3:\n    pass\n") == [(1, "if a != 1 and b + 2 > 3:")]
 
