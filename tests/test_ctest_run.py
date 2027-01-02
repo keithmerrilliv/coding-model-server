@@ -146,6 +146,22 @@ def test_each_failed_test_says_how_it_ended_and_what_it_printed():
 - waits: Timeout"""
 
 
+def test_from_ten_tests_on_ctest_pads_its_lines():
+    said = explain("""\
+      Start  1: adds
+ 1/10 Test  #1: adds .............................***Failed    0.00 sec
+1 + 2 is not 3
+
+      Start  2: doubles
+ 2/10 Test  #2: doubles ..........................   Passed    0.00 sec
+      Start 10: waits
+10/10 Test #10: waits ............................***Timeout  60.01 sec
+
+80% tests passed, 2 tests failed out of 10
+""")
+    assert said == "[failed tests] 2 of 10\n- adds: Failed\n  1 + 2 is not 3\n- waits: Timeout"
+
+
 def test_a_long_test_output_is_cut():
     said = explain(RED.replace("  it is 4\n", "x" * 5000 + "\n"))
     assert "x ...\n- reads the file" in said

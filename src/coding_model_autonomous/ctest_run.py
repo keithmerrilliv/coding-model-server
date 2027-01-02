@@ -88,9 +88,10 @@ _CMAKE_AT_RE = re.compile(
     r"^CMake Error at (?P<path>\S+):(?P<line>\d+)\s*(?:\([^()]*\)\s*)?:\s*(?P<text>.*)$")
 _CMAKE_BARE_RE = re.compile(r"^CMake Error:\s*(?P<text>.*)$")
 
+# ctest pads the numbers once there are ten tests: " 1/10 Test  #1: adds".
 _RESULT_RE = re.compile(
-    r"^\d+/\d+ Test #\d+: (?P<name>.*?)(?P<rest>\*+.*| {3}Passed.*)$")
-_START_RE = re.compile(r"^\s+Start \d+:")
+    r"^ *\d+/\d+ Test +#\d+: (?P<name>.*?)(?P<rest>\*+.*| {3}Passed.*)$")
+_START_RE = re.compile(r"^\s+Start +\d+:")
 _DURATION_RE = re.compile(r"\s+\d+(?:\.\d+)? sec$")
 
 
