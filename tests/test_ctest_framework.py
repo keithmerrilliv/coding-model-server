@@ -57,6 +57,32 @@ def test_a_failed_test_is_no_build_failure_and_says_what_it_printed(tmp_path):
 
 
 @needs_sandbox
+def test_an_error_of_the_optimised_build_alone_is_a_build_failure(tmp_path):
+    source = "#ifdef __OPTIMIZE__\nint unused(int a) { return b; }\n#endif\n" + _source("a + b")
+    _write(tmp_path, {"CMakeLists.txt": LISTS, "tests/adds.cpp": TEST, "src/probe.cpp": source})
+    passed, output = test_runner.run_tests(tmp_path, framework="ctest")
+    assert not passed
+    reason = diagnostics.detect_build_failure(output, "ctest", passed)
+    assert reason is not None and "src/probe.cpp:2:28: error: " in reason
+    # No test ran, so nothing in the output may count as a test run.
+    assert diagnostics.summarize_test_output(output).verdict is None
+    assert not diagnostics.observed_a_test_run(output, "ctest")
+
+
+@needs_sandbox
+def test_a_test_that_fails_only_with_optimisation_is_counted_and_says_so(tmp_path):
+    source = "#ifdef __OPTIMIZE__\n" + _source("a - b") + "#else\n" + _source("a + b") + "#endif\n"
+    _write(tmp_path, {"CMakeLists.txt": LISTS, "tests/adds.cpp": TEST, "src/probe.cpp": source})
+    passed, output = test_runner.run_tests(tmp_path, framework="ctest")
+    assert not passed
+    assert diagnostics.detect_build_failure(output, "ctest", passed) is None
+    summary = diagnostics.summarize_test_output(output)
+    assert (summary.verdict, summary.n_passed, summary.n_failed) == ("TEST RUN FAILED", 0, 1)
+    assert reviewer_stage._extract_actionable_test_output(output, "ctest") == (
+        "[failed tests] 1 of 1, only when built with optimisation (Release)\n- adds: Failed\n  1 + 2 is not 3")
+
+
+@needs_sandbox
 def test_the_specs_files_are_built_in_a_checkout_of_their_repository(tmp_path, monkeypatch):
     """The spec brings one file; the rest is the repository's."""
     repository, spec = tmp_path / "repository", tmp_path / "spec_1"
@@ -88,7 +114,8 @@ def test_what_counts_as_a_build_failure(output, reason):
     assert diagnostics.detect_build_failure(output, "ctest", False) == reason
 
 
-@pytest.mark.parametrize("said", [ctest_run.NOT_CONFIGURED, ctest_run.NOT_BUILT, ctest_run.NO_TESTS])
+@pytest.mark.parametrize("said", [ctest_run.NOT_CONFIGURED, ctest_run.NOT_BUILT,
+                                  ctest_run.NOT_BUILT_OPTIMISED, ctest_run.NO_TESTS])
 def test_what_the_run_says_is_what_the_verdict_reads(said):
     """diagnostics imports nothing of the project, so it has these words a second time."""
     assert diagnostics.detect_build_failure(said, "ctest", False) == said

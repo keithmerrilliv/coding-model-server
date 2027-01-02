@@ -380,7 +380,8 @@ this host is tested with its own files only.
   before is not counted, and a compiler that cannot finish fails nobody.
 * **`node_test`:** the spec's tests and those in the same folders.
 * **`ctest`:** the whole C++ project, built with CMake (a `CMakeLists.txt` at its
-  root) and tested with CTest. It is built from nothing in the sandbox's own
+  root) and tested with CTest, once as Debug and once as Release: the report says
+  when only the optimised build fails. It is built from nothing in the sandbox's own
   `/tmp`, offline, so a test library has to be in the repository. A run that
   does not build goes back to the model as a build failure, with the errors of
   cmake, the compiler and the linker; a project that registers no test does so
