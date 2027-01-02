@@ -250,7 +250,7 @@ def archived_fetch(context_json: Path):
                for o in data.get("omitted") or []}
     state = data.get("ref_state") or {}
 
-    def fetch(repo, paths, base_ref="HEAD", timeout=30, ref_state=None):
+    def fetch(repo, paths, base_ref="HEAD", timeout=30, ref_state=None, **_):
         files = [(p, served[p]) for p in paths if p in served]
         problems = [f"{p}: {omitted.get(p, 'not found in the archive')}"
                     for p in paths if p not in served]
