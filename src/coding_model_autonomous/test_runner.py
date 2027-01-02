@@ -25,7 +25,9 @@ from functools import partial
 from pathlib import Path
 from typing import Callable, Collection, Optional
 
-from . import checkout, ctest_run, languages, mac_pool, repository_checks, seccomp_filter, type_check
+from . import (
+    checkout, ctest_run, languages, mac_pool, repository_checks, seccomp_filter, test_strength, type_check,
+)
 from .runner_pool import NO_ANSWER, Choice, Runner
 from .workspace import (
     CONTAINED_DIR,
@@ -843,6 +845,25 @@ def _run_local_tests(spec_dir: Path, framework: str, timeout: int,
             if said:
                 output = f"{output}\n{said}"
         return passed, made.readable(f"{made.header}\n{output}")
+
+
+def try_to_break(spec_dir: Path, framework: str, seconds: float, *, repo: Optional[str] = None,
+                 base_ref: Optional[str] = None, protected_paths=None, given: Collection[str] = (),
+                 ) -> str:
+    """What the attempt's tests notice when its code is broken on purpose, as
+    lines for the run's output (test_strength.measure). "" for a framework
+    whose tests do not run on this host."""
+    framework = _FRAMEWORK_ALIASES.get(framework, framework)
+    if framework not in LOCAL_FRAMEWORKS:
+        return ""
+    source = repository_source(repo) if repo else None
+    if repo and source is None:
+        return ""
+    ref = pinned_base_ref(spec_dir, repo, base_ref or "HEAD", source="delivery") if repo else None
+    return test_strength.measure(
+        spec_dir, framework, source, ref or base_ref,
+        lambda cmd, tree, limit, env: _run_confined(cmd, tree, limit, what="tests", extra_env=env or None),
+        _provision_node_modules, seconds, protected_paths, given)
 
 
 def _run_in(root: Path, framework: str, timeout: int,

@@ -117,6 +117,9 @@ def architect_max_tokens(is_retry: bool) -> int:
 # that were already there. Diffs are added in file order until this many
 # characters are used; a file past it gets its line counts only.
 REVIEWER_DIFF_MAX_CHARS = int(os.getenv("AUTONOMOUS_REVIEWER_DIFF_MAX_CHARS", "24000"))
+# Once an attempt's tests are green, its code is broken on purpose for so many
+# seconds, to see whether the tests notice (test_strength.py). 0 switches it off.
+BREAK_CODE_SECONDS = float(os.getenv("AUTONOMOUS_BREAK_CODE_SECONDS", "60"))
 IMPLEMENTER_MAX_TOKENS = int(os.getenv("AUTONOMOUS_IMPLEMENTER_MAX_TOKENS", "16000"))
 REVIEWER_MAX_TOKENS = int(os.getenv("AUTONOMOUS_REVIEWER_MAX_TOKENS", "16000"))
 

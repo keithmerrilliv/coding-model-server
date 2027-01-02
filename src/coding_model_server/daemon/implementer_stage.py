@@ -18,7 +18,7 @@ from coding_model_autonomous import (
 )
 from coding_model_autonomous.models import Spec
 from coding_model_autonomous import (
-    apply_edits, checkout, citations, languages, repository_checks, settings,
+    apply_edits, checkout, citations, languages, repository_checks, settings, test_strength,
 )
 from coding_model_autonomous.retry_policy import (
     _clean_spec_dir_for_retry,
@@ -597,7 +597,8 @@ def _run_implementer(db: Database, spec: Spec, task, spec_dir) -> None:  # noqa:
             f"Spec ID: `{spec.id}`\n"
             f"Retry: {task.retry_count}\n"
             f"{reviewer_stage._build_check_line(build_passed, build_output, build_framework)}"
-            f"{reviewer_stage._test_delta_line(spec_dir, result.files, build_framework, spec_md)}\n"
+            f"{reviewer_stage._test_delta_line(spec_dir, result.files, build_framework, spec_md)}"
+            f"{test_strength.gate_lines(build_output)}\n"
             f"The implementer produced the following files:\n\n{file_list}\n"
             f"{cut_off_block}{protected_block}{tolerant_block}{ledger_block}{build_excerpt}\n"
             f"Approve to proceed to testing, or reject with notes.\n"
@@ -622,6 +623,9 @@ def _build_failure_feedback(build_output: str, build_reason: str,
     bare `error: SwiftCompile … failed` line for the same reason.
     """
     clean = _diagnostics.ANSI_SGR_RE.sub("", build_output or "")
+    weak_tests = test_strength.feedback(clean)
+    if weak_tests is not None:
+        return weak_tests
     check_note = repository_checks.feedback(clean)
     if check_note is not None:
         # A check of the repository is not a compiler saying anything, so the

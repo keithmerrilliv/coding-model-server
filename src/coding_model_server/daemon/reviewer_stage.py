@@ -42,7 +42,7 @@ from coding_model_server.daemon import reviewer_tests
 from coding_model_autonomous.workspace import (
     ArtifactLedger,
 )
-from coding_model_autonomous import ctest_run, languages
+from coding_model_autonomous import can_fail, ctest_run, languages
 from coding_model_autonomous import outcome as _outcome
 from coding_model_autonomous import diagnostics as _diagnostics
 from coding_model_autonomous import context as _context
@@ -698,11 +698,17 @@ def _run_reviewer(db: Database, spec: Spec, task, spec_dir) -> None:
         stale_note=(ref_state.get("note") or "the clone was not its remote")
         if ref_state.get("in_sync") is False else "")
 
+    # Of the build check that let this attempt through, the last one written.
+    check_output = spec_dir / "build_check_output.txt"
+    missed_mistakes = (can_fail.not_noticed(check_output.read_text(errors="replace"))
+                       if check_output.is_file() else [])
+
     def _reviewer_prompt(files, omitted=None):
         return build_reviewer_message(spec_md, design_md, files,
                                       test_framework=framework,
                                       omitted_code=omitted,
-                                      change_summary=change_summary)
+                                      change_summary=change_summary,
+                                      missed_mistakes=missed_mistakes)
 
     # DEV-633: the reviewer's implementation section had no budget of any kind,
     # and it is the section that GROWS — artifacts accumulate across retries.

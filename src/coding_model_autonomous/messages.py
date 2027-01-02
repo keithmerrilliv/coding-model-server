@@ -1345,7 +1345,22 @@ def _files_with_tests(code_files: list[tuple[str, str]]) -> list[str]:
             if TEST_PATH_RE.search(p) and tests_in(p, content)]
 
 
-def _reviewer_task(written_tests: list[str]) -> str:
+def _missed_mistakes_section(missed: list[str]) -> str:
+    """What the pipeline found out about the attempt's tests (DEV-1256)."""
+    if not missed:
+        return ""
+    return (
+        "\n## Mistakes no test noticed\n\n"
+        "The pipeline put small mistakes into this code, one at a time, and ran the "
+        "attempt's tests after each. With these, every test still passed:\n\n"
+        + "\n".join(f"- {m}" for m in missed)
+        + "\n\nFor each one that breaks something the specification asks for, write a test "
+        "that fails with the mistake and passes with the code as it is. Leave out those "
+        "that change nothing anybody could see. This list alone is NOT grounds for a "
+        "FAIL verdict.\n")
+
+
+def _reviewer_task(written_tests: list[str], missed_mistakes: bool = False) -> str:
     """What the reviewer is asked for, last in its prompt.
 
     Asked for test files whether or not the attempt had them, it typed the
@@ -1365,7 +1380,9 @@ def _reviewer_task(written_tests: list[str]) -> str:
         "first\" in your instructions. If one of these tests is wrong or "
         "proves nothing, report it as an issue.\n\n"
         "Your task: review the implementation, and check that these tests "
-        "exercise every acceptance criterion. If one is not exercised, add a "
+        "exercise every acceptance criterion"
+        + (" and notice the mistakes listed above that matter" if missed_mistakes else "")
+        + ". If one is not exercised, add a "
         "<<<FILE: ...>>>…<<<END_FILE>>> block for a NEW test file beside them, "
         "under a new name, holding only the missing tests. If every one is, "
         "write no test file and put \"No new test files\" under Test Files "
@@ -1382,6 +1399,7 @@ def build_reviewer_message(
     rejection_notes: Optional[str] = None,
     omitted_code: Optional[list[str]] = None,
     change_summary: str = "",
+    missed_mistakes: Optional[list[str]] = None,
 ) -> list[dict[str, str]]:
     file_sections = []
     for path, content in code_files:
@@ -1458,10 +1476,11 @@ def build_reviewer_message(
             + any_section
             + render_import_root([p for p, _ in code_files])
             + tautology_section
+            + _missed_mistakes_section(missed_mistakes or [])
             + retry_block
             + f"\n\n---\n\n"
             f"Test framework: {test_framework}\n\n"
-            + _reviewer_task(_files_with_tests(code_files))
+            + _reviewer_task(_files_with_tests(code_files), bool(missed_mistakes))
         )},
     ]
 
