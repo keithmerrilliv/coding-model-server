@@ -366,7 +366,7 @@ def validate_test_strategy(yaml_text: str, spec_md: str) -> list[str]:
             "for this plan (DEV-630)", surface.rows)
     if (not strategy.get("repo")
             and not any("`repo`" in p for p in problems)
-            and surface.any):
+            and surface.may_modify):
         problems.append(
             "the spec declares modifications to existing files but the plan's "
             "`test_strategy` has no `repo` key naming the repository to read "

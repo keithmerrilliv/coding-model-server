@@ -20,6 +20,8 @@ PROSE = "# Spec\n\nJust prose. No table.\n"
 KEYWORD = "| Path | Action |\n|---|---|\n| `src/a.py` | modify — add x |\n| `tests/t.py` | new |\n"
 # DEV-621's run-19 shape: backticked paths, descriptive second column → path tier
 RUN19 = "| Path | What changes |\n|---|---|\n| `src/a.py` | the guard |\n"
+# a project that starts from nothing
+ALL_NEW = "| Path | Action |\n|---|---|\n| `CMakeLists.txt` | new, given below |\n| `src/a.cpp` | **New** |\n"
 # a table neither tier can read: no backticks, so no path row either
 UNREAD = "| File | Description |\n|---|---|\n| src/a.py | Adds the widget |\n| tests/t.py | Covers it |\n"
 HEADER_ONLY = "| Path | Action |\n|---|---|\n"
@@ -55,8 +57,13 @@ class TestKind:
     def test_separator_rows_are_not_rows(self):
         assert change_surface("|---|---|\n|:--|--:|\n").rows == 0
 
+    def test_only_a_table_of_new_files_rules_out_that_one_exists(self):
+        cs = change_surface(ALL_NEW)
+        assert cs.kind == "recognised" and cs.any and not cs.may_modify
+        assert [change_surface(md).may_modify for md in (PROSE, KEYWORD, RUN19, UNREAD)] == [False, True, True, False]
+
     def test_any_matches_the_pre_dev630_truthiness(self):
-        for md in (PROSE, KEYWORD, RUN19, UNREAD):
+        for md in (PROSE, KEYWORD, RUN19, UNREAD, ALL_NEW):
             cs = change_surface(md)
             assert cs.any == bool(_context.declared_modifications(md)
                                   or context.change_surface_path_rows(md))
@@ -81,6 +88,14 @@ class TestGuardsArmByName:
             problems = ts.validate_test_strategy(self.NO_REPO, RUN19)
         assert any("no `repo` key" in p for p in problems)   # unchanged behaviour
         assert not any("NOT armed" in r.message for r in caplog.records)
+
+    def test_a_project_of_new_files_needs_no_repository(self):
+        assert ts.validate_test_strategy("test_strategy:\n  framework: ctest\n", ALL_NEW) == []
+
+    def test_one_row_that_does_not_say_new_is_enough_to_ask_for_one(self):
+        for row in ("| `src/b.cpp` | modify |\n", "| `src/b.cpp` | newer defaults |\n", "| `src/b.cpp` |  |\n"):
+            problems = ts.validate_test_strategy(self.NO_REPO, ALL_NEW + row)
+            assert any("no `repo` key" in p for p in problems), row
 
     def test_no_table_is_quiet(self, caplog):
         with caplog.at_level(logging.WARNING, logger="orchestrator"):
