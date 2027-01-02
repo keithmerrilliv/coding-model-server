@@ -11,9 +11,14 @@ shell commands, edits files and searches codebases locally.
 
 It is built around the assumption that **the agents will be wrong**, and that
 the interesting engineering is in what catches them: compiling before a human is
-asked to review, routing a recurring diagnostic back to whoever actually caused
-it, rolling back a "repair" that made the build worse, and refusing to tell a
-model its code failed to compile when it did not.
+asked to review, breaking the code on purpose to see whether its tests can fail
+at all, routing a recurring diagnostic back to whoever actually caused it,
+rolling back a "repair" that made the build worse, and refusing to tell a model
+its code failed to compile when it did not.
+
+It writes Python, JavaScript and TypeScript, and C++, tested on the server in a
+real checkout of the repository, and Swift and Objective-C, tested on one or
+more Macs.
 
 **Two things are not in this repository and you must supply them before
 anything runs:** a llama.cpp `llama-server` build (`tools/`, see
@@ -69,7 +74,8 @@ way, by the thing being fixed.
   position in it confounds its rate ([DEV-530](https://keith-merrill4.atlassian.net/browse/DEV-530)).
   Every dispatch now records what preceded it; the comparison itself is not run.
 - **Delivery lands a branch, not a merge.** A human reviews and merges, always.
-- **The Mac runner is a single point of truth that can lag.** A run once built a
+- **A Mac runner can lag.** There may be several since v0.9.0, and a run goes to
+  the first free one that fits. A run once built a
   whole feature slice on a clone two slices behind origin, and every stage
   reported success ([DEV-701](https://keith-merrill4.atlassian.net/browse/DEV-701)).
   A read now reports which commit served it, `/v1/version` reports the code the
@@ -116,7 +122,7 @@ file edits on the operator's own machine, under the operator's permission mode.
 **Single backend**: Every agent runs on a `llama-server` subprocess, almost
 all with expert offload (`--cpu-moe` / `--n-cpu-moe`) — attention sublayers on
 GPU, MoE expert weights on CPU, so `ngl` can push nearly all attention layers
-onto a 16 GB card. The old in-process `llama_cpp` backend was retired in April
+onto a 16 GB card. On a 32 GB card most models fit whole. The old in-process `llama_cpp` backend was retired in April
 2026; there is no backend switch left to make. `routes/chat.py` routes solely
 through `LlamaServerManager` (`llama_server.py`).
 
@@ -136,12 +142,13 @@ will not start without them.
 
 | | |
 |---|---|
-| **OS / hardware** | Linux with an NVIDIA GPU for the server. The client runs on macOS or Linux. |
+| **OS / hardware** | Linux with one GPU for the server: NVIDIA through CUDA, or AMD through Vulkan. The reference server has run on a Radeon AI PRO R9700 (32 GB) since 2026-12-30 and on an RTX 5080 (16 GB) before. The client runs on macOS or Linux. |
 | **Python** | 3.10 or newer; 3.12 is what CI and mypy run against |
-| **CUDA** | **13.2**, what the reference build runs. 13.4 matched it on prefill and VRAM but changed the inference numerics and cost ~9% on decode ([DEV-745](https://keith-merrill4.atlassian.net/browse/DEV-745)); measurements do not transfer across a toolkit change. |
+| **CUDA** (NVIDIA only) | **13.2**, what the reference build ran. 13.4 matched it on prefill and VRAM but changed the inference numerics and cost ~9% on decode ([DEV-745](https://keith-merrill4.atlassian.net/browse/DEV-745)); measurements do not transfer across a toolkit change. |
 | **`tools/llama-server`** | **You must supply this.** A llama.cpp build plus its shared libraries. It is the only inference backend, it is not in this repo, and `setup.sh` does not fetch it. `docs/TUTORIAL.md` §5.3 says where to download one or how to build it. |
 | **Model weights** | **You must supply these.** No GGUF ships here. `.env.example` lists the model slots; every one is optional, so start with a single small model and add more later. |
-| **VRAM** | Whatever you have. Most agents run with expert offload (`--cpu-moe`), keeping attention on the GPU and MoE experts on CPU, so a 16 GB card runs models far larger than it could hold. |
+| **VRAM** | Whatever you have. Most agents run with expert offload (`--cpu-moe`), keeping attention on the GPU and MoE experts on CPU, so a 16 GB card runs models far larger than it could hold. `MODEL_CARD=r9700` picks the settings measured on that card. |
+| **C++ specs** | `cmake`, `make` and a C++ compiler, only for projects tested with `framework: ctest`. |
 
 ```bash
 git clone https://github.com/keithmerrilliv/coding-model-server.git
@@ -224,7 +231,14 @@ Each agent maps to a model configuration and system prompt, both defined in
 `src/coding_model_server/roster.py` (read as `Config.AGENTS`). Switch with
 `/agent <name>` or `@agent_name message`.
 
-Decode tok/s measured end-to-end on an RTX 5080, 2026-07-14 (see
+**On the R9700, which the reference server runs on**, with Vulkan and the
+publishers' draft models where there are some: `implementer` writes 103 tokens a
+second on real pipeline prompts, `glimmer_implementer` and `glimmer_reviewer` 85
+([DEV-1214](https://keith-merrill4.atlassian.net/browse/DEV-1214), 2026-12-31),
+`qwen38_architect` 65, and `deep_reviewer`, which does not fit the card, 16.
+
+**The table is for the RTX 5080:** decode tok/s measured end-to-end, 2026-07-14
+where a row names no other date (see
 [TUTORIAL.md](docs/TUTORIAL.md#stage-5-prefill-gpu--cpu)
 for method, prefill figures, and the caveat about raw-vs-proxy numbers).
 
