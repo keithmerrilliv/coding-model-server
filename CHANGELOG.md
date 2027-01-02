@@ -1,8 +1,8 @@
 # Changelog
 
-## v0.8.1 — unreleased
+## v0.9.0 — unreleased
 
-<!-- readme: **Known bugs, and a harder golden set.** What a plan may not decide alone, file text that stays data in a prompt, and a golden set built from the last month's runs -->
+<!-- readme: **Green means green.** Tests run in a real checkout of the repository, TypeScript and the repository's own checks have their say before anybody reviews, C++ is built and tested twice, and a failed Xcode test says why. Muse Glimmer 1.5 reviews and writes retries, and the models run on an AMD card -->
 
 ### Shipped
 
