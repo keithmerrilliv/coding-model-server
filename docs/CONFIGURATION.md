@@ -311,7 +311,7 @@ The planner emits a `test_strategy` map that the daemon forwards to
 
 | Key | Required? | Description |
 |---|---|---|
-| `framework` | yes | `pytest` \| `node_test` \| `jest` \| `vitest` \| `swift_test` \| `xcodebuild_test` |
+| `framework` | yes | `pytest` \| `node_test` \| `jest` \| `vitest` \| `ctest` \| `swift_test` \| `xcodebuild_test` |
 | `required` | optional, default `true` | Whether a failing test blocks the review gate |
 | `repo` | swift / xcode only | Symbolic repo name from `repos.yml` |
 | `base_ref` | optional, default `HEAD` | Git ref to create the worktree from |
@@ -379,6 +379,12 @@ this host is tested with its own files only.
   failure, and goes back to the model before any gate; one the repository had
   before is not counted, and a compiler that cannot finish fails nobody.
 * **`node_test`:** the spec's tests and those in the same folders.
+* **`ctest`:** the whole C++ project, built with CMake (a `CMakeLists.txt` at its
+  root) and tested with CTest. It is built from nothing in the sandbox's own
+  `/tmp`, offline, so a test library has to be in the repository. A run that
+  does not build goes back to the model as a build failure, with the errors of
+  cmake, the compiler and the linker; a project that registers no test does so
+  too. What is counted is test programs, not the checks inside them.
 
 ### JS dependency provisioning
 

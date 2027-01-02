@@ -86,7 +86,7 @@ class PythonPack(LanguagePack):
                     m.group("name"))
         return "assignment", m.group("target")
 
-    def count_tests(self, source: str) -> int:
+    def count_tests(self, source: str, path: str = "") -> int:
         return _count_pytest_tests(source)
 
     def run_prechecks(self, files, context_files, test_strategy):

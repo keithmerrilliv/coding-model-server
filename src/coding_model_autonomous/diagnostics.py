@@ -487,6 +487,15 @@ for _framework in ("pytest", "python", "vitest", "jest"):
         f"(?:{BUILD_FAILURE_RES[_framework].pattern}|{_CHECK_FAILED_RE.pattern})",
         re.MULTILINE)
 BUILD_FAILURE_RES["node_test"] = _CHECK_FAILED_RE
+# A C++ run that did not get as far as its tests ends with a line that says so
+# and the errors below it (ctest_run.explain). The first error is the failure,
+# and that line itself when the output named none. Nothing else counts: an
+# `error:` further up may be a test program's own.
+_CTEST_STOPPED = (r"\[ctest\] the project could not be configured", r"\[ctest\] the project does not build")
+BUILD_FAILURE_RES["ctest"] = re.compile("|".join([
+    *(rf"(?<=^{said}:\n).+" for said in _CTEST_STOPPED),
+    *(rf"^{said}\s*\Z" for said in _CTEST_STOPPED),
+    r"^\[ctest\] no test ran: .+$", _CHECK_FAILED_RE.pattern]), re.MULTILINE)
 
 
 # DEV-435: an `error:` the compiler emitted with no file:line in front of it.
@@ -648,6 +657,19 @@ VITEST_SUMMARY_RE = re.compile(
 )
 
 
+# ctest's closing line: "50% tests passed, 1 tests failed out of 2".
+CTEST_SUMMARY_RE = re.compile(
+    r"^\d+% tests passed, (\d+) tests? failed out of (\d+)[ \t]*$", re.MULTILINE)
+
+
+def ctest_counts(output: str) -> "tuple[int, int] | None":
+    """How many test programs passed and failed, or None when none ran. The
+    last summary counts: a test program may print such a line itself."""
+    found = CTEST_SUMMARY_RE.findall(output or "")
+    failed, total = (int(n) for n in found[-1]) if found else (0, 0)
+    return (total - failed, failed) if total else None
+
+
 def validate_test_output_structure(test_output: str, framework: str) -> tuple[bool, str]:
     """Confirm the test output has the structural shape of a real test run.
 
@@ -670,6 +692,9 @@ def validate_test_output_structure(test_output: str, framework: str) -> tuple[bo
     elif fw == "node_test":
         if not NODE_TEST_SUMMARY_RE.search(test_output):
             return False, "no node:test summary line ('# tests/# pass/# fail N') detected"
+    elif fw == "ctest":
+        if ctest_counts(test_output) is None:
+            return False, "no ctest summary line ('N% tests passed, N tests failed out of N') detected"
     return True, ""
 
 
@@ -821,6 +846,14 @@ JS_FAILED_NAME_RES = (
 JS_TEST_FILE_NAME_RE = re.compile(r"\.[cm]?[jt]sx?$")
 
 
+def _summarize_ctest_run(text: str, s: "TestSummary") -> None:
+    """Fill *s* from ctest's summary line, when there is one."""
+    ran = ctest_counts(text)
+    if ran is not None:
+        s.unnamed_passed, s.unnamed_failed = ran
+        s.verdict = "TEST RUN FAILED" if s.unnamed_failed else "TEST RUN PASSED"
+
+
 def _summarize_js_run(text: str, s: "TestSummary") -> None:
     """Fill *s* from a vitest, jest or node:test summary, when there is one."""
     counts = {"passed": 0, "failed": 0}
@@ -905,6 +938,8 @@ def summarize_test_output(output: str) -> TestSummary:
                 s.unnamed_failed = int(n_fail.group(1)) if n_fail else 0
     if not s.executed and s.verdict is None:
         _summarize_js_run(ANSI_SGR_RE.sub("", text), s)
+    if not s.executed and s.verdict is None:
+        _summarize_ctest_run(text, s)
 
     seen: set[str] = set()
     for line in COMPILE_ERROR_LINE_RE.findall(text):
@@ -961,6 +996,9 @@ def pass_rate(test_output: str) -> "float | None":
     tap_pass = re.search(r"^# pass (\d+)$", test_output, re.MULTILINE)
     if tap_total and tap_pass and int(tap_total.group(1)) > 0:
         return int(tap_pass.group(1)) / int(tap_total.group(1))
+    ran = ctest_counts(test_output)
+    if ran is not None:
+        return ran[0] / sum(ran)
     swift_rate = swift_pass_rate(test_output)
     if swift_rate is not None:
         return swift_rate

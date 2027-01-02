@@ -127,7 +127,7 @@ PLANNER_SYSTEM_PROMPT = textwrap.dedent("""\
       - "Verbatim text of the operator's answer to question 1"
       - "Verbatim text of the operator's answer to question 2"
     test_strategy:
-      framework: pytest            # pytest | node_test | jest | vitest | swift_test | xcodebuild_test | none
+      framework: pytest            # pytest | node_test | jest | vitest | ctest | swift_test | xcodebuild_test | none
       required: true
       notes: "any extra context"
       # Apple targets ONLY (framework: xcodebuild_test or swift_test) — these are
@@ -257,6 +257,10 @@ PLANNER_SYSTEM_PROMPT = textwrap.dedent("""\
            devDependencies) for component tests, in a `vitest.config.js`.
          - Keep pure logic in modules with no DOM imports so most of the
            suite stays fast and deterministic.
+       For C++ specs choose test_strategy.framework: ctest. The project is
+       built with CMake (a CMakeLists.txt at its root) and tested with CTest,
+       offline: every test program is registered with add_test, and a test
+       library is used only when the repository already contains it.
     12. ACCEPTANCE CRITERIA REST ONLY ON WHAT THE PIPELINE CAN OBSERVE. The
        pipeline checks an attempt by exactly one test-runner dispatch: one
        worktree at base_ref, the patch applied, one run. From that it can

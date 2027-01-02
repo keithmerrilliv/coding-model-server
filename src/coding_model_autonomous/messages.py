@@ -1339,7 +1339,7 @@ def _files_with_tests(code_files: list[tuple[str, str]]) -> list[str]:
     does not leave the reviewer nothing to write."""
     def tests_in(path: str, content: str) -> int:
         pack = languages.pack_for_path(path)
-        return pack.count_tests(content) if pack else 0
+        return pack.count_tests(content, path) if pack else 0
 
     return [p for p, content in code_files
             if TEST_PATH_RE.search(p) and tests_in(p, content)]
