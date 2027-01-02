@@ -87,3 +87,17 @@ class TestDaemonWiring:
             None, type("S", (), {"id": "spec_t"})(), "md", yaml.safe_dump(plan))
         assert len(problems) == 1
         assert "<new test file>" in problems[0]
+
+    def test_a_wrapped_path_is_unwrapped_with_no_repo(self):
+        """spec_6219334c: a new project's plan, every path as `>CMakeLists.txt<`."""
+        plan = _plan([">CMakeLists.txt<", "`src/a.cpp`", "tests/a.cpp"])
+        text, problems = planning._resolve_plan_phase_paths(
+            None, type("S", (), {"id": "spec_t"})(), "md", yaml.safe_dump(plan))
+        assert problems == []
+        phases = yaml.safe_load(text)["phases"]
+        assert phases[0]["outputs"] == phases[1]["inputs"] == ["CMakeLists.txt", "src/a.cpp", "tests/a.cpp"]
+
+    def test_a_plan_with_plain_paths_and_no_repo_is_left_as_it_is(self):
+        text = "phases:\n- {name: implement, outputs: [src/a.cpp]}   # as written\n"
+        assert planning._resolve_plan_phase_paths(
+            None, type("S", (), {"id": "spec_t"})(), "md", text) == (text, [])
