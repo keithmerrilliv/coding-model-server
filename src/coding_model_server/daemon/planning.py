@@ -298,8 +298,14 @@ def _resolve_plan_phase_paths(
                  if isinstance(p, str)]
     if not strategy.get("repo"):
         # Nothing to resolve against. Placeholders are still worth catching:
-        # they are wrong whatever the repo is.
+        # they are wrong whatever the repo is. So are quotes and brackets
+        # around a path, and the path inside them needs no repo to be read.
         report = plan_paths.resolve_plan_paths(plan, lambda _p: False, protected)
+        if report.corrections:
+            logger.warning("spec %s: %d phase path(s) unwrapped: %s", spec.id,
+                           len(report.corrections), ", ".join(sorted(report.corrections)))
+            yaml_text = _yaml.safe_dump(
+                plan_paths.apply_corrections(plan, report.corrections), sort_keys=False)
         return yaml_text, [
             f"`phases` carries the literal {ph!r} where a file path belongs — "
             f"a placeholder is never a path (DEV-601)"

@@ -6,7 +6,7 @@
 
 ### Shipped
 
-- [DEV-1254](https://keith-merrill4.atlassian.net/browse/DEV-1254): a spec that only adds new files and names no repository is planned. Its table of files used to count as a change to existing ones, so the plan was refused three times and the spec failed.
+- [DEV-1254](https://keith-merrill4.atlassian.net/browse/DEV-1254): a spec that only adds new files and names no repository is planned. Its table of files used to count as a change to existing ones, so the plan was refused three times and the spec failed. Quotes and brackets around a path in such a plan are taken off, as they already were with a repository.
 - [DEV-1254](https://keith-merrill4.atlassian.net/browse/DEV-1254): C++ projects can be built and tested on the Linux server, with `framework: ctest`: CMake builds the project in the sandbox, CTest runs its test programs. A run that does not build goes back to the model with the errors of cmake, the compiler and the linker, each with its file and line, and a failed test with what it printed. Needs `cmake`, `make` and a C++ compiler.
 - [DEV-1059](https://keith-merrill4.atlassian.net/browse/DEV-1059): the roster's decision rule has a margin. A faster model may replace another one only when a case-by-case comparison with 5 runs rules out that it is more than 10 points worse; before, two overlapping intervals were enough.
 - [DEV-1239](https://keith-merrill4.atlassian.net/browse/DEV-1239): a failed Xcode test run says why each test failed: its file, line, values and comment, read from Xcode's own report, in the virtual machine and on a headset. Until now the model was told the test's name only and had to guess. **Upgrading:** update the Mac runner; an old one keeps working without the reasons.
