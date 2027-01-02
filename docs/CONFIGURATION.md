@@ -175,6 +175,7 @@ again can help (`docs/PIPELINE.md` sections 6 and 8):
 | `AUTONOMOUS_DELIVERY_REMOTES` | *(empty)* | `name=url` pairs, comma or whitespace separated, naming the remote each registered repo delivers to. Empty means delivery is skipped and nothing touches git. |
 | `AUTONOMOUS_DELIVERY_SSH_KEY` | *(empty)* | Deploy-key path used for every delivery push. Empty runs git with ambient SSH. |
 | `AUTONOMOUS_DELIVERY_SSH_KEY_<REPO>` | *(empty)* | Per-repository deploy key (GitHub binds a key to one repo): `<REPO>` is the repo name upper-cased with non-alphanumerics as `_`. Keep key files outside the config dir the unit marks inaccessible (DEV-597). |
+| `AUTONOMOUS_REPOSITORY_COPIES` | `var/repositories` | Where the server keeps its copies of repositories whose delivery remote is an address (`git@github.com:…`) and whose tests run on this host. A copy is made at the first spec, with the repository's delivery key, and fetched before a spec reads files. When the remote cannot be reached, the last copy is used and the test output says so; without one the spec waits. It may be deleted at any time. |
 | `AUTONOMOUS_DELIVERY_MAX_ATTEMPTS` | `3` | How many times a delivery cut off before any outcome (a restart mid-push) is started again before it is recorded as failed. A delivery that fails on its own is never retried; `coding-model-autonomous redeliver <spec_id>` delivers on demand. |
 
 **Design review** (on by default — an extra review + revision loop between the
@@ -363,8 +364,10 @@ every local framework. This repository gets one without an entry as well, made
 from the copy the code runs from. The sandbox shows the checkout and nothing
 else of the spec, nothing runs git in it after the tests, and it is deleted
 after the run. The output starts with a `[checkout]` line, and the `TEST_RAN`
-event carries the commit (`checkout_sha`). A spec whose repository is not on
-this host is tested with its own files only.
+event carries the commit (`checkout_sha`). For a repository on
+GitHub it is made from the server's own copy (`AUTONOMOUS_REPOSITORY_COPIES`).
+Only a spec that names no repository, or one without an entry, is tested with its
+own files alone.
 
 * **Python:** the spec's own tests run one after the other, and the
   repository's whole suite in parallel. What already fails on the unchanged
