@@ -25,7 +25,10 @@ from functools import partial
 from pathlib import Path
 from typing import Callable, Collection, Optional
 
-from . import checkout, ctest_run, languages, mac_pool, repository_checks, seccomp_filter, type_check
+from . import (
+    checkout, ctest_run, languages, mac_pool, repository_checks, repository_copy, seccomp_filter,
+    test_strength, type_check,
+)
 from .runner_pool import NO_ANSWER, Choice, Runner
 from .workspace import (
     CONTAINED_DIR,
@@ -683,11 +686,12 @@ _SERVER_REPO_ROOT = Path(__file__).resolve().parents[2]
 SELF_REPO_NAME = "coding-model-server"
 
 
-def repository_source(repo: Optional[str]) -> Optional[str]:
+def repository_source(repo: Optional[str], *, fetch: bool = False) -> Optional[str]:
     """The git directory on this host that *repo*'s checkouts are made from:
-    its local delivery remote. This repository has one without a remote as
-    well, the one the code runs from."""
-    source = checkout.source_of(repo)
+    its local delivery remote, or the pipeline's copy of a remote one, brought
+    up to date first with *fetch* (checkout.source_of). This repository has one
+    without a remote as well, the one the code runs from."""
+    source = checkout.source_of(repo, fetch)
     if source is None and _is_self_target_repo(repo or ""):
         return str(_SERVER_REPO_ROOT / ".git")
     return source
@@ -704,9 +708,19 @@ def tested_repository(repo: Optional[str], framework: Optional[str]) -> Optional
     last pulled to, and the written file silently drops everything merged
     since while the suite stays green (DEV-1066).
     """
-    if not repo or framework not in LOCAL_FRAMEWORKS:
+    if not repo or not tests_on_this_host(framework):
         return None
     return repository_source(repo)
+
+
+def lives_elsewhere(repo: str) -> bool:
+    """Whether the repository's delivery remote is reached over the network."""
+    from . import delivery          # delivery does not import this module
+    return repository_copy.is_address(delivery.delivery_remotes().get(repo) or "")
+
+
+def tests_on_this_host(framework: Optional[str]) -> bool:
+    return framework in LOCAL_FRAMEWORKS
 
 
 # DEV-1084: which commit the Mac runner built, as a line at the top of the output.
@@ -843,6 +857,25 @@ def _run_local_tests(spec_dir: Path, framework: str, timeout: int,
             if said:
                 output = f"{output}\n{said}"
         return passed, made.readable(f"{made.header}\n{output}")
+
+
+def try_to_break(spec_dir: Path, framework: str, seconds: float, *, repo: Optional[str] = None,
+                 base_ref: Optional[str] = None, protected_paths=None, given: Collection[str] = (),
+                 ) -> str:
+    """What the attempt's tests notice when its code is broken on purpose, as
+    lines for the run's output (test_strength.measure). "" for a framework
+    whose tests do not run on this host."""
+    framework = _FRAMEWORK_ALIASES.get(framework, framework)
+    if framework not in LOCAL_FRAMEWORKS:
+        return ""
+    source = repository_source(repo) if repo else None
+    if repo and source is None:
+        return ""
+    ref = pinned_base_ref(spec_dir, repo, base_ref or "HEAD", source="delivery") if repo else None
+    return test_strength.measure(
+        spec_dir, framework, source, ref or base_ref,
+        lambda cmd, tree, limit, env: _run_confined(cmd, tree, limit, what="tests", extra_env=env or None),
+        _provision_node_modules, seconds, protected_paths, given)
 
 
 def _run_in(root: Path, framework: str, timeout: int,
@@ -1531,8 +1564,12 @@ def fetch_repo_files(
         return [], [f"{rel}: {ref_err}" for rel in paths]
     # Where its tests run, and for this repository always here: a read from the
     # Mac's clone of it once gave back a file from before a merged fix (DEV-674).
-    tested = tested_repository(repo, framework) or (
-        repository_source(repo) if _is_self_target_repo(repo) else None)
+    tested = repository_source(repo, fetch=True) if (
+        tests_on_this_host(framework) or _is_self_target_repo(repo)) else None
+    if tested is not None and not Path(tested).is_dir():
+        # One problem that names no path: the spec waits, as for a Mac that is off.
+        # A missing copy must not read as "these files do not exist yet".
+        return [], [f"could not reach the remote of {repo}, and there is no copy of it on this host"]
     if tested is not None:
         local_files, local_problems = _read_local_repo_files(Path(tested), paths, base_ref)
         sha = _git_in(Path(tested), "rev-parse", "--verify", "--quiet",
@@ -1540,7 +1577,8 @@ def fetch_repo_files(
         if ref_state is not None:
             ref_state.update({"ref": base_ref, "local_sha": sha or "?",
                               "remote": tested, "remote_sha": sha or "?",
-                              "source": "delivery", "in_sync": True})
+                              "source": "delivery", "in_sync": True,
+                              **({"note": stale} if (stale := repository_copy.note(tested)) else {})})
         logger.info("read_files: repo=%s source=delivery sha=%s ref=%s requested=%d got=%d problems=%d",
                     repo, sha[:12] or "?", base_ref, len(paths),
                     len(local_files), len(local_problems))

@@ -78,7 +78,12 @@ def _spec_runtime(markdown: str) -> str:
         return ""
     declared_ref = keys.get("base_ref")
     ref = declared_ref.strip() if isinstance(declared_ref, str) else ""
-    return repository_facts.runtime(test_runner.repository_source(repo),
+    # Only for a repository whose tests run on this host: a copy of any other
+    # would be made for this one question.
+    framework = keys.get("framework")
+    source = (test_runner.repository_source(repo, fetch=True)
+              if test_runner.tests_on_this_host(framework) or not test_runner.lives_elsewhere(repo) else None)
+    return repository_facts.runtime(source,
                                     ref or "HEAD")
 
 

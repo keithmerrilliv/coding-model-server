@@ -20,7 +20,7 @@ from coding_model_autonomous import (
 )
 from coding_model_autonomous.models import Spec
 from coding_model_autonomous import (
-    checkout, delivery, languages, test_runner,
+    checkout, delivery, languages, settings, test_runner, test_strength,
 )
 from coding_model_autonomous.normalize import (
     normalize_boilerplate,
@@ -409,6 +409,18 @@ _COMPILE_LEG_BUILT_RE = re.compile(
     r"|^Test Suite .* started", re.MULTILINE)
 
 
+def _try_to_break(spec: Spec, spec_dir: Path, framework: str, strategy: dict) -> str:
+    """What the attempt's own tests notice when its code is broken on purpose
+    (DEV-1256), as lines for the run's output."""
+    try:
+        given = _context.given_files((spec_dir / spec.source_md_path).read_text())
+    except OSError:
+        given = {}
+    return test_runner.try_to_break(
+        spec_dir, framework, settings.BREAK_CODE_SECONDS, repo=strategy.get("repo"),
+        base_ref=strategy.get("base_ref"), protected_paths=strategy.get("protected_paths"), given=given)
+
+
 def compile_destinations(strategy: "dict | None") -> "list[str]":
     """The spec's `compile_destination`, a string or a list, as a list."""
     value = (strategy or {}).get("compile_destination")
@@ -516,6 +528,13 @@ def _pre_gate_build_check(db: Database, spec: Spec, task, spec_dir: Path,
                 # DEV-846: only a main dispatch that built and passed earns
                 # the extra compile; a red one already has its feedback.
                 if build_passed and build_reason is None:
+                    strength = _try_to_break(spec, spec_dir, fw, ts_for_build)
+                    if strength:
+                        build_output += f"\n\n{strength}"
+                        weak = test_strength.failure(strength)
+                        if weak is not None:
+                            build_passed, build_reason = False, weak[:200]
+                if build_passed and build_reason is None:
                     for destination in compile_destinations(ts_for_build):
                         leg_reason, leg_output, built = _compile_leg(
                             spec, spec_dir, fw, ts_for_build, destination)
@@ -595,6 +614,8 @@ def _pre_gate_build_check(db: Database, spec: Spec, task, spec_dir: Path,
             runner_ref = test_runner.parse_runner_ref(build_output)
             if runner_ref is not None:
                 build_payload.update(runner_ref.payload())
+            if (share := test_strength.share(build_output)) is not None:
+                build_payload["mistakes_noticed"], build_payload["mistakes_tried"] = share
             # DEV-602 split B: a passing check records exactly what it
             # verified, into the same payload this event carries. A failing
             # check records nothing and leaves any prior manifest untouched.

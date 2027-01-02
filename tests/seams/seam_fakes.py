@@ -278,10 +278,14 @@ class FakeRunner:
         self.tests: deque = deque()
         self.default_test: TestOutcome | Callable = PytestPass()
         self.test_calls: list[tuple[str, dict, TestOutcome]] = []
+        # What successive tries to break the attempt's code report (DEV-1256).
+        self.strengths: deque = deque()
 
     def install(self, monkeypatch) -> "FakeRunner":
         monkeypatch.setattr(test_runner, "fetch_repo_files", self.fetch_repo_files)
         monkeypatch.setattr(test_runner, "run_tests", self.run_tests)
+        monkeypatch.setattr(test_runner, "try_to_break",
+                            lambda *_a, **_k: self.strengths.popleft() if self.strengths else "")
         return self
 
     def then(self, *outcomes: Any) -> "FakeRunner":
