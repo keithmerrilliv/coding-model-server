@@ -163,8 +163,8 @@ def test_a_working_copys_git_folder_is_a_source_too(demo):
         assert tree.name == "work" and (tree / "docs/guide.md").is_file()
 
 
-@pytest.mark.parametrize("repo", [None, "", "unknown", "far"])
-def test_a_repository_elsewhere_has_no_source_here(demo, repo):
+@pytest.mark.parametrize("repo", [None, "", "unknown"])
+def test_a_repository_nobody_listed_has_no_source(demo, repo):
     assert co.source_of(repo) is None
 
 

@@ -10,8 +10,9 @@ before this.
 Three properties hold it together:
 
 * **One source.** The checkout, the files the models are shown and the base a
-  delivery is judged against all come from the repository's local delivery
-  remote, so they cannot drift apart (DEV-1066, DEV-1223).
+  delivery is judged against all come from the repository's delivery remote, or
+  this host's copy of it (repository_copy.py), so they cannot drift apart
+  (DEV-1066, DEV-1223).
 * **Outside the spec's folder, for one run.** The sandbox sees the checkout and
   nothing else of the spec, and a test cannot change the files that are
   delivered.
@@ -37,6 +38,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Iterable, Iterator, Optional
 
+from . import repository_copy
 from .workspace import CONTAINED_DIR, RUN_RECORDS, copy_file_nofollow, ensure_real_dir
 
 logger = logging.getLogger("orchestrator.test_runner")
@@ -65,13 +67,18 @@ _WORKERS = max(1, min(6, (os.cpu_count() or 4) // 4))
 # ── building ────────────────────────────────────────────────────────────────
 
 
-def source_of(repo: Optional[str]) -> Optional[str]:
-    """The repository's git directory on this host, if its delivery remote is
-    one. None for a remote that is a URL: reading it would need the network."""
+def source_of(repo: Optional[str], fetch: bool = False) -> Optional[str]:
+    """The repository's git directory on this host: its delivery remote when that
+    is a folder, and otherwise the pipeline's own copy of it, brought up to date
+    first with *fetch*. The folder of a copy is named even when it could not be
+    made: a run then finds no commit there and says so, and never falls back to
+    the spec's files alone."""
     from .delivery import delivery_remotes   # no cycle: delivery imports only models/workspace
     remote = delivery_remotes().get(repo or "")
-    if not remote or ":" in remote.split("/", 1)[0]:
+    if not remote:
         return None
+    if repository_copy.is_address(remote):
+        return str(repository_copy.copy_of(repo or "", remote, fetch=fetch).path)
     path = Path(os.path.expanduser(remote))
     return str(path) if path.is_dir() else None
 
@@ -202,7 +209,8 @@ def for_spec(spec_dir: Path, repo: str, source: str, ref: Optional[str],
         return
     with checked_out(source, sha, spec_dir.name) as tree:
         written = write_over(spec_dir, tree, protected_paths)
-        yield ForSpec(header(repo, ref, sha, written), sha, tree, written)
+        said = [header(repo, ref, sha, written), repository_copy.note(source)]
+        yield ForSpec("\n".join(filter(None, said)), sha, tree, written)
 
 
 # ── the tests of a Python project ───────────────────────────────────────────
