@@ -1,7 +1,10 @@
 """DEV-978: the golden-set instrument's pure parts: case selection's error
 count, the start-from-state workspace, the batch plan and the report."""
+import importlib
+import inspect
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -555,3 +558,30 @@ def test_v2_is_frozen_as_the_decision_rule_records_it():
     assert len(keys) == 40 and all(c["note"] for c in golden["cases"])
     unpassable = {("spec_87747f8c", 1), ("spec_87747f8c", 2), ("spec_87747f8c", 3), ("spec_d1dbb976", 1)}
     assert not keys & unpassable
+
+
+@pytest.mark.parametrize("script", ["replay_implementer", "replay_synthesis"])
+def test_a_replay_only_patches_names_that_exist(script):
+    """A mock of a name that is gone stops the whole golden set at its first
+    case, and nothing else runs these scripts between two releases (DEV-1259)."""
+    source = (Path(__file__).resolve().parents[1] / "scripts" / f"{script}.py").read_text()
+    patched = re.findall(r'mock\.patch\.object\(\s*(\w+),\s*"(\w+)"', source)
+    assert len(patched) >= 4
+    homes = {name: importlib.import_module(f"{package}.{name}")
+             for package, names in (("coding_model_autonomous", ("_http", "retry_policy", "settings", "test_runner")),
+                                    ("coding_model_server.daemon", ("build_check", "implementer_stage",
+                                                                    "reviewer_stage", "synthesis_stage")))
+             for name in names}
+    assert [f"{home}.{name}" for home, name in patched if not hasattr(homes[home], name)] == []
+
+
+def test_a_replays_repository_read_takes_what_the_real_one_takes(tmp_path):
+    """The pipeline swallows a read that fails, so a stand-in that refuses an
+    argument shows the model no file at all and the replay goes on (DEV-1259)."""
+    from coding_model_autonomous import test_runner
+    context = tmp_path / "context.json"
+    context.write_text(json.dumps({"editable": {"a.py": "text"}}))
+    extra = list(inspect.signature(test_runner.fetch_repo_files).parameters)[2:]
+    for fetch in (replay_implementer.rs.archived_fetch(context),
+                  replay_implementer.faithful_fetch(context, framework="pytest", repo="r", ref=None, real_fetch=None)):
+        assert fetch("r", ["a.py"], **dict.fromkeys(extra)) == ([("a.py", "text")], [])

@@ -87,7 +87,7 @@ def faithful_fetch(context_json: Path, *, framework: str, repo: str | None,
     archive's answer stands."""
     archived = rs.archived_fetch(context_json)
 
-    def fetch(repo_name, paths, base_ref="HEAD", timeout=30, ref_state=None):
+    def fetch(repo_name, paths, base_ref="HEAD", timeout=30, ref_state=None, **_):
         files, problems = archived(repo_name, paths, base_ref, timeout, ref_state)
         missing = [p.split(":", 1)[0] for p in problems if p.endswith("not found in the archive")]
         kept = [p for p in problems if not p.endswith("not found in the archive")]
@@ -232,14 +232,14 @@ def _replay_once(case: dict, agent: str, scratch: Path, *, archive_db: Path = AR
         ts = core._load_plan(spec).get("test_strategy")
         ts = ts if isinstance(ts, dict) else {}
         framework, repo = ts.get("framework", "pytest"), ts.get("repo")
-        overlays_repo = repo == rs.SELF_REPO and framework not in rs.MAC_FRAMEWORKS
         ref = rs.pinned_ref(framework, repo, spec_dir / "context.json", case["cutoff"])
         row.update(framework=framework, repo=repo, pinned_ref=ref)
-        if ref is None and (framework in rs.MAC_FRAMEWORKS or overlays_repo):
+        if ref is None and (framework in rs.MAC_FRAMEWORKS or repo == rs.SELF_REPO):
             return {**row, "status": "unreproducible",
                     "reason": "no recorded commit to pin the build to"}
 
         real_call, real_run_tests = _http.call_agent, test_runner.run_tests
+        real_try_to_break = test_runner.try_to_break
         real_fetch = test_runner.fetch_repo_files
         real_check = build_check._pre_gate_build_check
 
@@ -262,11 +262,11 @@ def _replay_once(case: dict, agent: str, scratch: Path, *, archive_db: Path = AR
                         "reasoning_chars", "visible_chars", "thinking_fallback")
                         if k in meta})
 
-        def pinned_run_tests(*args, **kwargs):
-            fw = kwargs.get("framework", args[1] if len(args) > 1 else "pytest")
-            if fw in rs.MAC_FRAMEWORKS:
-                kwargs["base_ref"] = ref
-            return real_run_tests(*args, **kwargs)
+        def pinned(real):
+            """*real*, run on the commit the case belongs to."""
+            def run(*args, **kwargs):
+                return real(*args, **{**kwargs, "base_ref": ref} if ref else kwargs)
+            return run
 
         captured = {"output": ""}
 
@@ -285,18 +285,12 @@ def _replay_once(case: dict, agent: str, scratch: Path, *, archive_db: Path = AR
             p(mock.patch.object(implementer_stage, "inject_difference", lambda *a, **k: None))
             p(mock.patch.object(settings, "MAX_RETRIES", 10_000))
             p(mock.patch.object(_http, "call_agent", fake_call))
-            p(mock.patch.object(test_runner, "run_tests", pinned_run_tests))
+            p(mock.patch.object(test_runner, "run_tests", pinned(real_run_tests)))
+            p(mock.patch.object(test_runner, "try_to_break", pinned(real_try_to_break)))
             p(mock.patch.object(test_runner, "fetch_repo_files",
                                 faithful_fetch(spec_dir / "context.json", framework=framework,
                                                repo=repo, ref=ref, real_fetch=real_fetch)))
             p(mock.patch.object(build_check, "_pre_gate_build_check", recording_check))
-            if ref is not None and overlays_repo:
-                p(mock.patch.object(test_runner, "_extract_committed_src",
-                                    lambda root, into: rs._archive_pinned(
-                                        root, ref, into, "src/", only="src")))
-                p(mock.patch.object(test_runner, "_extract_committed_tree",
-                                    lambda root, into, skip=("src/",): rs._archive_pinned(
-                                        root, ref, into, "tree", skip=skip)))
             try:
                 implementer_stage._run_implementer(db, spec, task, spec_dir)
             except Exception as exc:          # the replay reports; it never raises
