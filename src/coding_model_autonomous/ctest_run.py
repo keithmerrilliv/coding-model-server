@@ -1,7 +1,10 @@
 """C++ projects built with CMake and tested with CTest (DEV-1254).
 
 One confined command configures, builds and tests a CMake project, and this
-module reads what came of it. Only the compiler writes errors as
+module reads what came of it. It builds twice, as Debug and as Release: what
+is delivered is optimised, and an optimising compiler warns of more and brings
+out faults that stay hidden without it. Debug comes first, because its errors
+and its `assert`s say more. Only the compiler writes errors as
 ``path:line:column: error: text``, which is the shape the rest of the pipeline
 reads; cmake spreads an error over several lines, the linker gives a line and no
 column, and a missing header is a ``fatal error:``, so each of those is put into
@@ -19,6 +22,8 @@ from typing import Callable, Optional
 MARKER = "[ctest]"
 NOT_CONFIGURED = f"{MARKER} the project could not be configured"
 NOT_BUILT = f"{MARKER} the project does not build"
+NOT_BUILT_OPTIMISED = f"{MARKER} the project builds, but not with optimisation (Release)"
+TESTS_OPTIMISED = f"{MARKER} the tests, built with optimisation (Release)"
 NO_TESTS = f"{MARKER} no test ran: the project registers each test program with add_test"
 FAILED_TESTS = "[failed tests]"
 SECONDS_PER_TEST = 60
@@ -28,14 +33,25 @@ MAX_CHARS = 6000
 
 Confined = Callable[[list[str], Path, int], tuple[bool, str]]
 
+# Both builds come before any test: a run that stops at a build then holds no
+# summary of passed tests that could be read as its result.
 COMMAND: list[str] = [
     "sh", "-c",
     f"""exec 2>&1
 build=$(mktemp -d) || exit 1
 trap 'rm -rf "$build"' EXIT
-cmake -S . -B "$build" -G "Unix Makefiles" -DCMAKE_BUILD_TYPE=Debug || {{ echo "{NOT_CONFIGURED}"; exit 1; }}
-cmake --build "$build" --parallel 8 -- --output-sync=target --keep-going || {{ echo "{NOT_BUILT}"; exit 1; }}
-ctest --test-dir "$build" --output-on-failure --no-tests=error --timeout {SECONDS_PER_TEST}""",
+make_it() {{
+  cmake -S . -B "$build/$1" -G "Unix Makefiles" -DCMAKE_BUILD_TYPE=$1 || {{ echo "{NOT_CONFIGURED}"; exit 1; }}
+  cmake --build "$build/$1" --parallel 8 -- --output-sync=target --keep-going || {{ echo "$2"; exit 1; }}
+}}
+test_it() {{
+  ctest --test-dir "$build/$1" --output-on-failure --no-tests=error --timeout {SECONDS_PER_TEST}
+}}
+make_it Debug "{NOT_BUILT}"
+make_it Release "{NOT_BUILT_OPTIMISED}"
+test_it Debug || exit 1
+echo "{TESTS_OPTIMISED}"
+test_it Release""",
 ]
 
 
@@ -188,6 +204,9 @@ def _failed_tests(output: str) -> str:
 
     total = counted.failed + counted.passed if counted is not None else 0
     head = f"{FAILED_TESTS} {len(failures)} of {total}" if total else f"{FAILED_TESTS} {len(failures)}"
+    if TESTS_OPTIMISED in lines:
+        # The Release tests run only once the Debug ones have passed.
+        head += ", only when built with optimisation (Release)"
 
     result_lines: list[str] = [head]
     shown_len = len(head) + 1
@@ -220,8 +239,9 @@ def explain(output: str) -> str:
     whole = {line.strip() for line in lines}
     if NOT_CONFIGURED in whole:
         return _listed(_cmake_errors(lines), NOT_CONFIGURED)
-    if NOT_BUILT in whole:
-        return _listed(_compiler_and_linker_errors(lines), NOT_BUILT)
+    for said in (NOT_BUILT, NOT_BUILT_OPTIMISED):
+        if said in whole:
+            return _listed(_compiler_and_linker_errors(lines), said)
     if _NO_TESTS_LINE in whole:
         return NO_TESTS
     return _failed_tests(output)

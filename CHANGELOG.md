@@ -6,6 +6,7 @@
 
 ### Shipped
 
+- [DEV-1255](https://keith-merrill4.atlassian.net/browse/DEV-1255): a C++ project is built and tested twice, without and with optimisation, and the report says when only the optimised build fails. What is delivered is optimised, and one evening after C++ tests went live a part passed here that did not compile in a Release build.
 - [DEV-1254](https://keith-merrill4.atlassian.net/browse/DEV-1254): a spec that only adds new files and names no repository is planned. Its table of files used to count as a change to existing ones, so the plan was refused three times and the spec failed. Quotes and brackets around a path in such a plan are taken off, as they already were with a repository. The writers of a C++ project are told that its tests must be able to fail: the first one written had a check that printed and never counted.
 - [DEV-1254](https://keith-merrill4.atlassian.net/browse/DEV-1254): C++ projects can be built and tested on the Linux server, with `framework: ctest`: CMake builds the project in the sandbox, CTest runs its test programs. A run that does not build goes back to the model with the errors of cmake, the compiler and the linker, each with its file and line, and a failed test with what it printed. Needs `cmake`, `make` and a C++ compiler.
 - [DEV-1059](https://keith-merrill4.atlassian.net/browse/DEV-1059): the roster's decision rule has a margin. A faster model may replace another one only when a case-by-case comparison with 5 runs rules out that it is more than 10 points worse; before, two overlapping intervals were enough.

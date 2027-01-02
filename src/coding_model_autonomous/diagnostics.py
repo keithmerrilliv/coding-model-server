@@ -491,7 +491,8 @@ BUILD_FAILURE_RES["node_test"] = _CHECK_FAILED_RE
 # and the errors below it (ctest_run.explain). The first error is the failure,
 # and that line itself when the output named none. Nothing else counts: an
 # `error:` further up may be a test program's own.
-_CTEST_STOPPED = (r"\[ctest\] the project could not be configured", r"\[ctest\] the project does not build")
+_CTEST_STOPPED = (r"\[ctest\] the project could not be configured", r"\[ctest\] the project does not build",
+                  r"\[ctest\] the project builds, but not with optimisation \(Release\)")
 BUILD_FAILURE_RES["ctest"] = re.compile("|".join([
     *(rf"(?<=^{said}:\n).+" for said in _CTEST_STOPPED),
     *(rf"^{said}\s*\Z" for said in _CTEST_STOPPED),
