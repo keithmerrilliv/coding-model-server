@@ -117,3 +117,9 @@ def test_tests_are_counted_in_the_source(path, source, tests):
 def test_the_pack_of_ctest_is_the_c_family():
     pack = languages.pack_for_framework("ctest")
     assert pack is not None and pack.name == "c_family"
+
+
+def test_only_a_ctest_spec_is_told_how_cpp_tests_fail():
+    assert "must be able to fail" in languages.render_target_rules({"framework": "ctest"})
+    for other in ({"framework": "pytest"}, {"framework": "xcodebuild_test"}, {}, None):
+        assert "CTest" not in languages.render_target_rules(other)

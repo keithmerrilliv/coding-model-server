@@ -29,12 +29,29 @@ _CPP_TEST_RE = re.compile(
 _MAIN_RE = re.compile(r"^[ \t]*(?:int|auto)[ \t]+main[ \t]*\(", re.MULTILINE)
 _TESTS_FOLDER_RE = re.compile(r"(?:^|/)[Tt]ests?/")
 
+# Without a library the tests bring their own check, and one that only prints
+# makes every test green: the first C++ project the pipeline wrote had that.
+CTEST_RULES = """\
+## C++ tests with CMake and CTest
+
+- A test is a program that `add_test` registers. CTest reads its exit code and
+  nothing else: 0 passes, anything else fails.
+- A test must be able to fail. Where the project has no test library, the check
+  it uses counts every false condition, and `main` returns 1 when that count is
+  not 0. A check that only prints makes a broken program pass.
+- A test library is used only when the repository already contains it: tests
+  are built and run without a network.
+"""
+
 
 class CFamilyPack(LanguagePack):
     name = "c_family"
     frameworks = frozenset({"ctest"})
     also_tested_by = frozenset({"swift_test", "xcodebuild_test"})
     counts_tests = True
+
+    def target_rules(self, test_strategy: dict) -> str:
+        return CTEST_RULES if test_strategy.get("framework") == "ctest" else ""
 
     def count_tests(self, source: str, path: str = "") -> int:
         tests = len(_XCTEST_METHOD_RE.findall(source)) + len(_CPP_TEST_RE.findall(source))
