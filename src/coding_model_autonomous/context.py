@@ -150,6 +150,8 @@ _CHANGE_SURFACE_ROW = re.compile(
 # DEV-492 hard-stop, which stays keyword-only so greenfield tables keep
 # planning.
 _TABLE_PATH_ROW = re.compile(r"^\|\s*`([^`|]+?)`\s*\|", re.MULTILINE)
+# A row whose second column says the file does not exist yet.
+_NEW_FILE_ROW = re.compile(r"^\|\s*`([^`|]+?)`\s*\|\s*(?:\*\*)?new\b", re.IGNORECASE | re.MULTILINE)
 
 
 def declared_modifications(spec_md: str) -> list[str]:
@@ -202,6 +204,8 @@ class ChangeSurface:
     rows: int
     declared: list[str]
     paths: list[str]
+    #: Those of ``paths`` whose row says the file is new.
+    new: list[str] = field(default_factory=list)
 
     @property
     def kind(self) -> str:
@@ -214,6 +218,13 @@ class ChangeSurface:
         """The truthiness the two consumers used before DEV-630 — unchanged."""
         return bool(self.declared or self.paths)
 
+    @property
+    def may_modify(self) -> bool:
+        """Whether a row may be about a file that exists. Only the word "new"
+        rules that out: a project that starts from nothing has no repository
+        to name, and its table still says which files to write (DEV-1254)."""
+        return bool(self.declared or set(self.paths) - set(self.new))
+
 
 def change_surface(spec_md: str) -> ChangeSurface:
     """The typed reading of the change-surface table (DEV-630).
@@ -224,7 +235,9 @@ def change_surface(spec_md: str) -> ChangeSurface:
     md = spec_md or ""
     return ChangeSurface(rows=len(_ANY_TABLE_ROW.findall(_without_fenced_blocks(md))),
                          declared=declared_modifications(md),
-                         paths=change_surface_path_rows(md))
+                         paths=change_surface_path_rows(md),
+                         new=[m.group(1).strip() for m in _NEW_FILE_ROW.finditer(
+                             _without_fenced_blocks(md))])
 
 
 # A row that promises the file itself: "new, given below".

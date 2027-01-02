@@ -186,7 +186,7 @@ def _generate_implementation(
             "spec %s: the change-surface table has %d row(s) but no path could "
             "be read from any of them — edit mode cannot tell whether existing "
             "files are involved and is NOT armed (DEV-630)", spec.id, surface.rows)
-    if settings.DIFF_BASED_EDITS and not existing_files and surface.any:
+    if settings.DIFF_BASED_EDITS and not existing_files and surface.may_modify:
         # DEV-620: the silent version of this was run 19's only trace — a log
         # line missing its "[diff-based edits]" suffix.
         logger.warning(
