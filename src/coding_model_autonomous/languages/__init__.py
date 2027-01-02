@@ -151,7 +151,7 @@ def count_tests_in(path: str, source: str, framework: "str | None") -> int:
     fw = str(framework or "").lower()
     own = pack_for_path(path)
     pack = own if own and fw in own.also_tested_by else pack_for_framework(fw)
-    return pack.count_tests(source) if pack else 0
+    return pack.count_tests(source, path) if pack else 0
 
 
 def render_rules(paths: "list[str]") -> str:

@@ -152,7 +152,7 @@ class JavaScriptPack(LanguagePack):
             return kind, "default"
         return None
 
-    def count_tests(self, source: str) -> int:
+    def count_tests(self, source: str, path: str = "") -> int:
         return count_js_tests(source)
 
     # A package-lock.json is routinely the largest file in a repository: one

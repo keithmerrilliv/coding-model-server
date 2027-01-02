@@ -42,7 +42,7 @@ from coding_model_server.daemon import reviewer_tests
 from coding_model_autonomous.workspace import (
     ArtifactLedger,
 )
-from coding_model_autonomous import languages
+from coding_model_autonomous import ctest_run, languages
 from coding_model_autonomous import outcome as _outcome
 from coding_model_autonomous import diagnostics as _diagnostics
 from coding_model_autonomous import context as _context
@@ -298,6 +298,13 @@ def _extract_actionable_test_output(output: str, framework: str, max_chars: int 
             if len(extracted) <= max_chars:
                 return extracted
             return extracted[:max_chars]
+    elif fw == "ctest":
+        # The run ends with what stopped the build, or with each failed test
+        # and what it printed (ctest_run.explain): all there is to say, and
+        # short. Above it is the build's progress.
+        said = ctest_run.explain(output)
+        if said:
+            return said[:max_chars]
     elif fw == "node_test":
         # node:test emits TAP: failures are `not ok N - name` lines followed by
         # a YAML diagnostic block; passes (`ok N`) before them are just noise

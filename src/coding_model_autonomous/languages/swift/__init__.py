@@ -77,7 +77,7 @@ class SwiftPack(LanguagePack):
 
     counts_tests = True
 
-    def count_tests(self, source: str) -> int:
+    def count_tests(self, source: str, path: str = "") -> int:
         return counting.count_swift_tests(source)
 
     def normalize(self, path: str, content: str,

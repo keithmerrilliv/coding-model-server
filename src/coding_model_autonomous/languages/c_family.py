@@ -1,10 +1,12 @@
 """The C-family pack: C, C++, Objective-C and Objective-C++.
 
-Detection, and counting Objective-C tests. It opts into no design rule: a
-header holds many types and is named for none of them in particular (LLab's
-`LSystem.h` declares `NodeType`, `Texture`, `Node` and `LSystem`), so the
-one-type-per-file completeness rule would ask for files the design must not
-have (DEV-831).
+Detection, and counting tests. C++ is tested with CMake and CTest on this host
+(ctest_run.py), Objective-C with the Swift code it lives beside.
+
+It opts into no design rule: a header holds many types and is named for none
+of them in particular (LLab's `LSystem.h` declares `NodeType`, `Texture`,
+`Node` and `LSystem`), so the one-type-per-file completeness rule would ask
+for files the design must not have (DEV-831).
 """
 from __future__ import annotations
 
@@ -18,12 +20,22 @@ from .base import LanguagePack
 _XCTEST_METHOD_RE = re.compile(
     r"^[ \t]*-[ \t]*\([ \t]*void[ \t]*\)[ \t]*test\w*[ \t]*(?:\{|//|/\*|$)",
     re.MULTILINE)
+# A test of Catch2, doctest or GoogleTest, which all begin a line with a macro.
+_CPP_TEST_RE = re.compile(
+    r"^[ \t]*(?:TEST_CASE|SCENARIO|TEMPLATE_TEST_CASE|TEST|TEST_F|TEST_P|TYPED_TEST)[ \t]*\(",
+    re.MULTILINE)
+# Without a library a test is a program of its own. So is an app, so a `main`
+# is a test only in a folder of tests.
+_MAIN_RE = re.compile(r"^[ \t]*(?:int|auto)[ \t]+main[ \t]*\(", re.MULTILINE)
+_TESTS_FOLDER_RE = re.compile(r"(?:^|/)[Tt]ests?/")
 
 
 class CFamilyPack(LanguagePack):
     name = "c_family"
+    frameworks = frozenset({"ctest"})
     also_tested_by = frozenset({"swift_test", "xcodebuild_test"})
     counts_tests = True
 
-    def count_tests(self, source: str) -> int:
-        return len(_XCTEST_METHOD_RE.findall(source))
+    def count_tests(self, source: str, path: str = "") -> int:
+        tests = len(_XCTEST_METHOD_RE.findall(source)) + len(_CPP_TEST_RE.findall(source))
+        return tests or int(bool(_TESTS_FOLDER_RE.search(path) and _MAIN_RE.search(source)))

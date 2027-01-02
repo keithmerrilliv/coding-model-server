@@ -95,8 +95,8 @@ class LanguagePack:
     # nothing, rather than a zero it did not measure (DEV-1021, DEV-630).
     counts_tests = False
 
-    def count_tests(self, source: str) -> int:
-        """Test declarations in *source*."""
+    def count_tests(self, source: str, path: str = "") -> int:
+        """Test declarations in *source*, the text of the file at *path*."""
         return 0
 
     # Whether declaration_header is implemented. A pack that cannot tell one

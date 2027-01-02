@@ -25,7 +25,7 @@ from functools import partial
 from pathlib import Path
 from typing import Callable, Collection, Optional
 
-from . import checkout, languages, mac_pool, repository_checks, seccomp_filter, type_check
+from . import checkout, ctest_run, languages, mac_pool, repository_checks, seccomp_filter, type_check
 from .runner_pool import NO_ANSWER, Choice, Runner
 from .workspace import (
     CONTAINED_DIR,
@@ -278,6 +278,8 @@ DEFAULT_TIMEOUTS: dict[str, int] = {
     "jest": 180,
     "vitest": 180,
     "node_test": 120,
+    # The whole project is built from nothing for every run.
+    "ctest": 300,
     "swift_test": 300,
     "xcodebuild_test": 1200,
 }
@@ -292,7 +294,7 @@ NODE_MODULES_FRAMEWORKS: frozenset[str] = frozenset({"jest", "vitest"})
 # React install fetches a few hundred MB and would otherwise eat the budget
 # the tests themselves need.
 PYTHON_FRAMEWORKS: frozenset[str] = frozenset({"pytest", "python"})
-LOCAL_FRAMEWORKS: frozenset[str] = NODE_MODULES_FRAMEWORKS | PYTHON_FRAMEWORKS | {"node_test"}
+LOCAL_FRAMEWORKS: frozenset[str] = NODE_MODULES_FRAMEWORKS | PYTHON_FRAMEWORKS | {"node_test", "ctest"}
 NODE_TEST_FILE_RE = re.compile(r"\.test\.(?:js|mjs|cjs)$")
 NPM_INSTALL_TIMEOUT = int(os.getenv("CODING_MODEL_NPM_INSTALL_TIMEOUT", "300"))
 
@@ -301,14 +303,20 @@ KNOWN_FRAMEWORKS: frozenset[str] = frozenset(DEFAULT_TIMEOUTS) | {"none"}
 # Names an LLM planner reaches for when asked to test Apple code. None of these
 # are dispatch keys, and an unmapped one silently became a local pytest run
 # (DEV-392), so map them onto the real Mac-runner frameworks. `xctest` means the
-# XCTest bundle of an Xcode scheme, which is xcodebuild_test.
-_APPLE_FRAMEWORK_ALIASES: dict[str, str] = {
+# XCTest bundle of an Xcode scheme, which is xcodebuild_test. The same goes for
+# C++: whichever library its tests use, ctest is what runs them.
+_FRAMEWORK_ALIASES: dict[str, str] = {
     "xctest": "xcodebuild_test",
     "xcode": "xcodebuild_test",
     "xcodebuild": "xcodebuild_test",
     "swift": "swift_test",
     "swiftpm": "swift_test",
     "swift-testing": "swift_test",
+    "cmake": "ctest",
+    "catch2": "ctest",
+    "doctest": "ctest",
+    "googletest": "ctest",
+    "gtest": "ctest",
 }
 
 MAC_RUNNER_URL = os.getenv("MAC_RUNNER_URL", "http://127.0.0.1:5050")
@@ -800,7 +808,7 @@ def _run_local_tests(spec_dir: Path, framework: str, timeout: int,
                      repo: Optional[str] = None, base_ref: Optional[str] = None,
                      protected_paths=None,
                      checks: Optional[list[str]] = None) -> tuple[bool, str]:
-    """Run pytest/jest/vitest/node_test locally (bwrap sandbox on Linux).
+    """Run pytest/jest/vitest/node_test/ctest locally (bwrap sandbox on Linux).
 
     A spec for a repository on this host is tested in a checkout of it
     (checkout.py); any other with its own files only. LLM-generated test code
@@ -846,6 +854,9 @@ def _run_in(root: Path, framework: str, timeout: int,
     jest/vitest get a network-gated dependency-install phase first
     (_provision_node_modules); the test run itself is always offline.
     """
+    if framework == "ctest":
+        return ctest_run.run(root, timeout, lambda cmd, folder, limit: _run_confined(
+            cmd, folder, limit, what="tests"))
     if framework in NODE_MODULES_FRAMEWORKS:
         ok, install_output = _provision_node_modules(root)
         if not ok:
@@ -1712,7 +1723,7 @@ def run_tests(
     """Run tests for a spec.
 
     Dispatches by framework:
-      - pytest / python / node_test → local (bwrap sandbox on Linux)
+      - pytest / python / node_test / ctest → local (bwrap sandbox on Linux)
       - jest / vitest            → local, preceded by a network-gated
                                    dependency-install phase (DEV-104)
       - swift_test               → Mac runner HTTP dispatch; requires `repo`
@@ -1733,7 +1744,7 @@ def run_tests(
 
     Returns (passed, combined_output).
     """
-    framework = _APPLE_FRAMEWORK_ALIASES.get(framework, framework)
+    framework = _FRAMEWORK_ALIASES.get(framework, framework)
 
     # An unrecognised framework used to fall through to the local branch, whose
     # own else-arm is pytest. A plan asking for Apple tests therefore ran pytest
@@ -1806,7 +1817,7 @@ def count_test_declarations(source: str, framework: str, path: str = "") -> int:
         return 0
 
     # Normalize framework name using existing aliases
-    normalized_framework = _APPLE_FRAMEWORK_ALIASES.get(framework.lower(), framework.lower())
+    normalized_framework = _FRAMEWORK_ALIASES.get(framework.lower(), framework.lower())
 
     return languages.count_tests_in(path, source, normalized_framework)
 
